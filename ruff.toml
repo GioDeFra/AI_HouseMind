@@ -1,0 +1,2 @@
+# Linter and formatter settings (used locally and by CI)
+line-length = 120
