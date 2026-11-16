@@ -1,0 +1,132 @@
+# HouseMind
+
+**An application that integrates with Home Assistant to make the home more energy efficient.**
+
+HouseMind reads the home's sensors and controls its devices through Home Assistant. It decides **when it is worth using energy** based on the **electricity price** and **solar production**. Each family adapts it to its own habits and comfort. A **dashboard** shows what is happening and what is expected. An **assistant**, which uses an LLM via API, answers questions and sends alerts only when needed.
+
+It is installed as a **Home Assistant add-on**.
+
+> 🚧 **Project just started.** We are defining goals, requirements and architecture: there is no installable version yet. Progress is tracked in the [roadmap](#%EF%B8%8F-roadmap) below and on Jira.
+
+---
+
+## ✨ What it will do
+
+- **Forecasts** of solar production, household consumption and heat pump, 2 hours and 24 hours ahead, with uncertainty
+- **Plan for the next 24 hours**: when to charge the battery, heat or cool, run the appliances
+- **Advice mode**: it suggests, the person decides
+- **Automatic mode**: it controls the selected devices, one at a time and only with the administrator's consent
+- **Dashboard** with consumption, production, the day's plan and estimated savings
+- **Assistant** that answers in plain language and explains the reason behind every decision
+- **Notifications only when needed**: a concrete action or a solar surplus to use
+
+## 🧭 How it will work
+
+```mermaid
+flowchart LR
+    M[Weather<br/>Open-Meteo] --> P
+    T[Electricity<br/>price] --> O
+    F[Family<br/>preferences] --> O
+    subgraph HM[HouseMind · add-on]
+        P[1 · Forecasts] --> O[2 · Optimizer] --> C[3 · Dashboard<br/>and assistant]
+    end
+    C <--> FAM[Family]
+    C <-.-> LLM[LLM via API]
+    HA[Home Assistant] -- sensor readings --> P
+    O -- device commands --> HA
+```
+
+- **Home Assistant** stays at the center of the home: sensors, devices, users and notifications are managed there.
+- **HouseMind** adds forecasts and decisions.
+- **Each home learns from its own data.** We ship the method, not pre-trained models. From day one HouseMind uses baseline rules and switches to the model only when it forecasts better.
+
+## 🎯 Goals
+
+| # | Goal | How we measure it |
+|---|---|---|
+| O1 | Spend less on energy | Net bill over a simulated year vs. the same home without HouseMind |
+| O2 | Reliable forecasts | Quantile error vs. the baseline rule, on homes never used during development |
+| O3 | Useful from day one | Setup time; days before the first piece of advice |
+| O4 | Useful, not intrusive | Notifications per day; share that suggest a concrete action |
+| O5 | Little data leaves the home | Data leaving the home network; accounts to create |
+| O6 | Built like a product | Automated tests, CI, documentation, recorded decisions |
+
+## 🗺️ Roadmap
+
+| Milestone | Outcome | Status |
+|---|---|---|
+| **M0** · Kickoff | Goals, repository, Jira and Confluence ready | 🟡 In progress |
+| **M1** · Design | Requirements, architecture, database schema, dataset selection | ⚪ To do |
+| **M2** · Foundations | Home Assistant connection and local database | ⚪ To do |
+| **M3** · Test home | Simulator of a real home inside Home Assistant | ⚪ To do |
+| **M4** · Setup | Guided setup, preferences and roles | ⚪ To do |
+| **M5** · Forecasts | Baseline rules, training, nightly comparison, retraining | ⚪ To do |
+| **M6** · Advice | Optimizer, dashboard, assistant and notifications | ⚪ To do |
+| **M7** · Automatic | Device control, one device at a time | ⚪ To do |
+| **M8** · Release | Installable add-on, tested on a real server | ⚪ To do |
+
+## 🧱 Planned architecture
+
+A single add-on, one Python process split into modules:
+
+| Module | Responsibility |
+|---|---|
+| Home Assistant connector | Reads states and history, sends commands and notifications |
+| External data | Weather from Open-Meteo and hourly prices |
+| Local storage | Readings, forecasts, plans, commands (database to be decided) |
+| Configuration | Setup, preferences and roles |
+| Forecasts | Baseline rules + quantile XGBoost |
+| Optimizer | 24-hour plan, recomputed every hour |
+| Command executor | Automatic mode with safety limits |
+| Notifications | Alerts only when needed |
+| Assistant | Chat with the LLM via API, read-only |
+| Web interface | Dashboard and setup through Ingress |
+| Simulator | Development only: replays a real home |
+
+Details are on Confluence, page *03 · Architettura*.
+
+## 🔒 Privacy
+
+- Readings and history **stay on the home network**.
+- Only the **location** (for weather) and the **minimum context** the assistant needs leave the home.
+- **No account** to create: Home Assistant users are used.
+- Without internet, forecasts, plan and commands keep working. Only the assistant stops.
+
+## 💻 Development environment
+
+Requires [Anaconda](https://www.anaconda.com/) or Miniconda.
+
+```bash
+conda env create -f environment.yml
+conda activate Housemind
+cp .env.example .env    # then fill in the values
+```
+
+- Conda packages are in `environment.yml`; pip-only packages are in `requirements.txt` (installed by `environment.yml`).
+- Datasets are **never committed**: they live in the folder set by `DATA_DIR` in `.env` (default `./data`, ignored by Git).
+- To update the environment after a change: `conda env update -f environment.yml --prune`.
+
+## 🛠️ How we work
+
+- Every task starts from a Jira issue in the **A1** project.
+- Branches: `feature/A1-NN-short-description` (or `fix/…`).
+- The `A1-NN` key goes in the commit message and in the PR title, so Jira links the code to the issue.
+- Changes reach `main` only through a PR.
+- Keys and tokens live only in `.env` (excluded from Git). **Never in the code.**
+- Licensed datasets stay **outside the repository**; notebooks must not save data tables in their outputs.
+
+## 🖥️ Requirements for use (planned)
+
+- Home Assistant OS or Supervised (add-on support required)
+- A modest home server: amd64 or aarch64, at least 4 GB of RAM
+- Consumption sensors, plus solar production and battery if present, already visible in Home Assistant
+- Optional: an API key for the assistant
+
+## 📚 Documentation
+
+- **[Confluence](https://giovdefran.atlassian.net/wiki/spaces/SCRUM/pages/98415)**: vision, requirements, architecture, datasets, costs, decisions, sprint log
+- **[Jira](https://giovdefran.atlassian.net/jira/software/projects/A1/boards)**: epics and stories of the A1 project
+
+## 📄 License
+
+To be defined.

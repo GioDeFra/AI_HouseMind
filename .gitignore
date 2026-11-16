@@ -1,0 +1,12 @@
+# Secrets
+.env
+
+# Data (some datasets have licenses that forbid redistribution)
+data/
+
+# Python
+__pycache__/
+.ipynb_checkpoints/
+
+# Licensed documentation (Pecan Street terms do not allow redistribution)
+documents/Pecan/

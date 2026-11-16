@@ -1,0 +1,29 @@
+# Development environment (conda).
+#   conda env create -f environment.yml
+#   conda activate Housemind
+# Packages available only through pip are listed in requirements.txt.
+name: Housemind
+channels:
+  - defaults
+dependencies:
+  - python=3.14
+  # data
+  - pandas
+  - pyarrow
+  # models
+  - scikit-learn
+  - xgboost
+  # plots and notebooks
+  - matplotlib
+  - seaborn
+  - ipykernel
+  - nbformat
+  # tests
+  - pytest
+  # historical weather forecasts in GRIB format (dataset preparation)
+  - eccodes
+  - python-eccodes
+  - aws-requests-auth
+  - pip
+  - pip:
+      - -r requirements.txt
