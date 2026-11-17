@@ -25,6 +25,9 @@ SECRET_PATTERNS = [
 LICENSED_DATA = re.compile(r"Pecan", re.IGNORECASE)
 AGGREGATE_TAG = "aggregate-only"
 
+# Absolute paths of one machine (Linux, macOS, Windows): notebooks must run anywhere
+LOCAL_PATH = re.compile(r"/home/\w|/Users/\w|[A-Za-z]:\\\\?Users\\")
+
 
 def tracked_files():
     out = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout
@@ -44,6 +47,21 @@ def check_notebook(path, errors):
         return
 
     code_cells = [c for c in nb.get("cells", []) if c.get("cell_type") == "code"]
+
+    for i, cell in enumerate(code_cells, 1):
+        if any(o.get("output_type") == "error" for o in cell.get("outputs", [])):
+            errors.append(f"{path}: code cell {i} ended with an error; fix it and run the notebook again")
+        if LOCAL_PATH.search("".join(cell.get("source", ""))):
+            errors.append(f"{path}: code cell {i} uses an absolute local path; use a path relative to the repository")
+
+    # Saved outputs must come from one run from top to bottom (a notebook without outputs is fine)
+    counts = [c.get("execution_count") for c in code_cells if "".join(c.get("source", "")).strip()]
+    if any(n is not None for n in counts) and counts != list(range(1, len(counts) + 1)):
+        errors.append(
+            f"{path}: cells were not run in order from the top (execution counts {counts}); "
+            "restart the kernel and run all cells, or clear all outputs"
+        )
+
     if not any(LICENSED_DATA.search("".join(c.get("source", ""))) for c in code_cells):
         return
     for i, cell in enumerate(code_cells, 1):
