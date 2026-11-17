@@ -13,6 +13,8 @@ dependencies:
   # models
   - scikit-learn
   - xgboost
+  # settings from .env (DATA_DIR, keys)
+  - python-dotenv
   # plots and notebooks
   - matplotlib
   - seaborn

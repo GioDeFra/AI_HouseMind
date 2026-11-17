@@ -103,7 +103,8 @@ cp .env.example .env    # then fill in the values
 ```
 
 - Conda packages are in `environment.yml`; pip-only packages are in `requirements.txt` (installed by `environment.yml`).
-- Datasets are **never committed**: they live in the folder set by `DATA_DIR` in `.env` (default `./data`, ignored by Git).
+- Datasets are **never committed**: they live in the folder set by `DATA_DIR` in `.env`, relative to the repository root or absolute (default `./data`, ignored by Git).
+- Notebooks run from any folder of the repository: they find its root through `environment.yml` and read `DATA_DIR` from `.env`.
 - To update the environment after a change: `conda env update -f environment.yml --prune`.
 
 ## 🛠️ How we work
