@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> 🚧 **Project just started.** We are defining goals, requirements and architecture: there is no installable version yet. Progress is tracked in the [roadmap](#%EF%B8%8F-roadmap) below and on Jira.
+> 🚧 **Early stage.** The data of the development house (NIST) are prepared; forecasting models, requirements and architecture come next. There is no installable version yet. Progress is tracked in the [roadmap](#%EF%B8%8F-roadmap) below and on Jira.
 
 ---
 
@@ -55,8 +55,8 @@ flowchart LR
 
 | Milestone | Outcome | Status |
 |---|---|---|
-| **M0** · Kickoff | Goals, repository, Jira and Confluence ready | 🟡 In progress |
-| **M1** · Design | Requirements, architecture, database schema, dataset selection | ⚪ To do |
+| **M0** · Kickoff | Goals, repository, Jira and Confluence ready | ✅ Done |
+| **M1** · Design | Requirements, architecture, database schema, dataset selection | 🟡 In progress: dataset selected and prepared |
 | **M2** · Foundations | Home Assistant connection and local database | ⚪ To do |
 | **M3** · Test home | Simulator of a real home inside Home Assistant | ⚪ To do |
 | **M4** · Setup | Guided setup, preferences and roles | ⚪ To do |
@@ -103,15 +103,29 @@ cp .env.example .env    # then fill in the values
 ```
 
 - Conda packages are in `environment.yml`; pip-only packages are in `requirements.txt` (installed by `environment.yml`).
-- Datasets are **never committed**: they live in the folder set by `DATA_DIR` in `.env` (default `./data`, ignored by Git).
+- Datasets are **never committed**: they live in the folder set by `DATA_DIR` in `.env`, relative to the repository root or absolute (default `./data`, ignored by Git).
+- Notebooks run from any folder of the repository: they find its root through `environment.yml` and read `DATA_DIR` from `.env`.
 - To update the environment after a change: `conda env update -f environment.yml --prune`.
+
+## 📂 Repository layout
+
+| Folder | Content |
+|---|---|
+| `notebooks/` | Study of the development house (NIST): `dataset_selection` and `csv_to_parquet` first |
+| `notebooks/eda/` | Channel selection, minute cleaning, hourly quality review |
+| `notebooks/target/` | Consumption target and the observation tables the models read |
+| `notebooks/weather/` | Measured weather and real HRRR weather forecasts at the house |
+| `notebooks/experiments/` | Register of discarded attempts and why |
+| `.github/` | CI: repository checks and ruff |
+
+Each notebook lists in its first cell the notebooks to run before it.
 
 ## 🛠️ How we work
 
-- Every task starts from a Jira issue in the **A1** project.
-- Branches: `feature/A1-NN-short-description` (or `fix/…`).
-- The `A1-NN` key goes in the commit message and in the PR title, so Jira links the code to the issue.
-- Changes reach `main` only through a PR.
+- Every task starts from a Jira issue in the **HOUSE** project.
+- Branches: `feature/HOUSE-NN-short-description` (or `fix/…`), opened from `dev`.
+- The `HOUSE-NN` key goes in the commit message and in the PR title, so Jira links the code to the issue.
+- Changes reach `dev` only through a PR with green CI. `dev` is merged into `main` at each release, tagged `vX.Y.Z`.
 - Keys and tokens live only in `.env` (excluded from Git). **Never in the code.**
 - Licensed datasets stay **outside the repository**; notebooks must not save data tables in their outputs.
 
@@ -125,7 +139,7 @@ cp .env.example .env    # then fill in the values
 ## 📚 Documentation
 
 - **[Confluence](https://giovdefran.atlassian.net/wiki/spaces/SCRUM/pages/98415)**: vision, requirements, architecture, datasets, costs, decisions, sprint log
-- **[Jira](https://giovdefran.atlassian.net/jira/software/projects/A1/boards)**: epics and stories of the A1 project
+- **[Jira](https://giovdefran.atlassian.net/jira/software/projects/HOUSE/boards)**: epics and stories of the HOUSE project
 
 ## 📄 License
 
