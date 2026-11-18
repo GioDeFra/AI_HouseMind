@@ -107,6 +107,16 @@ cp .env.example .env    # then fill in the values
 - Notebooks run from any folder of the repository: they find its root through `environment.yml` and read `DATA_DIR` from `.env`.
 - To update the environment after a change: `conda env update -f environment.yml --prune`.
 
+### Experiment tracking (MLflow)
+
+The model notebooks log every run to a local MLflow database inside `DATA_DIR`, never in Git: runs in `NIST/runs/mlflow.db`, artifacts (models, tables, figures) in `NIST/runs/mlartifacts/`. No server is needed. To browse the runs, from the repository root:
+
+```bash
+mlflow ui --backend-store-uri sqlite:///data/NIST/runs/mlflow.db
+```
+
+Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder under `NIST/runs/`, so the results stay readable without MLflow.
+
 ## 📂 Repository layout
 
 | Folder | Content |
