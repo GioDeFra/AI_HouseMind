@@ -25,6 +25,9 @@ SECRET_PATTERNS = [
 LICENSED_DATA = re.compile(r"Pecan", re.IGNORECASE)
 AGGREGATE_TAG = "aggregate-only"
 
+# Folder of the discarded attempts, one subfolder per block
+EXPERIMENTS = "notebooks/experiments"
+
 # Absolute paths of one machine (Linux, macOS, Windows): notebooks must run anywhere
 LOCAL_PATH = re.compile(r"/home/\w|/Users/\w|[A-Za-z]:\\\\?Users\\")
 
@@ -54,9 +57,11 @@ def check_notebook(path, errors):
         if LOCAL_PATH.search("".join(cell.get("source", ""))):
             errors.append(f"{path}: code cell {i} uses an absolute local path; use a path relative to the repository")
 
-    # Saved outputs must come from one run from top to bottom (a notebook without outputs is fine)
+    # Saved outputs must come from one run from top to bottom (a notebook without outputs is fine).
+    # Discarded attempts (notebooks/experiments/<block>/) may be trained over several sessions, e.g. on a GPU machine.
+    attempt = path.parent.parent.as_posix() == EXPERIMENTS
     counts = [c.get("execution_count") for c in code_cells if "".join(c.get("source", "")).strip()]
-    if any(n is not None for n in counts) and counts != list(range(1, len(counts) + 1)):
+    if not attempt and any(n is not None for n in counts) and counts != list(range(1, len(counts) + 1)):
         errors.append(
             f"{path}: cells were not run in order from the top (execution counts {counts}); "
             "restart the kernel and run all cells, or clear all outputs"

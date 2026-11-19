@@ -6,6 +6,11 @@ choices in the main notebooks can be traced back to the evidence behind them.
 Each block of the study has its own folder (`experiments/<block>/`) for notebooks of discarded attempts, when they are
 worth keeping. The register below lists every attempt, with or without a notebook.
 
+The notebooks of discarded attempts keep the code they were tested with: ruff does not lint them, and CI does not check
+their cell order, since some are trained over several sessions on a GPU machine (Paperspace). Each run is logged to
+MLflow, experiment `HouseMind-<block>-history`. Runs trained on another machine are brought in with
+`log_to_mlflow.ipynb`, which also reads the results of the notebooks that cannot run here (licensed data, GPU).
+
 | Column | Meaning |
 | --- | --- |
 | ID | Block letter and number: W weather, P PV, H heat pump and dehumidifier, N non-controllable consumption, F flexible loads, O optimizer, G generalization |
@@ -22,8 +27,27 @@ worth keeping. The register below lists every attempt, with or without a noteboo
 | W-02 | 24 h weather forecasts from GFS, the model that reaches beyond 15 h | Archive not reachable for 2015 | No data | HRRR leads 6–15 h measure how the error grows; beyond 14 h the growth is extrapolated, and the 24 h table is measured weather plus real HRRR errors (`weather/04`, section 5) |
 | W-03 | HRRR irradiance taken as it is on the plane of the panels | HRRR is about 40 % sunnier than the house sensor, also on clear hours; the panels agree with the sensor | Cause not established | No correction: the models see the excess and learn it, as with any real forecast (`weather/04`, section 2) |
 | P-01 | PV models with the simulated irradiance error doubled (`All together, 2× sun error`), to see how much the result depends on the assumed forecast quality | With the HRRR forecasts it gave exactly the same numbers as `All together`: the doubling only acted on the simulated forecast | No longer meaningful once the forecasts are real | Removed from `pv/03` and `pv/04`; `All together, perfect` still shows what the forecast error costs |
+| H-01 | Heat pump 24 h: one XGBoost model for every lead, removing or adding groups of inputs (`heat_pump/24h_01`) | Best 0.222 kW against 0.198 kW for the same time yesterday; at 1 hour 0.226 kW against 0.105 kW for the last hour; month and day of the year made it worse (0.243 kW with them, 0.227 without) | Lost to the simplest baseline, mostly in spring and in the first hours | Inputs kept (weather forecast, indoor sensors); month and day of the year only with 2 years of data; structure changed in H-02 |
+| H-02 | Heat pump 24 h: one model per group of leads, each learning the change from a known value (`heat_pump/24h_02`) | 0.201 kW (0.135 July–January) against 0.198 kW (0.185) for the same time yesterday; at 1 hour 0.101 kW, level with the last hour | Tied with the baseline over the year; the nearly-off hours forecast at 0.19 kW against 0.04 | **Partly adopted:** lead groups and residual are in the final model |
+| H-03 | Heat pump 24 h: weather against yesterday, temperature path, on/off stages, monthly retraining (`heat_pump/24h_03`) | `All together` 0.145 kW (0.123 July–January) against 0.198 kW (0.185) for yesterday; monthly retraining the largest gain; two stages alone no gain; tuning 0.130 against 0.129 kW | The nearly-off hours stayed forecast too high (0.10 kW against 0.04); simulated weather | **Partly adopted:** `All together` plus a calibration of the nearly-off hours, on the HRRR forecasts, is the final 24 h model (`heat_pump/02`) |
+| H-04 | Heat pump 24 h: encoder–decoder LSTM, on this house, on 22 Austin homes, and pretrained on Austin then fine-tuned (`heat_pump/24h_04`, GPU) | This house only 0.284 kW; Austin + fine-tuned 0.147 kW; mean with XGBoost 0.136 kW | A year of one home is too little for an LSTM; the gain over XGBoost needs a GPU and licensed data from other homes | XGBoost kept; pretraining on other homes stays an idea for new homes with little data |
+| H-05 | Heat pump 24 h: a model of the Austin homes as an input of H-03 (`heat_pump/24h_05`) | Not run to the end: no result | — | Not adopted |
+| H-06 | Heat pump 2 h: one model, as H-01 at 15 minutes (`heat_pump/2h_01`) | Best 0.184 kW against 0.179 kW for the last hour; at 15 minutes 0.176 against 0.158 kW; the perfect forecast gained little | Lost to copying the last hour | Structure changed in H-07 |
+| H-07 | Heat pump 2 h: lead groups and residual from the last hour (`heat_pump/2h_02`) | 0.172 kW against 0.179 kW; backup peaks above 3 kW forecast at 2.07 kW against 3.74; the May fold badly forecast | Small gain only | **Partly adopted:** lead groups and residual |
+| H-08 | Heat pump 2 h: temperature path, on/off stages, monthly retraining (`heat_pump/2h_03`) | `All together` 0.151 kW (0.136 July–January) against 0.179 kW (0.174) for the last hour; tuning changed nothing (0.121 kW both) | The nearly-off intervals stayed forecast too high; simulated weather | **Partly adopted:** `All together` plus calibration, on the HRRR forecasts, is the final 2 h model (`heat_pump/03`) |
+| H-09 | Dehumidifier 24 h: direct and two-stage forecast (`heat_pump/dehumidifier_01`) | 0.040 kW against 0.052 kW for yesterday (0.048 against 0.074 July–January), but from July 23 % too low: its power changes with the season | See H-11 | — |
+| H-10 | Dehumidifier 24 h: on threshold from the data, recent state, humidity detail, moisture balance (`heat_pump/dehumidifier_02`) | No input helped: every version 0.040 kW, the bias from July stayed near −24 % | See H-11 | — |
+| H-11 | Dehumidifier 24 h: the heat pump measured and forecast as inputs (`heat_pump/dehumidifier_03`) | No gain from the heat pump forecast; even the heat pump known exactly only 0.037 kW against 0.040 | It starts when its own humidistat decides, at moments nothing outside it shows | **Forecasting dropped:** HouseMind controls the dehumidifier with a humidity model instead |
+
+The heat pump attempts use a **simulated weather forecast** (measured weather plus an assumed error), as designed
+before the HRRR forecasts were available: their numbers compare with each other, not with the final models. Each
+notebook ends with a "Result and decision" section. H-04 needs the licensed Austin data and a GPU, and H-05 was not run
+to the end, so their notebooks show the outputs they have. All results are in MLflow, experiment
+`HouseMind-heat-pump-history`.
 
 ## Limits of the study data
 
 - **HRRR covers only the United States.** It serves the study of the NIST house; a HouseMind installation reads its
   weather forecasts from a provider that covers its location.
+- **Pecan Street data (Austin homes) are licensed.** Only aggregate results may be shown; the data stay outside the
+  repository.
