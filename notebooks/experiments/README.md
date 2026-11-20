@@ -38,12 +38,21 @@ MLflow, experiment `HouseMind-<block>-history`. Runs trained on another machine 
 | H-09 | Dehumidifier 24 h: direct and two-stage forecast (`heat_pump/dehumidifier_01`) | 0.040 kW against 0.052 kW for yesterday (0.048 against 0.074 July–January), but from July 23 % too low: its power changes with the season | See H-11 | — |
 | H-10 | Dehumidifier 24 h: on threshold from the data, recent state, humidity detail, moisture balance (`heat_pump/dehumidifier_02`) | No input helped: every version 0.040 kW, the bias from July stayed near −24 % | See H-11 | — |
 | H-11 | Dehumidifier 24 h: the heat pump measured and forecast as inputs (`heat_pump/dehumidifier_03`) | No gain from the heat pump forecast; even the heat pump known exactly only 0.037 kW against 0.040 | It starts when its own humidistat decides, at moments nothing outside it shows | **Forecasting dropped:** HouseMind controls the dehumidifier with a humidity model instead |
+| N-01 | Non-controllable 2 h and 24 h: the starting configuration B6, first designed on the Austin homes, with the routine read exactly 24 or 168 h back and an alarm derived from consumption (`non_controllable/01`) | 2 h 8.03 % against 8.00 % for the same hour last week; 24 h 8.82 % against 8.05 %; worst months March and November, after the clock changes | Did not beat copying last week; the alarm is found from the consumption of the whole absence, so it reads the future | Routine read at the local clock hour in N-02 |
+| N-02 | Non-controllable 2 h: routine read at the local clock hour, re-planning every 15 minutes with a correction from the last error (`non_controllable/02`) | Local clock 6.20 % against 8.04 % with B6 lags and 7.42 % for last week; the correction changed nothing (6.20 %); alarm 6.10 %, still reading the future | Correction without gain; alarm not usable | **Partly adopted:** the local clock is in both final models (`non_controllable/01`, `02`), with an alarm simulated from the presence of the occupants |
+| G-01 | First generalization to other homes: copies of the PV and non-controllable notebooks driven by a `house.json` (time zone, holidays, folds, removed channels, devices), tried on a Pecan Street home in Austin | The notebooks ran on the other home; the optimizer v1 there saved almost nothing against simple rules with a battery (−0.02 %), because that home has little to shift and no indoor temperature to control the air conditioning | Copying notebooks for each home does not scale, and keeps study and production mixed | Production code in `src/` with one configuration per home (`houses/<home>.yaml`); the `house.json` fields are the starting point of its schema |
 
 The heat pump attempts use a **simulated weather forecast** (measured weather plus an assumed error), as designed
 before the HRRR forecasts were available: their numbers compare with each other, not with the final models. Each
 notebook ends with a "Result and decision" section. H-04 needs the licensed Austin data and a GPU, and H-05 was not run
 to the end, so their notebooks show the outputs they have. All results are in MLflow, experiment
 `HouseMind-heat-pump-history`.
+
+The non-controllable attempts use the same 6 time-based folds as the final models and **no weather**. Their alarm is
+derived from the consumption of the whole empty period, so it reads the future and its gain is only an upper bound;
+the final models replace it with a simulated person. All results are in MLflow, experiment
+`HouseMind-non-controllable-history`. G-01 has no notebook here: it ran on licensed Austin data, and its result is
+the reason for one configuration per home in `src/`.
 
 ## Limits of the study data
 
