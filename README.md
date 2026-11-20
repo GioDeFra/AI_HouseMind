@@ -126,7 +126,8 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 | `notebooks/target/` | Consumption target and the observation tables the models read |
 | `notebooks/weather/` | Measured weather and real HRRR weather forecasts at the house |
 | `notebooks/pv/` | PV production: table, analysis, forecasts 24 h and 2 h ahead |
-| `notebooks/heat_pump/` | Heat pump and dehumidifier: analysis, forecasts 24 h and 2 h ahead |
+| `notebooks/heat_pump/` | Heat pump and dehumidifier: analysis, forecasts 24 h and 2 h ahead, dehumidifier control |
+| `notebooks/non_controllable/` | Non-controllable consumption: forecasts 24 h and 2 h ahead |
 | `notebooks/experiments/` | Register of discarded attempts and why |
 | `.github/` | CI: repository checks and ruff |
 
