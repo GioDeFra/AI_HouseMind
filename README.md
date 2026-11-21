@@ -128,6 +128,7 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 | `notebooks/pv/` | PV production: table, analysis, forecasts 24 h and 2 h ahead |
 | `notebooks/heat_pump/` | Heat pump and dehumidifier: analysis, forecasts 24 h and 2 h ahead, dehumidifier control |
 | `notebooks/non_controllable/` | Non-controllable consumption: forecasts 24 h and 2 h ahead |
+| `notebooks/flexible/` | Flexible loads: cycles, water heater, dehumidifier model and the device description for the optimizer |
 | `notebooks/experiments/` | Register of discarded attempts and why |
 | `.github/` | CI: repository checks and ruff |
 
