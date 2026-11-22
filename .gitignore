@@ -10,3 +10,7 @@ __pycache__/
 
 # Licensed documentation (Pecan Street terms do not allow redistribution)
 documents/Pecan/
+
+# MLflow runs created outside DATA_DIR by mistake
+mlruns/
+mlartifacts/

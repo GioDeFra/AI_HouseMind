@@ -1,2 +1,5 @@
 # Linter and formatter settings (used locally and by CI)
 line-length = 120
+
+# Notebooks of discarded attempts keep the code they were tested with and are not linted
+extend-exclude = ["notebooks/experiments/*/*.ipynb"]
