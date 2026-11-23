@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HouseMind</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"></span>HouseMind</div>
+  <div class="pills">
+    <span class="pill">Demo · simulated data</span>
+    <span class="pill ha-pill" id="haStatus" title="Connection with Home Assistant">Home Assistant: checking…</span>
+  </div>
+</header>
+
+<main>
+  <section class="stage" aria-label="The home now">
+    <div id="scene" class="scene"></div>
+    <div class="now-panel">
+      <p class="time" id="clockTime"></p>
+      <p class="day" id="clockDay"></p>
+      <div class="story" id="story" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <nav class="seasons" id="seasons" aria-label="Week shown">
+    <button type="button" data-week="week-spring.json"><b>Spring</b><span>13–19 Apr 2015</span></button>
+    <button type="button" data-week="week-summer.json"><b>Summer</b><span>13–19 Jul 2015</span></button>
+    <button type="button" data-week="week-autumn.json"><b>Autumn</b><span>12–18 Oct 2015</span></button>
+    <button type="button" data-week="week-winter.json"><b>Winter</b><span>18–24 Jan 2016 · snow</span></button>
+  </nav>
+
+  <section class="controls" aria-label="Scenario and moment">
+    <div class="clock">
+      <button class="play" id="play" aria-label="Play the week">▶</button>
+      <div class="track">
+        <input id="time" type="range" min="0" step="1" aria-label="Moment of the week">
+        <div class="days" id="days" aria-hidden="true"></div>
+      </div>
+      <output id="now" for="time"></output>
+    </div>
+    <div class="toggles">
+      <button class="toggle" id="battery" aria-pressed="true">Battery 10 kWh</button>
+      <button class="toggle" id="climate" aria-pressed="true">Heat pump managed</button>
+      <button class="toggle alarm-toggle" id="alarm" aria-pressed="false" title="Follows the simulated alarm of the home; press it to arm or disarm it by hand">Alarm</button>
+    </div>
+  </section>
+
+  <section class="hero" aria-label="Result of the week">
+    <div class="hero-main">
+      <p class="label">Bought from the grid this week</p>
+      <p class="big"><span id="heroImport"></span> <small>kWh</small></p>
+      <p class="sub" id="heroCompare"></p>
+    </div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section class="card year-card" aria-label="The year in brief">
+    <div class="card-head">
+      <div>
+        <h2>The year in brief</h2>
+        <p class="hint" id="yearHint">kWh bought from the grid each month, March 2015 – January 2016</p>
+      </div>
+      <div class="year-total" id="yearTotal"></div>
+    </div>
+    <div class="legend" id="yearLegend"></div>
+    <div class="chart" id="year"></div>
+  </section>
+
+  <div class="grid">
+    <div class="column">
+    <section class="card chart-card">
+      <h2>Next 24 hours</h2>
+      <p class="hint">Consumption by hour and solar production, in kW</p>
+      <div class="legend" id="legend"></div>
+      <div class="chart" id="energy"></div>
+      <h3>Battery</h3>
+      <div class="chart" id="soc"></div>
+      <details>
+        <summary>See the values in a table</summary>
+        <div class="table-wrap" id="table"></div>
+      </details>
+    </section>
+
+
+    <section class="card history-card" aria-label="Energy saved">
+      <h2>Energy saved</h2>
+      <p class="hint" id="historyHint">kWh bought from the grid from Monday to the moment shown</p>
+      <div class="history-figures" id="historyFigures"></div>
+      <div class="legend" id="historyLegend"></div>
+      <div class="chart" id="history"></div>
+    </section>
+    </div>
+
+    <div class="column">
+    <section class="card alerts-card" aria-label="HouseMind alerts">
+      <div class="card-head">
+        <div>
+          <h2>HouseMind alerts</h2>
+          <p class="hint">What it would tell you now, on the phone. When there is nothing useful, it stays silent.</p>
+        </div>
+        <span class="pill">Preview</span>
+      </div>
+      <ul class="alerts" id="alerts"></ul>
+      <p class="hint alerts-note">Rules decide whether to alert; in the final version the assistant writes the text. Here the rules read the simulated week: at home they will read the forecasts.</p>
+    </section>
+    <section class="card">
+      <h2>Appliance schedule</h2>
+      <p class="hint">When the optimizer starts the cycles in the next 24 hours</p>
+      <ul class="agenda" id="agenda"></ul>
+    </section>
+
+
+    </div>
+
+    <section class="card wide chat-card" aria-label="Ask HouseMind">
+      <div class="card-head">
+        <div>
+          <h2>Ask HouseMind</h2>
+          <p class="hint">Ask about the moment you are looking at: the assistant sees the same data as the page. It controls nothing.</p>
+        </div>
+        <span class="pill" id="chatStatus">Checking…</span>
+      </div>
+      <div class="chat-log" id="chatLog" aria-live="polite"></div>
+      <div class="chat-suggest" id="chatSuggest"></div>
+      <form class="chat-form" id="chatForm">
+        <label class="sr" for="chatInput">Question</label>
+        <input id="chatInput" type="text" autocomplete="off" maxlength="600" placeholder="E.g. why am I buying from the grid now?">
+        <button type="submit" id="chatSend">Send</button>
+      </form>
+    </section>
+
+    <section class="card wide">
+      <div class="card-head">
+        <div>
+          <h2>Your home</h2>
+          <p class="hint">Draw the rooms and place the appliances: during the replay they light up when they run. Changes stay in this browser.</p>
+        </div>
+        <div class="head-actions">
+          <button class="ghost" id="addRoom">+ Room</button>
+          <button class="ghost" id="resetPlan">Reset</button>
+        </div>
+      </div>
+      <p class="plan-live" id="planLive" aria-live="polite"></p>
+      <div class="floor-tabs" id="floorTabs" role="tablist" aria-label="Floors and areas of the home"></div>
+      <div class="plan" id="plan"></div>
+      <div class="plan-tools">
+        <div id="planDetail" class="plan-detail"></div>
+        <div class="plan-add">
+          <h3>Add to the home</h3>
+          <div class="catalog" id="catalog"></div>
+          <p class="hint plan-note"><span class="legend-dot"></span> managed by the optimizer · the position is for you to find your way: the optimizer only needs to know what is there and what it uses.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card wide rules-card" aria-label="HouseMind rules">
+      <div class="card-head">
+        <div>
+          <h2>HouseMind rules</h2>
+          <p class="hint">The rules the optimizer really follows when it plans. Change them or add some, then recalculate: the four weeks, the charts, the schedule and the savings update.</p>
+        </div>
+        <span class="pill" id="rulesStatus">Loading…</span>
+      </div>
+      <ul class="rules" id="rules"></ul>
+      <div class="rules-actions">
+        <div class="rules-add">
+          <button class="ghost" type="button" data-add-rule="quiet_hours">+ Quiet hours</button>
+          <button class="ghost" type="button" data-add-rule="finish_by">+ Finished by…</button>
+          <button class="ghost" type="button" data-add-rule="max_delay">+ Longest wait</button>
+          <button class="ghost" type="button" data-add-rule="temperature_window">+ Temperature by time of day</button>
+          <button class="ghost" type="button" data-add-rule="battery_window">+ Battery reserve by time of day</button>
+        </div>
+        <div class="rules-run">
+          <span class="hint" id="rulesMessage" aria-live="polite"></span>
+          <button class="ghost" type="button" id="rulesReset">Undo changes</button>
+          <button class="primary" type="button" id="rulesApply">Save and recalculate</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <p class="note" id="note"></p>
+</main>
+<div class="tooltip" id="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
