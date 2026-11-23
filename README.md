@@ -6,9 +6,9 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> 🚧 **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. Production code, requirements and architecture come next. There is no installable version yet. Progress is tracked in the [roadmap](#%EF%B8%8F-roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. A web demo replays the results next to Home Assistant. Production code, requirements and architecture come next. There is no installable version yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
-## 📊 Results on the development house
+## Results on the development house
 
 Replay of March 2015 – January 2016 with out-of-sample forecasts, an example tariff and a simulated 10 kWh battery (`notebooks/optimizer/01_optimizer.ipynb`):
 
@@ -20,9 +20,17 @@ Replay of March 2015 – January 2016 with out-of-sample forecasts, an example t
 
 On the test months (November – January) the saving is 15 %. The heat pump starts less often, while the time outside the comfort band rises; both are discussed in the notebook.
 
+## Demo
+
+A web page replays four weeks of the NIST house, one per season, and the whole year as the optimizer runs them: the home minute by minute, the plan of each device, the savings, the alerts HouseMind would send and an assistant that answers questions about the moment shown. The house rules can be changed from the page and the weeks recalculated. The demo runs on its own or next to Home Assistant in Docker. Instructions in [`demo/README.md`](demo/README.md).
+
+```bash
+python demo/server.py    # then open http://localhost:8765
+```
+
 ---
 
-## ✨ What it will do
+## What it will do
 
 - **Forecasts** of solar production, household consumption and heat pump, 2 hours and 24 hours ahead, with uncertainty
 - **Plan for the next 24 hours**: when to charge the battery, heat or cool, run the appliances
@@ -32,7 +40,7 @@ On the test months (November – January) the saving is 15 %. The heat pump star
 - **Assistant** that answers in plain language and explains the reason behind every decision
 - **Notifications only when needed**: a concrete action or a solar surplus to use
 
-## 🧭 How it will work
+## How it will work
 
 ```mermaid
 flowchart LR
@@ -52,7 +60,7 @@ flowchart LR
 - **HouseMind** adds forecasts and decisions.
 - **Each home learns from its own data.** We ship the method, not pre-trained models. From day one HouseMind uses baseline rules and switches to the model only when it forecasts better.
 
-## 🎯 Goals
+## Goals
 
 | # | Goal | How we measure it |
 |---|---|---|
@@ -63,21 +71,21 @@ flowchart LR
 | O5 | Little data leaves the home | Data leaving the home network; accounts to create |
 | O6 | Built like a product | Automated tests, CI, documentation, recorded decisions |
 
-## 🗺️ Roadmap
+## Roadmap
 
 | Milestone | Outcome | Status |
 |---|---|---|
-| **M0** · Kickoff | Goals, repository, Jira and Confluence ready | ✅ Done |
-| **M1** · Design | Requirements, architecture, database schema, dataset selection | 🟡 In progress: dataset prepared; forecasts and optimizer studied on the development house (v0.2.0) |
-| **M2** · Foundations | Home Assistant connection and local database | ⚪ To do |
-| **M3** · Test home | Simulator of a real home inside Home Assistant | ⚪ To do |
-| **M4** · Setup | Guided setup, preferences and roles | ⚪ To do |
-| **M5** · Forecasts | Baseline rules, training, nightly comparison, retraining | ⚪ To do |
-| **M6** · Advice | Optimizer, dashboard, assistant and notifications | ⚪ To do |
-| **M7** · Automatic | Device control, one device at a time | ⚪ To do |
-| **M8** · Release | Installable add-on, tested on a real server | ⚪ To do |
+| **M0** · Kickoff | Goals, repository, Jira and Confluence ready | Done |
+| **M1** · Design | Requirements, architecture, database schema, dataset selection | In progress: dataset prepared; forecasts and optimizer studied on the development house (v0.2.0); web demo with Home Assistant (v0.3.0) |
+| **M2** · Foundations | Home Assistant connection and local database | To do |
+| **M3** · Test home | Simulator of a real home inside Home Assistant | To do |
+| **M4** · Setup | Guided setup, preferences and roles | To do |
+| **M5** · Forecasts | Baseline rules, training, nightly comparison, retraining | To do |
+| **M6** · Advice | Optimizer, dashboard, assistant and notifications | To do |
+| **M7** · Automatic | Device control, one device at a time | To do |
+| **M8** · Release | Installable add-on, tested on a real server | To do |
 
-## 🧱 Planned architecture
+## Planned architecture
 
 A single add-on, one Python process split into modules:
 
@@ -97,14 +105,14 @@ A single add-on, one Python process split into modules:
 
 Details are on Confluence, page *03 · Architettura*.
 
-## 🔒 Privacy
+## Privacy
 
 - Readings and history **stay on the home network**.
 - Only the **location** (for weather) and the **minimum context** the assistant needs leave the home.
 - **No account** to create: Home Assistant users are used.
 - Without internet, forecasts, plan and commands keep working. Only the assistant stops.
 
-## 💻 Development environment
+## Development environment
 
 Requires [Anaconda](https://www.anaconda.com/) or Miniconda.
 
@@ -129,7 +137,7 @@ mlflow ui --backend-store-uri sqlite:///data/NIST/runs/mlflow.db
 
 Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder under `NIST/runs/`, so the results stay readable without MLflow.
 
-## 📂 Repository layout
+## Repository layout
 
 | Folder | Content |
 |---|---|
@@ -148,7 +156,7 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 
 Each notebook lists in its first cell the notebooks to run before it.
 
-## 🛠️ How we work
+## How we work
 
 - Every task starts from a Jira issue in the **HOUSE** project.
 - Branches: `feature/HOUSE-NN-short-description` (or `fix/…`), opened from `dev`.
@@ -157,18 +165,18 @@ Each notebook lists in its first cell the notebooks to run before it.
 - Keys and tokens live only in `.env` (excluded from Git). **Never in the code.**
 - Licensed datasets stay **outside the repository**; notebooks must not save data tables in their outputs.
 
-## 🖥️ Requirements for use (planned)
+## Requirements for use (planned)
 
 - Home Assistant OS or Supervised (add-on support required)
 - A modest home server: amd64 or aarch64, at least 4 GB of RAM
 - Consumption sensors, plus solar production and battery if present, already visible in Home Assistant
 - Optional: an API key for the assistant
 
-## 📚 Documentation
+## Documentation
 
 - **[Confluence](https://giovdefran.atlassian.net/wiki/spaces/SCRUM/pages/98415)**: vision, requirements, architecture, datasets, costs, decisions, sprint log
 - **[Jira](https://giovdefran.atlassian.net/jira/software/projects/HOUSE/boards)**: epics and stories of the HOUSE project
 
-## 📄 License
+## License
 
 To be defined.
