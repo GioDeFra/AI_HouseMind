@@ -6,7 +6,19 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> 🚧 **Early stage.** The data of the development house (NIST) are prepared; forecasting models, requirements and architecture come next. There is no installable version yet. Progress is tracked in the [roadmap](#%EF%B8%8F-roadmap) below and on Jira.
+> 🚧 **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. Production code, requirements and architecture come next. There is no installable version yet. Progress is tracked in the [roadmap](#%EF%B8%8F-roadmap) below and on Jira.
+
+## 📊 Results on the development house
+
+Replay of March 2015 – January 2016 with out-of-sample forecasts, an example tariff and a simulated 10 kWh battery (`notebooks/optimizer/01_optimizer.ipynb`):
+
+| | Net bill | Self-sufficiency |
+|---|---|---|
+| Devices on their own controllers, with the battery | 279.3 € | 62.9 % |
+| HouseMind optimizer | 130.7 € (−53 %) | 71.0 % |
+| HouseMind optimizer, perfect forecasts | 87.1 € | 73.2 % |
+
+On the test months (November – January) the saving is 15 %. The heat pump starts less often, while the time outside the comfort band rises; both are discussed in the notebook.
 
 ---
 
@@ -56,7 +68,7 @@ flowchart LR
 | Milestone | Outcome | Status |
 |---|---|---|
 | **M0** · Kickoff | Goals, repository, Jira and Confluence ready | ✅ Done |
-| **M1** · Design | Requirements, architecture, database schema, dataset selection | 🟡 In progress: dataset selected and prepared |
+| **M1** · Design | Requirements, architecture, database schema, dataset selection | 🟡 In progress: dataset prepared; forecasts and optimizer studied on the development house (v0.2.0) |
 | **M2** · Foundations | Home Assistant connection and local database | ⚪ To do |
 | **M3** · Test home | Simulator of a real home inside Home Assistant | ⚪ To do |
 | **M4** · Setup | Guided setup, preferences and roles | ⚪ To do |
@@ -129,6 +141,7 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 | `notebooks/heat_pump/` | Heat pump and dehumidifier: analysis, forecasts 24 h and 2 h ahead, dehumidifier control |
 | `notebooks/non_controllable/` | Non-controllable consumption: forecasts 24 h and 2 h ahead |
 | `notebooks/flexible/` | Flexible loads: cycles, water heater, dehumidifier model and the device description for the optimizer |
+| `notebooks/optimizer/` | Optimizer: plans battery, heat pump, water heater, appliances and dehumidifier over the NIST year |
 | `notebooks/experiments/` | Register of discarded attempts and why |
 | `.github/` | CI: repository checks and ruff |
 
