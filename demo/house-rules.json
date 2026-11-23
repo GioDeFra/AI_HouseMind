@@ -1,0 +1,83 @@
+{
+ "about": "Rules of the home, edited from the demo page and read by notebooks/optimizer/01_optimizer.ipynb (HOUSE_RULES_FILE). Disabled rules fall back to the notebook defaults.",
+ "rules": [
+  {
+   "id": "tariff",
+   "type": "tariff",
+   "enabled": true,
+   "f1": 0.3,
+   "f2": 0.27,
+   "f3": 0.24,
+   "export": 0.1
+  },
+  {
+   "id": "comfort-cool",
+   "type": "comfort",
+   "enabled": true,
+   "season": "cool",
+   "min_c": 22.0,
+   "max_c": 24.0
+  },
+  {
+   "id": "comfort-heat",
+   "type": "comfort",
+   "enabled": true,
+   "season": "heat",
+   "min_c": 20.0,
+   "max_c": 22.0
+  },
+  {
+   "id": "away-widen",
+   "type": "away_widen",
+   "enabled": true,
+   "degrees": 1.5
+  },
+  {
+   "id": "battery-reserve",
+   "type": "battery_reserve",
+   "enabled": true,
+   "percent": 10.0
+  },
+  {
+   "id": "humidity-max",
+   "type": "humidity_max",
+   "enabled": true,
+   "percent": 55.0
+  },
+  {
+   "id": "heat-pump-min-on",
+   "type": "heat_pump_min_on",
+   "enabled": true,
+   "hours": 2.0
+  },
+  {
+   "id": "washer-delay",
+   "type": "max_delay",
+   "enabled": true,
+   "device": "washer",
+   "hours": 4.0
+  },
+  {
+   "id": "dryer-delay",
+   "type": "max_delay",
+   "enabled": true,
+   "device": "dryer",
+   "hours": 4.0
+  },
+  {
+   "id": "dishwasher-delay",
+   "type": "max_delay",
+   "enabled": true,
+   "device": "dishwasher",
+   "hours": 18.0
+  },
+  {
+   "id": "dishwasher-night",
+   "type": "quiet_hours",
+   "enabled": true,
+   "device": "dishwasher",
+   "from": "23:00",
+   "to": "07:00"
+  }
+ ]
+}

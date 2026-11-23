@@ -143,6 +143,7 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 | `notebooks/flexible/` | Flexible loads: cycles, water heater, dehumidifier model and the device description for the optimizer |
 | `notebooks/optimizer/` | Optimizer: plans battery, heat pump, water heater, appliances and dehumidifier over the NIST year |
 | `notebooks/experiments/` | Register of discarded attempts and why |
+| `demo/` | Web demo of the optimizer's NIST year, with house rules, the assistant chat and Home Assistant |
 | `.github/` | CI: repository checks and ruff |
 
 Each notebook lists in its first cell the notebooks to run before it.

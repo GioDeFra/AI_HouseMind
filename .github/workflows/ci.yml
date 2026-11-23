@@ -31,3 +31,10 @@ jobs:
       - run: pip install ruff==0.15.1
       - run: ruff check --output-format=github .
       - run: ruff format --check .
+
+  demo:
+    name: Demo image (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag housemind-demo demo
