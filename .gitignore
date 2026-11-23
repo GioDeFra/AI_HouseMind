@@ -14,3 +14,7 @@ documents/Pecan/
 # MLflow runs created outside DATA_DIR by mistake
 mlruns/
 mlartifacts/
+
+# Home Assistant of the demo: only its configuration is versioned
+demo/homeassistant/*
+!demo/homeassistant/configuration.yaml
