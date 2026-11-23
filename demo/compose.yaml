@@ -1,0 +1,30 @@
+# HouseMind demo with Home Assistant. From the demo folder:
+#   docker compose up -d                  Home Assistant on http://localhost:8123
+#   docker compose --profile app up -d    also the HouseMind demo, in a container, on http://localhost:8766
+# The demo can also run outside Docker: python demo/server.py (port 8765); only there can it recalculate the weeks.
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: housemind-homeassistant
+    volumes:
+      - ./homeassistant:/config:Z  # :Z lets the container write to the folder under SELinux
+    ports:
+      - "8123:8123"
+    environment:
+      - TZ=Europe/Rome
+    restart: unless-stopped
+
+  housemind:
+    profiles: [app]
+    build: .
+    container_name: housemind-demo
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      - HA_URL=http://homeassistant:8123
+    ports:
+      - "8766:8765"
+    depends_on:
+      - homeassistant
+    restart: unless-stopped
