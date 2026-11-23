@@ -1,0 +1,18 @@
+# Home Assistant configuration for the HouseMind demo.
+# Everything else (users, tokens, history) is created by Home Assistant in this folder and stays out of Git.
+default_config:
+
+# Switches HouseMind reads: change them here or from the HouseMind page, the other side follows.
+input_boolean:
+  housemind_battery:
+    name: HouseMind - battery
+    icon: mdi:home-battery
+  housemind_climate:
+    name: HouseMind - heat pump managed
+    icon: mdi:thermostat-auto
+  housemind_alarm:
+    name: HouseMind - alarm armed
+    icon: mdi:shield-home
+
+# The sensor.housemind_* entities (solar, consumption, battery, grid, heat pump, alerts) are written by the HouseMind
+# server through the Home Assistant API: they appear as soon as the demo page is open.
