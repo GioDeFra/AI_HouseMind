@@ -87,22 +87,18 @@ flowchart LR
 
 ## Planned architecture
 
-A single add-on, one Python process split into modules:
+Five microservices, shipped as a single Home Assistant add-on: each service is its own process with its own SQLite
+database, and they talk through MQTT events (a Mosquitto broker inside the add-on) and small internal REST APIs.
 
-| Module | Responsibility |
+| Service | Responsibility |
 |---|---|
-| Home Assistant connector | Reads states and history, sends commands and notifications |
-| External data | Weather from Open-Meteo and hourly prices |
-| Local storage | Readings, forecasts, plans, commands (database to be decided) |
-| Configuration | Setup, preferences and roles |
-| Forecasts | Baseline rules + quantile XGBoost |
-| Optimizer | 24-hour plan, recomputed every hour |
-| Command executor | Automatic mode with safety limits |
-| Notifications | Alerts only when needed |
-| Assistant | Chat with the LLM via API, read-only |
-| Web interface | Dashboard and setup through Ingress |
-| Simulator | Development only: replays a real home |
+| `connector` | The only contact with Home Assistant: readings, history, commands, notifications; weather and prices |
+| `forecaster` | Baseline rules and quantile XGBoost for solar, consumption and heat pump; nightly comparison, retraining |
+| `planner` | 24-hour plan every hour and on events; advice, device modes, commands in automatic mode, notifications |
+| `assistant` | Chat with the LLM via API; the only service holding the API key; read-only |
+| `web` | Dashboard, setup, rules and chat through Ingress |
 
+In development each service runs in its own container with Docker Compose, next to Home Assistant and the simulator.
 Details are on Confluence, page *03 · Architettura*.
 
 ## Privacy
@@ -152,6 +148,8 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 | `notebooks/optimizer/` | Optimizer: plans battery, heat pump, water heater, appliances and dehumidifier over the NIST year |
 | `notebooks/experiments/` | Register of discarded attempts and why |
 | `demo/` | Web demo of the optimizer's NIST year, with house rules, the assistant chat and Home Assistant |
+| `docs/sysml/` | System model in SysML v2: goals and requirements, blocks, hourly cycle, device states |
+| `docs/data-contract/` | Data contract for the sensor readings, in Open Data Contract Standard (ODCS) v3.2.0 |
 | `.github/` | CI: repository checks and ruff |
 
 Each notebook lists in its first cell the notebooks to run before it.
