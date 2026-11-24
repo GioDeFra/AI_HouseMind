@@ -1,0 +1,218 @@
+# Data contract for the sensor readings HouseMind receives from a home.
+# Format: Open Data Contract Standard (ODCS) v3.2.0, https://bitol-io.github.io/open-data-contract-standard/
+# The rules referenced by id (T1, Q3, A2...) are explained on Confluence, page 10 · Contratto dati e regole dati.
+
+apiVersion: v3.2.0
+kind: DataContract
+id: housemind-readings
+name: HouseMind sensor readings
+version: 0.1.0
+status: draft
+domain: home-energy
+
+description:
+  purpose: >-
+    Readings of the sensors declared in the home configuration (houses/<home>.yaml), as they arrive from
+    Home Assistant or from a dataset, and the regular intervals the forecasts and the optimizer are built on.
+  usage: >-
+    The user declares role, kind and unit of each sensor; HouseMind normalises, checks and aggregates the
+    readings. Invalid values become missing: they are never set to zero, interpolated or filled forward.
+  limitations: >-
+    Consumption covers only the components declared in the configuration, not necessarily the whole home.
+    Hourly statistics from Home Assistant carry no coverage, so their gaps inside the hour are not visible.
+
+schema:
+  # Raw readings, one row per sensor and timestamp, before any cleaning.
+  - name: readings
+    physicalType: table
+    description: Readings as received, in their original unit. Never overwritten (Q7).
+    quality:
+      - id: no_duplicate_readings
+        metric: duplicateValues
+        arguments:
+          properties: [sensor, ts]
+        mustBe: 0
+        dimension: uniqueness
+        severity: error
+        description: One value per sensor and timestamp (T1).
+    properties:
+      - name: sensor
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: Sensor as declared in the configuration (Home Assistant entity_id or dataset column).
+      - name: ts
+        logicalType: timestamp
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 2
+        logicalTypeOptions:
+          timezone: true
+          defaultTimezone: UTC
+        description: Time of the reading, in UTC (T1).
+      - name: value
+        logicalType: number
+        required: false
+        description: >-
+          Numeric value. Non-numeric Home Assistant states (unavailable, unknown) arrive as null.
+      - name: unit
+        logicalType: string
+        required: true
+        enum:
+          - value: W
+          - value: kW
+          - value: Wh
+          - value: kWh
+          - value: °C
+          - value: "%"
+        description: Unit declared for the sensor; converted on arrival (W for power, kWh for energy).
+      - name: source
+        logicalType: string
+        required: true
+        enum:
+          - value: ha_statistics_5min
+          - value: ha_statistics_hour
+          - value: ha_state
+          - value: dataset
+          - value: simulator
+        description: Where the reading comes from.
+
+  # Regular intervals after normalisation and aggregation: what the models read.
+  - name: intervals
+    physicalType: table
+    description: >-
+      One row per sensor and interval on a regular grid; an interval with too little data stays as a row
+      with a missing value (T6).
+    dataGranularityDescription: 15 minutes and 1 hour, per sensor
+    quality:
+      - id: no_duplicate_intervals
+        metric: duplicateValues
+        arguments:
+          properties: [sensor, resolution, start]
+        mustBe: 0
+        dimension: uniqueness
+        severity: error
+      - id: load_power_not_negative
+        type: sql
+        description: >-
+          A load cannot draw negative power (Q3). Grid, battery and inverter sensors are excluded:
+          there the sign has a meaning declared in the configuration.
+        query: >-
+          SELECT COUNT(*) FROM {object}
+          WHERE kind = 'power' AND role NOT IN ('grid', 'battery') AND value < 0
+        mustBe: 0
+        dimension: accuracy
+        severity: warning
+      - id: air_temperature_range
+        type: sql
+        description: Air temperature outside -50..60 °C is treated as missing (Q3, Q4).
+        query: >-
+          SELECT COUNT(*) FROM {object}
+          WHERE kind = 'temperature' AND (value < -50 OR value > 60)
+        mustBe: 0
+        dimension: accuracy
+        severity: warning
+      - id: humidity_range
+        type: sql
+        description: Relative humidity outside 0..100 % is treated as missing (Q3).
+        query: >-
+          SELECT COUNT(*) FROM {object}
+          WHERE kind = 'humidity' AND (value < 0 OR value > 100)
+        mustBe: 0
+        dimension: accuracy
+        severity: warning
+      - id: valid_intervals_are_covered
+        type: sql
+        description: An interval counts only if at least 80 % of it is covered by valid readings (A2).
+        query: >-
+          SELECT COUNT(*) FROM {object}
+          WHERE value IS NOT NULL AND coverage < 0.8
+        mustBe: 0
+        dimension: completeness
+        severity: error
+    properties:
+      - name: sensor
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+      - name: resolution
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 2
+        enum:
+          - value: 15min
+          - value: 1h
+      - name: start
+        logicalType: timestamp
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 3
+        logicalTypeOptions:
+          timezone: true
+          defaultTimezone: UTC
+        description: >-
+          Start of the interval [start, start + resolution) in UTC (T2). The value can be used only once
+          the interval has ended (T3).
+      - name: role
+        logicalType: string
+        required: true
+        description: Role of the sensor in the configuration (consumption, pv, submeter, grid, battery...).
+      - name: kind
+        logicalType: string
+        required: true
+        enum:
+          - value: power
+            description: Mean over the interval, in W (A1).
+          - value: counter
+            description: Difference between first and last reading, in kWh; a negative step is a reset.
+          - value: energy
+            description: Sum of the energy already split by interval, in kWh.
+          - value: temperature
+            description: Mean, in °C; never added to consumption (S4).
+          - value: humidity
+            description: Mean, in %; never added to consumption (S4).
+      - name: value
+        logicalType: number
+        required: false
+        description: Aggregated value; null when invalid or not covered enough (Q1, A2).
+      - name: coverage
+        logicalType: number
+        required: true
+        logicalTypeOptions:
+          minimum: 0
+          maximum: 1
+        description: Share of the interval covered by valid readings. Kept for quality reports, not used by models (A4).
+      - name: invalidated_by
+        logicalType: string
+        required: false
+        description: Id of the rule that invalidated the value, for the quality report (Q6).
+
+slaProperties:
+  - id: reading_frequency
+    property: frequency
+    value: "5"
+    unit: min
+    element: readings.ts
+    description: New readings are read from Home Assistant every 5 minutes.
+  - id: hourly_interval_latency
+    property: latency
+    value: "5"
+    unit: min
+    element: intervals.start
+    description: The hour just ended is available about 5 minutes after it closes.
+  - id: readings_retention
+    property: retention
+    value: "90"
+    unit: d
+    element: readings.ts
+    description: Raw and 15-minute data are kept for 90 days.
+  - id: hourly_retention
+    property: retention
+    value: forever
+    element: intervals.start
+    description: Hourly intervals are kept for as long as the add-on is installed.
+
+tags: [housemind, home-assistant, energy, timeseries]
