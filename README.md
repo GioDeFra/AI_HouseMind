@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. A web demo replays the results next to Home Assistant. Production code, requirements and architecture come next. There is no installable version yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. A web demo replays the results next to Home Assistant. The product is designed: requirements, an architecture of five microservices, the data contract, the configuration of a home and a SysML model of the system. The production code comes next. There is no installable version yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
@@ -76,7 +76,7 @@ flowchart LR
 | Milestone | Outcome | Status |
 |---|---|---|
 | **M0** · Kickoff | Goals, repository, Jira and Confluence ready | Done |
-| **M1** · Design | Requirements, architecture, database schema, dataset selection | In progress: dataset prepared; forecasts and optimizer studied on the development house (v0.2.0); web demo with Home Assistant (v0.3.0) |
+| **M1** · Design | Requirements, architecture, database schema, dataset selection | Done: data, forecasts and optimizer studied on the development house (v0.2.0), web demo (v0.3.0), system design (v0.4.0) |
 | **M2** · Foundations | Home Assistant connection and local database | To do |
 | **M3** · Test home | Simulator of a real home inside Home Assistant | To do |
 | **M4** · Setup | Guided setup, preferences and roles | To do |
