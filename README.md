@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. A web demo replays the results next to Home Assistant. Production code, requirements and architecture come next. There is no installable version yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. A web demo replays the results next to Home Assistant. The product is designed: requirements, an architecture of five microservices, the data contract, the configuration of a home and a SysML model of the system. The production code comes next. There is no installable version yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
@@ -76,7 +76,7 @@ flowchart LR
 | Milestone | Outcome | Status |
 |---|---|---|
 | **M0** · Kickoff | Goals, repository, Jira and Confluence ready | Done |
-| **M1** · Design | Requirements, architecture, database schema, dataset selection | In progress: dataset prepared; forecasts and optimizer studied on the development house (v0.2.0); web demo with Home Assistant (v0.3.0) |
+| **M1** · Design | Requirements, architecture, database schema, dataset selection | Done: data, forecasts and optimizer studied on the development house (v0.2.0), web demo (v0.3.0), system design (v0.4.0) |
 | **M2** · Foundations | Home Assistant connection and local database | To do |
 | **M3** · Test home | Simulator of a real home inside Home Assistant | To do |
 | **M4** · Setup | Guided setup, preferences and roles | To do |
@@ -87,22 +87,18 @@ flowchart LR
 
 ## Planned architecture
 
-A single add-on, one Python process split into modules:
+Five microservices, shipped as a single Home Assistant add-on: each service is its own process with its own SQLite
+database, and they talk through MQTT events (a Mosquitto broker inside the add-on) and small internal REST APIs.
 
-| Module | Responsibility |
+| Service | Responsibility |
 |---|---|
-| Home Assistant connector | Reads states and history, sends commands and notifications |
-| External data | Weather from Open-Meteo and hourly prices |
-| Local storage | Readings, forecasts, plans, commands (database to be decided) |
-| Configuration | Setup, preferences and roles |
-| Forecasts | Baseline rules + quantile XGBoost |
-| Optimizer | 24-hour plan, recomputed every hour |
-| Command executor | Automatic mode with safety limits |
-| Notifications | Alerts only when needed |
-| Assistant | Chat with the LLM via API, read-only |
-| Web interface | Dashboard and setup through Ingress |
-| Simulator | Development only: replays a real home |
+| `connector` | The only contact with Home Assistant: readings, history, commands, notifications; weather and prices |
+| `forecaster` | Baseline rules and quantile XGBoost for solar, consumption and heat pump; nightly comparison, retraining |
+| `planner` | 24-hour plan every hour and on events; advice, device modes, commands in automatic mode, notifications |
+| `assistant` | Chat with the LLM via API; the only service holding the API key; read-only |
+| `web` | Dashboard, setup, rules and chat through Ingress |
 
+In development each service runs in its own container with Docker Compose, next to Home Assistant and the simulator.
 Details are on Confluence, page *03 · Architettura*.
 
 ## Privacy
@@ -152,6 +148,8 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 | `notebooks/optimizer/` | Optimizer: plans battery, heat pump, water heater, appliances and dehumidifier over the NIST year |
 | `notebooks/experiments/` | Register of discarded attempts and why |
 | `demo/` | Web demo of the optimizer's NIST year, with house rules, the assistant chat and Home Assistant |
+| `docs/sysml/` | System model in SysML v2: goals and requirements, blocks, hourly cycle, device states |
+| `docs/data-contract/` | Data contract for the sensor readings, in Open Data Contract Standard (ODCS) v3.2.0 |
 | `.github/` | CI: repository checks and ruff |
 
 Each notebook lists in its first cell the notebooks to run before it.
