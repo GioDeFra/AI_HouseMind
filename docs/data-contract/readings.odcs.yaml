@@ -100,7 +100,7 @@ schema:
           there the sign has a meaning declared in the configuration.
         query: >-
           SELECT COUNT(*) FROM {object}
-          WHERE kind = 'power' AND role NOT IN ('grid', 'battery') AND value < 0
+          WHERE kind = 'power' AND role NOT IN ('grid_import', 'grid_export', 'battery', 'pv') AND value < 0
         mustBe: 0
         dimension: accuracy
         severity: warning
