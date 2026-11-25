@@ -1,0 +1,63 @@
+# What is worth a look. Each alert names the part of HouseMind and the decision it watches.
+groups:
+  - name: services
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.job }} is not answering"}
+      - alert: ServiceErrors
+        expr: increase(housemind_job_runs_total{result="error"}[30m]) > 3
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.service }}: its periodic work keeps failing"}
+
+  - name: data
+    rules:
+      - alert: NoNewReadings
+        # absent(): no reading ever stored is as bad as no recent one
+        expr: (time() - housemind_newest_reading_timestamp_seconds{job="connector"} > 1800) or absent(housemind_newest_reading_timestamp_seconds{job="connector"})
+        for: 30m
+        labels: {severity: critical}
+        annotations: {summary: "No new reading from Home Assistant for more than 30 minutes"}
+      - alert: WeatherStale
+        expr: time() - housemind_weather_issued_timestamp_seconds{job="connector"} > 3 * 3600
+        labels: {severity: warning}
+        annotations: {summary: "The weather forecast is older than 3 hours (offline?)"}
+      - alert: ManyRejectedReadings
+        expr: sum(rate(housemind_readings_total{job="connector",outcome=~"rejected_.*"}[1h])) > 0.1 * sum(rate(housemind_readings_total{job="connector"}[1h]))
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "More than 10 % of the readings are refused by the data contract"}
+
+  - name: model
+    rules:
+      - alert: DataDrift
+        expr: housemind_drift_psi{job="forecaster"} > 0.25
+        labels: {severity: info}
+        annotations: {summary: "{{ $labels.quantity }}: {{ $labels.feature }} has drifted (PSI {{ $value | printf \"%.2f\" }}); a training follows (D-49)"}
+      - alert: SuddenChangeWaiting
+        expr: housemind_training_requests_pending{job="forecaster"} > 0
+        labels: {severity: warning}
+        annotations: {summary: "A training waits for the administrator after a sudden change (D-51)"}
+      - alert: ModelNotUsed
+        expr: housemind_model_version{job="forecaster"} > 0 and housemind_model_in_use{job="forecaster"} == 0
+        for: 4d
+        labels: {severity: info}
+        annotations: {summary: "{{ $labels.quantity }}: a model exists but the baseline rule has been in use for 4 days"}
+      - alert: ForecastBadlyCalibrated
+        expr: housemind_forecast_coverage{job="forecaster",method="model"} < 0.6 or housemind_forecast_coverage{job="forecaster",method="model"} > 0.95
+        for: 2d
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.quantity }}: P10-P90 holds {{ $value | humanizePercentage }} of the values, not about 80 %"}
+
+  - name: planner
+    rules:
+      - alert: PlansFallingBack
+        expr: increase(housemind_plans_total{job="planner",kind="fallback"}[6h]) > 3
+        labels: {severity: warning}
+        annotations: {summary: "The planner keeps falling back to the safe plan (forecasts missing?)"}
+      - alert: PlanTooSlow
+        expr: histogram_quantile(0.95, rate(housemind_plan_solve_seconds_bucket{job="planner"}[1h])) > 60
+        labels: {severity: warning}
+        annotations: {summary: "A plan takes more than 60 s (RNF-03)"}
