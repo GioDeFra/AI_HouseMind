@@ -32,9 +32,55 @@ jobs:
       - run: ruff check --output-format=github .
       - run: ruff format --check .
 
+  tests:
+    name: Services (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q --cov
+
+  dependencies:
+    name: Known vulnerabilities (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install . pip-audit==2.9.0
+      - run: pip-audit --skip-editable --progress-spinner off
+
   demo:
     name: Demo image (Docker)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker build --tag housemind-demo demo
+
+  services:
+    name: Services image (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --file deploy/compose.yaml config --quiet
+      - run: docker build --file deploy/Dockerfile --tag housemind-services .
+      - name: Image vulnerabilities (Trivy)
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --quiet
+          --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 housemind-services
+      - name: Broker permissions (real mosquitto)
+        run: sh deploy/mosquitto/check_acl.sh
+      - name: Monitoring configuration (promtool)
+        run: >-
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/etc/prometheus:ro"
+          prom/prometheus:v3.1.0 check config /etc/prometheus/prometheus.yml
+      - name: Every service starts its imports
+        run: >-
+          docker run --rm housemind-services python -c
+          "import importlib, importlib.util, pkgutil, housemind;
+          [importlib.import_module(f'housemind.{m.name}.__main__') for m in pkgutil.iter_modules(housemind.__path__)
+          if m.ispkg and importlib.util.find_spec(f'housemind.{m.name}.__main__')]"

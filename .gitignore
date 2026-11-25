@@ -18,3 +18,9 @@ mlartifacts/
 # Home Assistant of the demo: only its configuration is versioned
 demo/homeassistant/*
 !demo/homeassistant/configuration.yaml
+
+# Python package builds
+*.egg-info/
+build/
+.coverage
+models/

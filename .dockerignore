@@ -1,0 +1,6 @@
+# Only what the services image needs; data and notebooks never enter the build context.
+*
+!pyproject.toml
+!src/
+!houses/
+**/__pycache__
