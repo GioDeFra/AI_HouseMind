@@ -77,13 +77,13 @@ flowchart LR
 |---|---|---|
 | **M0** · Kickoff | Goals, repository, Jira and Confluence ready | Done |
 | **M1** · Design | Requirements, architecture, database schema, dataset selection | Done: data, forecasts and optimizer studied on the development house (v0.2.0), web demo (v0.3.0), system design (v0.4.0) |
-| **M2** · Foundations | Home Assistant connection and local database | To do |
-| **M3** · Test home | Simulator of a real home inside Home Assistant | To do |
+| **M2** · Foundations | Home Assistant connection, local database and a first complete chain | Done: connector, forecaster (baseline rule, model, nightly comparison, drift), battery planner, closed-loop simulation, security, monitoring (v0.5.0) |
+| **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | To do |
 | **M4** · Setup | Guided setup, preferences and roles | To do |
-| **M5** · Forecasts | Baseline rules, training, nightly comparison, retraining | To do |
-| **M6** · Advice | Optimizer, dashboard, assistant and notifications | To do |
+| **M5** · Forecasts | The study of the notebooks run on each home (cross-validation, tuning, calibration) on a paired PC or the user's own cloud; the same features in study and production; 2-hour models; heat pump | To do |
+| **M6** · Advice | Full optimizer (heat pump, water heater, appliances), dashboard, assistant | To do |
 | **M7** · Automatic | Device control, one device at a time | To do |
-| **M8** · Release | Installable add-on, tested on a real server | To do |
+| **M8** · Release | Installable add-on; dress rehearsal on a real home and server | To do |
 
 ## Planned architecture
 
@@ -107,6 +107,9 @@ Details are on Confluence, page *03 · Architettura*.
 - Only the **location** (for weather) and the **minimum context** the assistant needs leave the home.
 - **No account** to create: Home Assistant users are used.
 - Without internet, forecasts, plan and commands keep working. Only the assistant stops.
+- Raw readings are kept **90 days**; the user can **export or delete** all the data.
+- Every service has its own user on the MQTT broker and may use only its own topics. Threats, risks and the
+  ALTAI checklist are on Confluence, page *11 · Sicurezza, privacy e rischi*.
 
 ## Development environment
 
@@ -133,6 +136,64 @@ mlflow ui --backend-store-uri sqlite:///data/NIST/runs/mlflow.db
 
 Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder under `NIST/runs/`, so the results stay readable without MLflow.
 
+### Services
+
+The services are a Python package in `src/housemind`. Install it in the environment, editable, and run the tests:
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+To start the five services with the MQTT broker, from the repository root:
+
+```bash
+docker compose -f deploy/compose.yaml up -d --build
+```
+
+The connector reads Home Assistant with `HA_URL` and `HA_TOKEN` from `.env` (in the add-on the Supervisor provides both): the first time it imports the hourly history (`HISTORY_DAYS`, default 365), then the 5-minute statistics every 5 minutes, and once an hour a weather forecast from Open-Meteo.
+
+The services pass data to each other inside MQTT events: the connector sends the hourly series and the weather, the forecaster sends the forecast in use (baseline rule or model, chosen by a nightly comparison), the planner plans the battery and writes advice. To run the closed loop (forecast, plan, act, again every hour) on an hourly CSV in kW:
+
+```bash
+python -m housemind.simulation --house houses/nist.yaml --nist ./data --test-days 28
+```
+
+It prints, for baseline forecasts, model forecasts and perfect forecasts, the cost with and without HouseMind and the limits broken. Any other home works with `--csv` (columns `time`, `consumption_kw`, optionally `--pv <column>`).
+
+Each home is described in `houses/<home>.yaml`: copy `houses/example.yaml` and point `HOUSE_CONFIG` (or `HOUSE` with Compose) to it; each service keeps its own SQLite database in `/data`.
+
+### Monitoring
+
+Every service exposes its metrics for Prometheus on `/metrics` (port 9100, internal network only): readings received and refused, data freshness, error and calibration of the forecasts, drift, the model in use, cost and saving of the plans, solve time, failures. With the `monitoring` profile, Prometheus collects them and Grafana shows the *HouseMind* dashboard; the alert rules are in `deploy/monitoring/alerts.yml`:
+
+```bash
+docker compose -f deploy/compose.yaml --profile monitoring up -d --build
+```
+
+Prometheus answers on http://127.0.0.1:9090 and Grafana on http://127.0.0.1:3000 (user `admin`, password generated at the first start: `docker compose -f deploy/compose.yaml exec grafana cat /run/housemind/secrets/grafana`).
+
+For the family, the connector writes four sensors in Home Assistant (`sensor.housemind_status`, `_data_age`, `_forecast`, `_saving`) and sends a notification to the phone (`NOTIFY_SERVICE`, for example `notify.mobile_app_<phone>`) when a service stops answering or the readings stop arriving, and again when the problem is over.
+
+### Training on a PC of the home
+
+The heavy part of training can run on a PC of the home instead of the home server (D-54). Pair it once with the six-digit code HouseMind shows, then let it search:
+
+```bash
+docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing
+pip install -e ".[trainer]"
+python -m housemind.trainer --server http://<home server>:8765 --code <code> --minutes 60
+```
+
+The PC downloads the data over the home network, searches the hyperparameters with Optuna and sends back only the best ones; the home server tries them against its own and keeps the better. The forecaster's API is on when `TRAINER_PORT` is set. The full study of the notebooks on each home, a background mode and a guide for Linux, Windows and macOS come in M5.
+
+### Reproducing the results
+
+1. **Environment.** `conda env create -f environment.yml`, then `pip install -e ".[dev]"`. Package versions are pinned in `environment.yml` and `requirements.txt`; models and synthetic data use fixed seeds.
+2. **Data.** Download the NIST NZERTF Year 2 data (see `notebooks/dataset_selection.ipynb` and `documents/NIST/`) into `DATA_DIR`. Datasets are never committed.
+3. **Study.** Run the notebooks in the order their first cell gives, starting from `csv_to_parquet` and `eda/01_metadata_selection`. Every model run is logged to MLflow (see above) with its metrics and files.
+4. **Product.** `pytest` runs every test on synthetic data, as the CI does; `DATA_DIR=./data pytest tests/test_real_data.py` adds the closed loop on the NIST home; the simulation command above prints the full table.
+
 ## Repository layout
 
 | Folder | Content |
@@ -150,7 +211,11 @@ Then open http://127.0.0.1:5000. Each run also keeps its files in its own folder
 | `demo/` | Web demo of the optimizer's NIST year, with house rules, the assistant chat and Home Assistant |
 | `docs/sysml/` | System model in SysML v2: goals and requirements, blocks, hourly cycle, device states |
 | `docs/data-contract/` | Data contract for the sensor readings, in Open Data Contract Standard (ODCS) v3.2.0 |
-| `.github/` | CI: repository checks and ruff |
+| `src/housemind/` | The services: `common` (configuration, database, events) and `connector`, `forecaster`, `planner`, `assistant`, `web` |
+| `tests/` | Tests of the services, run with pytest |
+| `houses/` | Configuration of each home: sensors, devices, tariff |
+| `deploy/` | Docker Compose for the services; `deploy/mosquitto/` broker settings, users and topic permissions; `deploy/monitoring/` Prometheus, alert rules and the Grafana dashboard |
+| `.github/` | CI: repository checks, ruff, pytest and the Docker images |
 
 Each notebook lists in its first cell the notebooks to run before it.
 
