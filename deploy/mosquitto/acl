@@ -1,0 +1,43 @@
+# Who may publish (write) and read each topic. A service that is taken over can still only send what it
+# sends anyway: only the planner asks for commands, only the connector speaks for Home Assistant.
+
+user connector
+topic write housemind/readings/ready
+topic write housemind/series/updated
+topic write housemind/weather/updated
+topic write housemind/commands/result
+topic write housemind/health/connector
+topic read housemind/commands/request
+topic read housemind/notifications/send
+topic read housemind/health/+
+topic read housemind/forecasts/updated
+topic read housemind/plan/updated
+
+user forecaster
+topic read housemind/series/updated
+topic read housemind/weather/updated
+topic read housemind/readings/ready
+topic read housemind/training/decision
+topic write housemind/forecasts/updated
+topic write housemind/notifications/send
+topic write housemind/health/forecaster
+
+user planner
+topic read housemind/forecasts/updated
+topic read housemind/rules/changed
+topic read housemind/commands/result
+topic write housemind/plan/updated
+topic write housemind/commands/request
+topic write housemind/notifications/send
+topic write housemind/health/planner
+
+user assistant
+topic read housemind/plan/updated
+topic read housemind/forecasts/updated
+topic write housemind/health/assistant
+
+user web
+topic read housemind/#
+topic write housemind/rules/changed
+topic write housemind/training/decision
+topic write housemind/health/web
