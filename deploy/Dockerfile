@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir . \
 COPY houses ./houses
 # the services never run as root: a service that is taken over cannot touch the rest of the system
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin housemind \
-    && mkdir -p /data && chown housemind /data
+    && mkdir -p /data /run/housemind/testhome && chown housemind /data /run/housemind/testhome
 USER housemind
 ENV HOUSE_CONFIG=/app/houses/example.yaml \
     HOUSEMIND_DATA=/data

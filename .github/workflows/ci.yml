@@ -67,6 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose --file deploy/compose.yaml config --quiet
+      - run: docker compose --file deploy/compose.yaml --file deploy/test-home.yaml config --quiet
       - run: docker build --file deploy/Dockerfile --tag housemind-services .
       - name: Image vulnerabilities (Trivy)
         run: >-

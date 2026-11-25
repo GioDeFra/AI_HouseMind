@@ -1,0 +1,57 @@
+# The test home (M3): a development Home Assistant next to the services, with a recorded home replayed in it.
+# Once, on the development PC (needs the study's NIST files in data/):
+#   python -m housemind.testhome csv --nist data data/test-home.csv
+# Then, from the repository root:
+#   HOUSE=test-home docker compose -f deploy/compose.yaml -f deploy/test-home.yaml up -d --build
+# Home Assistant is at http://127.0.0.1:8123, user housemind; the password is in the testhome volume:
+#   docker compose -f deploy/compose.yaml -f deploy/test-home.yaml exec replay cat /run/housemind/testhome/homeassistant-password
+# To start again from scratch: ... down -v (removes the volumes of the services too).
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.10.4
+    volumes:
+      - homeassistant:/config
+      - ./homeassistant/configuration.yaml:/config/configuration.yaml:ro,Z
+    ports:
+      - "127.0.0.1:8123:8123"
+    restart: unless-stopped
+
+  # prepares Home Assistant (owner and token), imports the past of the home, then writes its readings live
+  replay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: housemind-services
+    command: ["python", "-m", "housemind.testhome", "run", "--csv", "/datasets/test-home.csv"]
+    environment:
+      HA_URL: http://homeassistant:8123
+      HOUSE_CONFIG: /app/houses/test-home.yaml
+      TESTHOME_DIR: /run/housemind/testhome
+      LOG_LEVEL: INFO
+    volumes:
+      - ../data:/datasets:ro,Z
+      - ../houses:/app/houses:ro,Z
+      - testhome:/run/housemind/testhome
+    depends_on:
+      - homeassistant
+    healthcheck:  # ready once the past is in Home Assistant
+      test: ["CMD", "python", "-c", "import os, sys; sys.exit(not os.path.exists('/run/housemind/testhome/replay.json'))"]
+      interval: 10s
+      retries: 60
+    restart: unless-stopped
+
+  # the connector reads the test home instead of the Home Assistant in .env
+  connector:
+    environment:
+      HA_URL: http://homeassistant:8123
+      HA_TOKEN_FILE: /run/housemind/testhome/homeassistant
+      NOTIFY_SERVICE: notify.persistent_notification  # no phone here: alerts go to the bell in Home Assistant
+    volumes:
+      - testhome:/run/housemind/testhome:ro
+    depends_on:
+      replay:
+        condition: service_healthy
+
+volumes:
+  homeassistant:
+  testhome:
