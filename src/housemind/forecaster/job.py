@@ -1,0 +1,158 @@
+"""The forecaster's work.
+
+Events: the series and the weather from the connector are stored as they arrive. Every hour: the baseline
+rule and the champion both forecast the next 24 hours (the model in shadow), and the forecast of the
+active source is sent to the planner. Once a day: yesterday is scored, drift is checked and, when due, a
+new version is trained.
+"""
+
+import logging
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from housemind.common import metrics
+from housemind.common.events import (
+    FORECASTS_UPDATED,
+    NOTIFICATIONS_SEND,
+    ForecastStep,
+    ForecastsUpdated,
+    Notification,
+)
+from housemind.common.times import floor
+from housemind.forecaster.baseline import baseline_forecast
+from housemind.forecaster.data import observations, store_series, store_weather
+from housemind.forecaster.features import HOUR
+from housemind.forecaster.model import champion, model_forecast, train
+from housemind.forecaster.monitor import (
+    BASELINE,
+    active_source,
+    ask_before_training,
+    data_drift,
+    decide,
+    evaluate_day,
+    level_change,
+    model_source,
+    retraining_due,
+    store_forecast,
+    suspicious,
+    training_request,
+)
+
+log = logging.getLogger(__name__)
+DAY = timedelta(days=1)
+
+
+def on_series(service, event):
+    store_series(service.db, event)
+
+
+def on_weather(service, event):
+    store_weather(service.db, event)
+
+
+class Forecaster:
+    def __init__(self, model_dir, clock=None):
+        self.model_dir = model_dir
+        self.clock = clock or (lambda: datetime.now(UTC))
+        self.last_issue = None
+        self.last_day = None
+
+    def quantities(self, config):
+        return ["consumption", "pv"] if config.sensors.pv else ["consumption"]
+
+    def __call__(self, service):
+        now = self.clock()
+        tz = ZoneInfo(service.config.home.timezone)
+        today = floor(now, DAY)
+        if self.last_day != today:
+            for quantity in self.quantities(service.config):
+                self.daily(service, quantity, tz, now, today)
+            self.last_day = today
+        issue = floor(now, HOUR)
+        if self.last_issue != issue:
+            for quantity in self.quantities(service.config):
+                self.forecast(service, quantity, tz, issue)
+            self.last_issue = issue
+
+    def daily(self, service, quantity, tz, now, today):
+        scored = evaluate_day(service.db, quantity, today - DAY)
+        if scored:
+            log.info("%s yesterday: %s", quantity, {s: round(v["pinball"], 3) for s, v in scored.items()})
+        for source, result in scored.items():
+            method = BASELINE if source == BASELINE else "model"
+            metrics.FORECAST_PINBALL.labels(quantity, method).set(result["pinball"])
+            metrics.FORECAST_COVERAGE.labels(quantity, method).set(result["coverage"])
+        drift = data_drift(service.db, quantity, tz, now)
+        for feature, value in drift.items():
+            metrics.DRIFT_PSI.labels(quantity, feature).set(value)
+        ratio = level_change(service.db, quantity, tz, now)
+        if ratio is not None:
+            metrics.LEVEL_RATIO.labels(quantity).set(ratio)
+        if suspicious(ratio):
+            # it may be a real change in the home, or data someone altered: a person decides (D-51)
+            reason = ask_before_training(service.db, quantity, f"level changed by a factor {ratio:.1f}", now)
+            if reason:
+                message = (
+                    f"Negli ultimi giorni il livello di {quantity} è {ratio:.1f} volte quello abituale. "
+                    "Se in casa è cambiato qualcosa (un'auto elettrica, una casa vuota) conferma dalla pagina "
+                    "di controllo: fino ad allora il modello non viene riaddestrato."
+                )
+                service.bus.publish(
+                    NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message)
+                )
+                metrics.NOTIFICATIONS.labels(service.name).inc()
+            metrics.PENDING_REQUESTS.set(
+                len(service.db.execute("SELECT id FROM training_requests WHERE status = 'pending'").fetchall())
+            )
+            return
+        reason = retraining_due(service.db, quantity, drift, now)
+        if reason:
+            self.retrain(service, quantity, tz, now, reason)
+
+    def retrain(self, service, quantity, tz, now, reason):
+        model_id, report = train(service.db, quantity, tz, now, self.model_dir)
+        log.info("training (%s): %s", reason, report)
+        row = champion(service.db, quantity)
+        if model_id is None:
+            outcome = "not_enough_data"
+        else:
+            outcome = "champion" if row is not None and row["id"] == model_id else "kept_aside"
+        metrics.TRAININGS.labels(quantity, outcome).inc()
+
+    def on_decision(self, service, event):
+        """The administrator approved or refused a training held back by a sudden drift."""
+        now = self.clock()
+        decided = decide(service.db, event.quantity, event.approve, now)
+        metrics.PENDING_REQUESTS.set(
+            len(service.db.execute("SELECT id FROM training_requests WHERE status = 'pending'").fetchall())
+        )
+        if not decided or not event.approve:
+            return
+        self.retrain(service, event.quantity, ZoneInfo(service.config.home.timezone), now, "approved by the admin")
+        row = training_request(service.db, event.quantity, ["approved"])
+        with service.db:
+            service.db.execute("UPDATE training_requests SET status = 'done' WHERE id = ?", (row["id"],))
+
+    def forecast(self, service, quantity, tz, issue):
+        if not any(v is not None for v in observations(service.db, quantity).values()):
+            return
+        steps = {BASELINE: baseline_forecast(observations(service.db, quantity), issue, tz)}
+        row = champion(service.db, quantity)
+        if row is not None:
+            steps[model_source(row)] = model_forecast(service.db, quantity, issue, tz)
+        for source, values in steps.items():
+            store_forecast(service.db, quantity, issue, source, values)
+        source = active_source(service.db, quantity)
+        chosen = steps.get(source) or steps[BASELINE]
+        metrics.MODEL_IN_USE.labels(quantity).set(0 if source == BASELINE or not steps.get(source) else 1)
+        metrics.MODEL_VERSION.labels(quantity).set(row["version"] if row is not None else 0)
+        if not chosen:
+            return
+        event = ForecastsUpdated(
+            source=service.name,
+            issued_at=issue,
+            quantity=quantity,
+            method=source if steps.get(source) else BASELINE,
+            steps=[ForecastStep(valid_at=t, p10=p10, p50=p50, p90=p90) for t, p10, p50, p90 in chosen],
+        )
+        service.bus.publish(FORECASTS_UPDATED, event)

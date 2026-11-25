@@ -1,0 +1,51 @@
+# Example home configuration. Copy it to houses/<your-home>.yaml and replace the values with your own.
+# Format: Confluence page 09 · Configurazione della casa (D-26).
+# Every source is a Home Assistant entity id; HouseMind reads only the sensors listed here.
+# Only home, tariff, sensors.consumption and one device are required; everything else can be left out.
+
+version: 1
+
+home:
+  name: My home
+  latitude: 41.90             # used for the weather forecast and the sun position
+  longitude: 12.50
+  timezone: Europe/Rome
+  holidays: IT                # country code; holidays count as weekend days in the forecasts
+
+tariff:
+  type: time_bands            # time_bands (F1/F2/F3) or hourly (one price per hour, read from the supplier)
+  buy_eur_kwh: {F1: 0.30, F2: 0.27, F3: 0.24}
+  sell_eur_kwh: 0.10
+  contracted_kw: 4.5          # contracted power: the plan never draws more than this from the grid
+
+sensors:
+  consumption:                # what the whole home uses, from a clamp on the panel; without one: {from: balance}
+    {source: sensor.home_power, kind: power, unit: W}
+  grid_import:                # energy bought, as the main meter counts it
+    {source: sensor.grid_import_energy, kind: counter, unit: kWh}
+  pv:                         # one entry per inverter; leave empty without solar panels
+    - {source: sensor.inverter_energy, kind: counter, unit: kWh}
+  grid_export:
+    {source: sensor.grid_export_energy, kind: counter, unit: kWh}
+  submeters:                  # optional: smart plugs or meters on single devices
+    - {source: sensor.washing_machine_power, kind: power, unit: W}
+    - {source: sensor.dishwasher_power, kind: power, unit: W}
+  indoor_temperature:
+    {source: sensor.living_room_temperature, kind: temperature, unit: °C}
+
+devices:                      # what HouseMind can plan; control is the entity used in automatic mode
+  - id: heat_pump
+    kind: heat_pump
+    control: climate.heat_pump
+    max_kw: 2.5
+  - id: washing_machine
+    kind: shiftable_cycle
+    power: sensor.washing_machine_power
+  - id: dishwasher
+    kind: shiftable_cycle
+    power: sensor.dishwasher_power
+  - id: battery
+    kind: battery
+    capacity_kwh: 5
+    max_charge_kw: 2.5
+    max_discharge_kw: 2.5

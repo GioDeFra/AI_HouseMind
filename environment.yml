@@ -22,6 +22,7 @@ dependencies:
   - nbformat
   # tests
   - pytest
+  - pytest-cov
   # historical weather forecasts in GRIB format (dataset preparation)
   - eccodes
   - python-eccodes

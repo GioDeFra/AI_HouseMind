@@ -3,3 +3,15 @@ line-length = 120
 
 # Notebooks of discarded attempts keep the code they were tested with and are not linted
 extend-exclude = ["notebooks/experiments/*/*.ipynb"]
+
+[lint]
+# Security rules (the same as Bandit) on top of the defaults
+extend-select = ["S"]
+
+[lint.per-file-ignores]
+# tests use assert and fake tokens on purpose
+"tests/*" = ["S101", "S105", "S106", "S310"]  # S310: tests call local test servers
+# the repository check runs git; the study notebooks and the demo are not part of the add-on
+".github/scripts/*" = ["S603", "S607"]
+"notebooks/**" = ["S"]
+"demo/**" = ["S"]

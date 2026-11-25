@@ -1,0 +1,118 @@
+# The five services and the MQTT broker, one container each. From the repository root:
+#   docker compose -f deploy/compose.yaml up -d --build
+#   docker compose -f deploy/compose.yaml logs -f planner
+# With --profile monitoring also Prometheus (http://127.0.0.1:9090) and Grafana (http://127.0.0.1:3000,
+# user admin, password in the secrets volume: docker compose -f deploy/compose.yaml exec grafana cat
+# /run/housemind/secrets/grafana).
+# HOUSE picks the file in houses/ (default example): HOUSE=my-home docker compose ... up -d
+# Each service keeps its SQLite database in the "data" volume.
+x-service: &service
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+  image: housemind-services
+  environment:
+    HOUSE_CONFIG: /app/houses/${HOUSE:-example}.yaml
+    MQTT_HOST: mosquitto
+    MQTT_SECRETS: /run/housemind/secrets
+    METRICS_PORT: "9100"  # /metrics for Prometheus, on the internal network only
+    LOG_LEVEL: INFO
+  volumes:
+    - data:/data
+    - ../houses:/app/houses:ro,Z
+    - secrets:/run/housemind/secrets:ro
+  depends_on:
+    - mosquitto
+  restart: unless-stopped
+
+services:
+  # one-shot: an MQTT user and a random password for each service, kept in the "secrets" volume
+  mqtt-users:
+    image: eclipse-mosquitto:2
+    entrypoint: ["sh", "/users.sh"]
+    volumes:
+      - ./mosquitto/users.sh:/users.sh:ro,Z
+      - secrets:/run/housemind/secrets
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro,Z
+      - ./mosquitto/acl:/mosquitto/config/acl:ro,Z
+      - secrets:/run/housemind/secrets:ro
+      - mqtt:/mosquitto/data
+    depends_on:
+      mqtt-users:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  connector:
+    <<: *service
+    command: ["python", "-m", "housemind.connector"]
+    # the only service that talks to Home Assistant: HA_URL and HA_TOKEN come from ../.env
+    env_file:
+      - path: ../.env
+        required: false
+
+  forecaster:
+    <<: *service
+    command: ["python", "-m", "housemind.forecaster"]
+    environment:
+      HOUSE_CONFIG: /app/houses/${HOUSE:-example}.yaml
+      MQTT_HOST: mosquitto
+      MQTT_SECRETS: /run/housemind/secrets
+      METRICS_PORT: "9100"
+      LOG_LEVEL: INFO
+      TRAINER_PORT: "8765"  # API for a paired PC of the home (D-54)
+    ports:
+      - "8765:8765"  # on the home network, so the PC can reach it
+
+  planner:
+    <<: *service
+    command: ["python", "-m", "housemind.planner"]
+
+  assistant:
+    <<: *service
+    command: ["python", "-m", "housemind.assistant"]
+
+  web:
+    <<: *service
+    command: ["python", "-m", "housemind.web"]
+
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro,Z
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/housemind/secrets/grafana
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/housemind.yml:ro,Z
+      - ./monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/housemind.yml:ro,Z
+      - ./monitoring/grafana/housemind.json:/etc/grafana/provisioning/dashboards/files/housemind.json:ro,Z
+      - secrets:/run/housemind/secrets:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  data:
+  mqtt:
+  secrets:
+  prometheus:
+  grafana:

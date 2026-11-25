@@ -1,0 +1,216 @@
+"""Watching the forecasts after deployment (D-13, D-43).
+
+Every hour both the baseline rule and the champion model forecast, and both are stored: the model runs in
+shadow next to the rule. Each night the forecasts of the day before are scored against what happened.
+
+- The model is used only after at least three scored days in which, together, it beat the rule.
+- Concept drift: if the model is worse than the rule three days in a row, the rule takes over again and a
+  new training is due.
+- Data drift: the population stability index of the main inputs over the last week against the training
+  data; above 0.25 a new training is due.
+- Without drift the model is retrained every week.
+"""
+
+import json
+from datetime import datetime, timedelta
+
+import numpy as np
+
+from housemind.common.times import floor, utc_text
+from housemind.forecaster.data import observations, weather_forecasts
+from housemind.forecaster.features import DRIFT_FEATURES, FEATURES, HOUR, rows_for
+from housemind.forecaster.metrics import psi, scores
+from housemind.forecaster.model import champion
+
+SHADOW_DAYS = 3
+WORSE_DAYS = 3
+PSI_LIMIT = 0.25
+# The typical level (median of the last day's value) moving by this factor in a week is checked by a person
+# before training: a new electric car, a home left empty, or data someone altered (D-51). PSI alone would
+# ask too often: on a feature that varies little in training even a normal change gives a high value.
+SUSPICIOUS_RATIO = 2.5
+ASK_AGAIN_AFTER = timedelta(days=7)
+RETRAIN_EVERY = timedelta(days=7)
+BASELINE = "baseline"
+
+
+def model_source(row):
+    return f"model-v{row['version']}"
+
+
+def store_forecast(db, quantity, issue, source, steps):
+    with db:
+        db.executemany(
+            "INSERT OR REPLACE INTO forecasts (issued_at, valid_at, quantity, horizon, p10, p50, p90, source)"
+            " VALUES (?, ?, ?, '24h', ?, ?, ?, ?)",
+            [
+                (utc_text(issue), utc_text(t), quantity, p10, p50, p90, f"{quantity}:{source}")
+                for t, p10, p50, p90 in steps
+            ],
+        )
+
+
+def evaluate_day(db, quantity, day_start):
+    """Score every source that forecast the 24 hours from ``day_start`` (UTC); return {source: scores}."""
+    obs = observations(db, quantity)
+    rows = db.execute(
+        "SELECT valid_at, p10, p50, p90, source FROM forecasts WHERE quantity = ? AND valid_at >= ? AND valid_at < ?",
+        (quantity, utc_text(day_start), utc_text(day_start + timedelta(days=1))),
+    ).fetchall()
+    by_source = {}
+    for r in rows:
+        actual = obs.get(datetime.fromisoformat(r["valid_at"]))
+        if actual is not None:
+            by_source.setdefault(r["source"].split(":", 1)[1], []).append((actual, r["p10"], r["p50"], r["p90"]))
+    results = {}
+    with db:
+        for source, values in by_source.items():
+            values = np.array(values)
+            result = scores(values[:, 0], values[:, 1:])
+            db.execute(
+                "INSERT OR REPLACE INTO evaluations (day, quantity, source, pinball, mae, coverage, n)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    utc_text(day_start),
+                    quantity,
+                    source,
+                    result["pinball"],
+                    result["mae"],
+                    result["coverage"],
+                    len(values),
+                ),
+            )
+            results[source] = result
+    return results
+
+
+def paired_days(db, quantity, source, days):
+    """(model pinball, baseline pinball) of the last ``days`` days scored for both, newest first."""
+    rows = db.execute(
+        "SELECT m.pinball AS model, b.pinball AS baseline FROM evaluations m JOIN evaluations b"
+        " ON m.day = b.day AND m.quantity = b.quantity AND b.source = ?"
+        " WHERE m.quantity = ? AND m.source = ? ORDER BY m.day DESC LIMIT ?",
+        (BASELINE, quantity, source, days),
+    ).fetchall()
+    return [(r["model"], r["baseline"]) for r in rows]
+
+
+def active_source(db, quantity):
+    """The source the planner gets: the champion after its shadow period, if it beats the rule (D-03)."""
+    row = champion(db, quantity)
+    if row is None:
+        return BASELINE
+    days = paired_days(db, quantity, model_source(row), 7)
+    if len(days) < SHADOW_DAYS:
+        return BASELINE
+    model, baseline = (sum(values) for values in zip(*days, strict=True))
+    if model >= baseline or worse_streak(days):
+        return BASELINE
+    return model_source(row)
+
+
+def worse_streak(days):
+    recent = days[:WORSE_DAYS]
+    return len(recent) == WORSE_DAYS and all(m > b for m, b in recent)
+
+
+def recent_rows(db, quantity, tz, now):
+    """Inputs of the last week, every six hours, issued on the hour as the forecasts are."""
+    obs, weather = observations(db, quantity), weather_forecasts(db)
+    hour = floor(now, HOUR)
+    return np.vstack([rows_for(hour - k * 6 * HOUR, obs, weather, tz)[0] for k in range(1, 29)])
+
+
+def data_drift(db, quantity, tz, now):
+    """PSI of the drift features over the last week; stored, and returned as {feature: psi}."""
+    row = champion(db, quantity)
+    if row is None or not row["reference"]:
+        return {}
+    ref = json.loads(row["reference"])
+    recent = recent_rows(db, quantity, tz, now)
+    found = {}
+    for name in DRIFT_FEATURES:
+        value = psi(ref.get(name), recent[:, FEATURES.index(name)])
+        if value is not None:
+            found[name] = value
+    with db:
+        db.executemany(
+            "INSERT OR REPLACE INTO drift (checked_at, quantity, feature, psi) VALUES (?, ?, ?, ?)",
+            [(utc_text(now), quantity, name, value) for name, value in found.items()],
+        )
+    return found
+
+
+def level_change(db, quantity, tz, now):
+    """Recent typical level over the one seen in training (1 = unchanged), or None if unknown."""
+    row = champion(db, quantity)
+    if row is None or not row["reference"]:
+        return None
+    ref = json.loads(row["reference"]).get("lag_24")
+    recent = recent_rows(db, quantity, tz, now)[:, FEATURES.index("lag_24")]
+    recent = recent[~np.isnan(recent)]
+    if ref is None or recent.size == 0:
+        return None
+    edges = ref["edges"]
+    before, after = edges[len(edges) // 2], float(np.median(recent))
+    if before <= 0.05 or after <= 0.05:  # near zero (solar at night, empty home): a ratio says nothing
+        return None
+    return after / before
+
+
+def suspicious(ratio):
+    return ratio is not None and (ratio > SUSPICIOUS_RATIO or ratio < 1 / SUSPICIOUS_RATIO)
+
+
+def retraining_due(db, quantity, drift, now):
+    """Why a new training is due, or None."""
+    row = champion(db, quantity)
+    if row is None:
+        last = db.execute("SELECT MAX(trained_at) FROM models WHERE quantity = ?", (quantity,)).fetchone()[0]
+        if last is None or now - datetime.fromisoformat(last) >= timedelta(days=1):
+            return "no model yet"
+        return None
+    if worse_streak(paired_days(db, quantity, model_source(row), WORSE_DAYS)):
+        return "model worse than the baseline rule for three days"
+    drifted = [name for name, value in drift.items() if value > PSI_LIMIT]
+    if drifted:
+        return f"data drift on {', '.join(drifted)}"
+    if now - datetime.fromisoformat(row["trained_at"]) >= RETRAIN_EVERY:
+        return "weekly retraining"
+    return None
+
+
+def training_request(db, quantity, statuses):
+    return db.execute(
+        f"SELECT * FROM training_requests WHERE quantity = ? AND status IN ({','.join('?' * len(statuses))})"  # noqa: S608 - only "?" placeholders are joined; values are bound parameters
+        " ORDER BY id DESC LIMIT 1",
+        (quantity, *statuses),
+    ).fetchone()
+
+
+def ask_before_training(db, quantity, reason, now):
+    """Record a request for the administrator; return it if it is new, None if one is already open or recent."""
+    if training_request(db, quantity, ["pending"]):
+        return None
+    rejected = training_request(db, quantity, ["rejected"])
+    if rejected and now - datetime.fromisoformat(rejected["decided_at"]) < ASK_AGAIN_AFTER:
+        return None
+    with db:
+        db.execute(
+            "INSERT INTO training_requests (quantity, reason, created_at) VALUES (?, ?, ?)",
+            (quantity, reason, utc_text(now)),
+        )
+    return reason
+
+
+def decide(db, quantity, approve, now):
+    """The administrator's answer to the open request; True if there was one."""
+    row = training_request(db, quantity, ["pending"])
+    if row is None:
+        return False
+    with db:
+        db.execute(
+            "UPDATE training_requests SET status = ?, decided_at = ? WHERE id = ?",
+            ("approved" if approve else "rejected", utc_text(now), row["id"]),
+        )
+    return True
