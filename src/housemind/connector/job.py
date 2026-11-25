@@ -1,0 +1,123 @@
+"""The connector's periodic work, every 5 minutes (SLA of the data contract).
+
+1. Fetch from Home Assistant the statistics still missing.
+2. Rebuild the intervals that may have changed and that have ended (T3).
+3. Announce on MQTT up to when the readings are ready, so the forecaster can start.
+4. Once an hour, store a new weather forecast.
+
+Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
+reported in the service health.
+"""
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+from housemind.common import metrics
+from housemind.common.events import (
+    READINGS_READY,
+    SERIES_UPDATED,
+    WEATHER_UPDATED,
+    ReadingsReady,
+    SeriesPoint,
+    SeriesUpdated,
+    WeatherHour,
+    WeatherUpdated,
+)
+from housemind.connector.homeassistant import HomeAssistant
+from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
+from housemind.connector.monitoring import Monitor, newest_reading
+from housemind.connector.privacy import apply_retention
+from housemind.connector.series import consumption, production
+from housemind.connector.sync import sync_readings
+from housemind.connector.weather import fetch_forecast, forecast_rows, last_issued, store_forecast
+
+log = logging.getLogger(__name__)
+HOUR = timedelta(hours=1)
+CHUNK = timedelta(days=7)  # keeps each message small, even when a year of history is sent the first time
+SERIES = {"consumption": consumption, "pv": production}
+
+
+class Connector:
+    def __init__(self, settings, home_assistant=None, weather=fetch_forecast, clock=None):
+        self.settings = settings
+        self.home_assistant = home_assistant or (lambda: HomeAssistant(settings.ha_url, settings.ha_token))
+        self.weather = weather
+        self.clock = clock or (lambda: datetime.now(UTC))
+        self.retention_day = None
+        self.monitor = Monitor(settings)
+
+    def __call__(self, service):
+        now = self.clock()
+        errors = []
+        for step in (self.readings, self.forecast, self.retention, self.monitoring):
+            try:
+                step(service, now)
+            except Exception as e:
+                log.exception("%s failed", step.__name__)
+                errors.append(f"{step.__name__}: {e}")
+        if errors:
+            raise RuntimeError("; ".join(errors))
+
+    def readings(self, service, now):
+        if not (self.settings.ha_url and self.settings.ha_token):
+            raise RuntimeError("Home Assistant is not configured (HA_URL and HA_TOKEN)")
+        with self.home_assistant() as ha:
+            report, changed_from = sync_readings(
+                ha, service.db, service.config, now, history_days=self.settings.history_days
+            )
+        log.info("readings: %d new, %d rejected", report.accepted + report.replaced, report.total_rejected)
+        newest = service.db.execute("SELECT MAX(ts) FROM readings").fetchone()[0]
+        if newest:
+            metrics.NEWEST_READING.set(datetime.fromisoformat(newest).timestamp())
+        if changed_from is None:
+            return
+        for resolution, step in RESOLUTIONS.items():
+            up_to = floor(now, step)
+            build_intervals(service.db, service.config, resolution, floor(changed_from, step), up_to)
+            service.bus.publish(READINGS_READY, ReadingsReady(source=service.name, resolution=resolution, up_to=up_to))
+        self.publish_series(service, floor(changed_from, HOUR), floor(now, HOUR))
+
+    def publish_series(self, service, since, until):
+        """Send the hourly series by role to whoever needs them (the forecaster keeps its own copy)."""
+        start = since
+        while start < until:
+            end = min(start + CHUNK, until)
+            for quantity, build in SERIES.items():
+                points = build(service.db, service.config, "1h", start.isoformat(), end.isoformat())
+                if points:
+                    event = SeriesUpdated(
+                        source=service.name,
+                        quantity=quantity,
+                        resolution="1h",
+                        points=[SeriesPoint(start=p.start, kw=p.kw) for p in points],
+                    )
+                    service.bus.publish(SERIES_UPDATED, event)
+            start = end
+
+    def monitoring(self, service, now):
+        """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""
+        self.monitor.publish(now, newest_reading(service.db))
+
+    def retention(self, service, now):
+        """Once a day, drop what the data contract no longer keeps (90 days of raw data)."""
+        day = floor(now, timedelta(days=1))
+        if self.retention_day != day:
+            removed = apply_retention(service.db, now)
+            self.retention_day = day
+            if removed:
+                log.info("retention: %d old rows removed", removed)
+
+    def forecast(self, service, now):
+        issued_at = floor(now, HOUR)
+        last = last_issued(service.db)
+        if last is not None and last >= issued_at:
+            return
+        home = service.config.home
+        rows = forecast_rows(self.weather(home.latitude, home.longitude), issued_at)
+        log.info("weather: %d hours stored", store_forecast(service.db, rows))
+        metrics.WEATHER_ISSUED.set(issued_at.timestamp())
+        hours = [
+            WeatherHour(valid_at=valid, irradiance_w_m2=irr, temperature_c=temp, cloud_cover=cloud, humidity=hum)
+            for _, valid, irr, temp, cloud, hum in rows
+        ]
+        service.bus.publish(WEATHER_UPDATED, WeatherUpdated(source=service.name, issued_at=issued_at, hours=hours))
