@@ -72,6 +72,8 @@ jobs:
         run: >-
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --quiet
           --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 housemind-services
+      - name: Broker permissions (real mosquitto)
+        run: sh deploy/mosquitto/check_acl.sh
       - name: Every service starts its imports
         run: >-
           docker run --rm housemind-services python -c
