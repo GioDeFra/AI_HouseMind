@@ -8,6 +8,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+def token_from_file(path):
+    """A token kept in a file (the test home writes its own); None if there is none yet."""
+    if not path or not Path(path).exists():
+        return None
+    return Path(path).read_text().strip() or None
+
+
 @dataclass(frozen=True)
 class Settings:
     house_config: Path
@@ -36,7 +43,7 @@ class Settings:
             health_every_s=int(env.get("HEALTH_EVERY_S", "60")),
             # in the add-on the Supervisor provides the token and the address of Home Assistant
             ha_url=env.get("HA_URL") or ("http://supervisor/core" if env.get("SUPERVISOR_TOKEN") else None),
-            ha_token=env.get("HA_TOKEN") or env.get("SUPERVISOR_TOKEN"),
+            ha_token=token_from_file(env.get("HA_TOKEN_FILE")) or env.get("HA_TOKEN") or env.get("SUPERVISOR_TOKEN"),
             history_days=int(env.get("HISTORY_DAYS", "365")),
             mqtt_secrets=Path(env["MQTT_SECRETS"]) if env.get("MQTT_SECRETS") else None,
             metrics_port=int(env.get("METRICS_PORT", "0")),

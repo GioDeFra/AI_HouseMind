@@ -1,0 +1,30 @@
+# The test home (M3): the NIST home replayed in the development Home Assistant of deploy/test-home.yaml.
+# The two sensors below are created by the replay (python -m housemind.testhome run). The place and the time
+# zone are those of the dataset: the replay keeps its local hours, so a different dataset needs its own here.
+
+version: 1
+
+home:
+  name: Test home
+  latitude: 39.14
+  longitude: -77.22
+  timezone: America/New_York
+  holidays: US
+
+tariff:
+  type: time_bands            # example tariff used in the study
+  buy_eur_kwh: {F1: 0.30, F2: 0.27, F3: 0.24}
+  sell_eur_kwh: 0.10
+
+sensors:
+  consumption:
+    {source: sensor.test_home_consumption, kind: power, unit: W}
+  pv:
+    - {source: sensor.test_home_pv, kind: power, unit: W}
+
+devices:
+  - id: battery               # simulated: the recorded home has no battery
+    kind: battery
+    capacity_kwh: 10
+    max_charge_kw: 5
+    max_discharge_kw: 5

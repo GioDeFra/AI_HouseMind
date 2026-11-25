@@ -175,6 +175,23 @@ Prometheus answers on http://127.0.0.1:9090 and Grafana on http://127.0.0.1:3000
 
 For the family, the connector writes four sensors in Home Assistant (`sensor.housemind_status`, `_data_age`, `_forecast`, `_saving`) and sends a notification to the phone (`NOTIFY_SERVICE`, for example `notify.mobile_app_<phone>`) when a service stops answering or the readings stop arriving, and again when the problem is over.
 
+### Test home
+
+A recorded home replayed in a development Home Assistant, next to the services: HouseMind reads it through the connector exactly as it would read a real home. Write the NIST home as a plain hourly CSV once (any other home works from a CSV with `time` in UTC and `consumption_kw`, `pv_kw`), then start everything:
+
+```bash
+python -m housemind.testhome csv --nist ./data data/test-home.csv
+HOUSE=test-home docker compose -f deploy/compose.yaml -f deploy/test-home.yaml up -d --build
+```
+
+On the first start the replay prepares Home Assistant (an owner `housemind` and a token, nothing to type), imports the past of the home as long-term statistics and then writes the readings hour by hour, moved forward by whole weeks so that hours and weekdays stay the same. Home Assistant answers on http://127.0.0.1:8123; the password is in the `testhome` volume:
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/test-home.yaml exec replay cat /run/housemind/testhome/homeassistant-password
+```
+
+Alerts go to the notifications of Home Assistant. `down -v` removes the volumes and starts the test home again from scratch.
+
 ### Training on a PC of the home
 
 The heavy part of training can run on a PC of the home instead of the home server (D-54). Pair it once with the six-digit code HouseMind shows, then let it search:
@@ -211,10 +228,10 @@ The PC downloads the data over the home network, searches the hyperparameters wi
 | `demo/` | Web demo of the optimizer's NIST year, with house rules, the assistant chat and Home Assistant |
 | `docs/sysml/` | System model in SysML v2: goals and requirements, blocks, hourly cycle, device states |
 | `docs/data-contract/` | Data contract for the sensor readings, in Open Data Contract Standard (ODCS) v3.2.0 |
-| `src/housemind/` | The services: `common` (configuration, database, events) and `connector`, `forecaster`, `planner`, `assistant`, `web` |
+| `src/housemind/` | The services: `common` (configuration, database, events) and `connector`, `forecaster`, `planner`, `assistant`, `web`; `testhome` replays a recorded home in Home Assistant |
 | `tests/` | Tests of the services, run with pytest |
 | `houses/` | Configuration of each home: sensors, devices, tariff |
-| `deploy/` | Docker Compose for the services; `deploy/mosquitto/` broker settings, users and topic permissions; `deploy/monitoring/` Prometheus, alert rules and the Grafana dashboard |
+| `deploy/` | Docker Compose for the services; `deploy/mosquitto/` broker settings, users and topic permissions; `deploy/monitoring/` Prometheus, alert rules and the Grafana dashboard; `deploy/test-home.yaml` and `deploy/homeassistant/` the test home |
 | `.github/` | CI: repository checks, ruff, pytest and the Docker images |
 
 Each notebook lists in its first cell the notebooks to run before it.
