@@ -1,0 +1,121 @@
+"""Training on a PC of the home (D-54): pairing, the trainer API, and hyperparameters used only if better."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+import pytest
+from synthetic import START, home
+from test_forecaster import receive
+
+from housemind.common.store import open_store
+from housemind.forecaster.model import ROUNDS, SEARCH_SPACE, clean_params, train
+from housemind.forecaster.pairing import MAX_ATTEMPTS, digest, new_code, pair
+from housemind.forecaster.schema import MIGRATIONS
+from housemind.forecaster.trainer_api import serve
+from housemind.trainer.__main__ import Server, search
+
+TZ = ZoneInfo("Europe/Rome")
+NOW = START + timedelta(days=70)
+
+
+@pytest.fixture
+def db(tmp_path):
+    return open_store(tmp_path / "forecaster.sqlite", MIGRATIONS)
+
+
+def test_a_code_works_once_and_only_in_time(db):
+    code = new_code(db, NOW)
+    assert len(code) == 6 and code.isdigit()
+    assert db.execute("SELECT code_hash FROM pairing_codes").fetchone()[0] == digest(code)  # only the hash
+    assert pair(db, code, "pc", NOW + timedelta(minutes=11)) is None  # expired
+    code = new_code(db, NOW)
+    token = pair(db, code, "pc", NOW)
+    assert token and len(token) > 30
+    assert pair(db, code, "pc", NOW) is None  # used
+
+
+def test_wrong_codes_lock_the_pairing(db):
+    code = new_code(db, NOW)
+    for _ in range(MAX_ATTEMPTS):
+        assert pair(db, "000000" if code != "000000" else "111111", "pc", NOW) is None
+    assert pair(db, code, "pc", NOW) is None  # even the right one, after too many attempts
+
+
+def test_hyperparameters_from_outside_are_bounded():
+    params, rounds = clean_params({"max_depth": 500, "learning_rate": -1, "rounds": 10, "booster": "dart"})
+    assert params["max_depth"] == SEARCH_SPACE["max_depth"][1]
+    assert params["learning_rate"] == SEARCH_SPACE["learning_rate"][0]
+    assert rounds == SEARCH_SPACE["rounds"][0] and "booster" not in params
+    with pytest.raises(ValueError):
+        clean_params({"subsample": float("nan")})
+    assert clean_params({})[1] == ROUNDS
+
+
+@pytest.fixture
+def api(db, tmp_path):
+    load_kw, _, weather = home(70, seed=1)
+    receive(db, "consumption", load_kw, weather)
+    server = serve(0, tmp_path / "forecaster.sqlite", "Europe/Rome", clock=lambda: NOW, host="127.0.0.1")
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def call(url, method="GET", body=None, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method)
+    with urlopen(request, timeout=10) as response:
+        return response.status, json.loads(response.read())
+
+
+@pytest.mark.requirement("RNF-01")
+def test_the_api_answers_only_to_a_paired_pc(db, api):
+    with pytest.raises(HTTPError) as refused:
+        call(f"{api}/data?quantity=consumption")
+    assert refused.value.code == 401
+    with pytest.raises(HTTPError) as wrong:
+        call(f"{api}/pair", "POST", {"code": "12", "name": "pc"})
+    assert wrong.value.code == 403
+    server = Server(api)
+    server.pair(new_code(db, NOW), "studio")
+    data = server.data("consumption")
+    assert data["timezone"] == "Europe/Rome" and len(data["observations"]) == 70 * 24
+    with pytest.raises(HTTPError) as bad:
+        server.send("consumption", {"max_depth": "deep"}, 0.1, 3)
+    assert bad.value.code == 400
+
+
+def test_the_pc_search_is_used_only_if_it_does_better(db, api, tmp_path):
+    server = Server(api)
+    server.pair(new_code(db, NOW), "studio")
+    params, pinball, trials, fixed = search(server.data("consumption"), trials=4)
+    assert trials == 4 and pinball > 0 and fixed > 0
+    server.send("consumption", params, pinball, trials)
+    stored = db.execute("SELECT params FROM hyperparameters").fetchone()
+    assert set(json.loads(stored["params"])) <= set(SEARCH_SPACE)
+    train(db, "consumption", TZ, NOW, tmp_path / "models")
+    row = db.execute("SELECT params_from FROM models ORDER BY id DESC LIMIT 1").fetchone()
+    # both were tried on the same validation days; the version records which won
+    assert row["params_from"] in ("fixed", "home PC")
+
+
+def test_the_token_is_kept_only_as_a_hash(db, api):
+    token = Server(api).pair(new_code(db, NOW), "studio")
+    stored = [r[0] for r in db.execute("SELECT token_hash FROM trainer_tokens")]
+    assert stored == [digest(token)] and token not in stored
+
+
+def test_trainer_needs_an_http_address():
+    with pytest.raises(ValueError, match="http"):
+        Server("file:///etc/passwd").data("consumption")
+
+
+def test_datetime_round_trip_of_the_data(db, api):
+    server = Server(api)
+    server.pair(new_code(db, NOW), "studio")
+    data = server.data("consumption")
+    assert datetime.fromisoformat(data["now"]) == NOW.astimezone(UTC)

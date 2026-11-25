@@ -1,0 +1,31 @@
+"""Start the forecaster service: python -m housemind.forecaster"""
+
+from housemind.common.events import (
+    SERIES_UPDATED,
+    TRAINING_DECISION,
+    WEATHER_UPDATED,
+    SeriesUpdated,
+    TrainingDecision,
+    WeatherUpdated,
+)
+from housemind.common.service import Service
+from housemind.forecaster.job import Forecaster, on_series, on_weather
+from housemind.forecaster.schema import MIGRATIONS
+from housemind.forecaster.trainer_api import serve
+
+EVERY_S = 300  # checks every 5 minutes whether a new hour or a new day has started
+
+
+def main():
+    service = Service("forecaster", MIGRATIONS)
+    service.on(SERIES_UPDATED, SeriesUpdated, on_series)
+    service.on(WEATHER_UPDATED, WeatherUpdated, on_weather)
+    forecaster = Forecaster(service.settings.data_dir / "models")
+    if service.settings.trainer_port:
+        serve(service.settings.trainer_port, service.settings.database("forecaster"), service.config.home.timezone)
+    service.on(TRAINING_DECISION, TrainingDecision, forecaster.on_decision)
+    service.run(forecaster, every_s=EVERY_S)
+
+
+if __name__ == "__main__":
+    main()
