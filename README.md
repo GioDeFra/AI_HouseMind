@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. A web demo replays the results next to Home Assistant. The product is designed: requirements, an architecture of five microservices, the data contract, the configuration of a home and a SysML model of the system. The production code comes next. There is no installable version yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.5.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. It works for any home described in a configuration file and is tested on simulated and recorded data; it has not yet been run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
