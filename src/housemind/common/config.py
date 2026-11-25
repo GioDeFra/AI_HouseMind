@@ -1,0 +1,181 @@
+"""Configuration of a home: houses/<home>.yaml (D-26, Confluence page 09).
+
+The file holds only what the user declares during setup. The code never contains names of homes or sensors:
+it reads them from here.
+"""
+
+from enum import StrEnum
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+FORMAT_VERSION = 1
+
+
+class ConfigError(Exception):
+    """The configuration file is missing, unreadable or does not respect the format."""
+
+
+class Kind(StrEnum):
+    POWER = "power"
+    COUNTER = "counter"
+    ENERGY = "energy"
+    TEMPERATURE = "temperature"
+    HUMIDITY = "humidity"
+
+
+# Units accepted for each kind of sensor; anything else is a setup mistake.
+UNITS = {
+    Kind.POWER: {"W", "kW"},
+    Kind.COUNTER: {"Wh", "kWh"},
+    Kind.ENERGY: {"Wh", "kWh"},
+    Kind.TEMPERATURE: {"°C"},
+    Kind.HUMIDITY: {"%"},
+}
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Sensor(Model):
+    source: str = Field(min_length=1)
+    kind: Kind
+    unit: str
+
+    @model_validator(mode="after")
+    def unit_matches_kind(self):
+        if self.unit not in UNITS[self.kind]:
+            raise ValueError(f"{self.source}: unit {self.unit!r} does not fit kind {self.kind}")
+        return self
+
+
+class Derived(Model):
+    """Consumption computed by HouseMind: the sum of the submeters, or the balance
+    grid import + PV production - grid export (D-34)."""
+
+    from_: Literal["submeters", "balance"] = Field(alias="from")
+
+
+class Sensors(Model):
+    consumption: Sensor | Derived
+    grid_import: Sensor | None = None
+    pv: list[Sensor] = []
+    grid_export: Sensor | None = None
+    submeters: list[Sensor] = []
+    indoor_temperature: Sensor | None = None
+    indoor_humidity: Sensor | None = None
+
+    def all(self):
+        """Every declared sensor with its role."""
+        single = {
+            "consumption": self.consumption,
+            "grid_import": self.grid_import,
+            "grid_export": self.grid_export,
+            "indoor_temperature": self.indoor_temperature,
+            "indoor_humidity": self.indoor_humidity,
+        }
+        found = [(role, s) for role, s in single.items() if isinstance(s, Sensor)]
+        found += [("pv", s) for s in self.pv] + [("submeter", s) for s in self.submeters]
+        return found
+
+    @model_validator(mode="after")
+    def one_role_per_sensor(self):
+        seen = {}
+        for role, sensor in self.all():
+            if sensor.source in seen:
+                raise ValueError(f"{sensor.source} is both {seen[sensor.source]} and {role}: one role per sensor")
+            seen[sensor.source] = role
+        derived = self.consumption.from_ if isinstance(self.consumption, Derived) else None
+        if derived == "submeters" and not self.submeters:
+            raise ValueError("consumption comes from submeters, but no submeter is declared")
+        if derived == "balance" and self.grid_import is None:
+            raise ValueError("consumption comes from the balance, but grid_import is not declared")
+        return self
+
+
+class DeviceKind(StrEnum):
+    BATTERY = "battery"
+    HEAT_PUMP = "heat_pump"
+    WATER_HEATER = "water_heater"
+    SHIFTABLE_CYCLE = "shiftable_cycle"
+    DEHUMIDIFIER = "dehumidifier"
+
+
+class Device(Model):
+    id: str = Field(min_length=1)
+    kind: DeviceKind
+    power: str | list[str] | None = None
+    control: str | None = None
+    max_kw: float | None = Field(default=None, gt=0)
+    after: str | None = None
+    capacity_kwh: float | None = Field(default=None, gt=0)
+    max_charge_kw: float | None = Field(default=None, gt=0)
+    max_discharge_kw: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def battery_has_size(self):
+        if self.kind == DeviceKind.BATTERY and self.capacity_kwh is None:
+            raise ValueError(f"{self.id}: a battery needs capacity_kwh")
+        return self
+
+
+class Home(Model):
+    name: str
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    timezone: str
+    holidays: str | None = None
+
+
+class Tariff(Model):
+    type: Literal["time_bands", "hourly"]
+    buy_eur_kwh: dict[str, float] | float
+    sell_eur_kwh: float = Field(ge=0)
+    contracted_kw: float | None = Field(default=None, gt=0)  # limit on grid import, asked by the setup (D-32)
+
+
+class HouseConfig(Model):
+    version: int
+    home: Home
+    tariff: Tariff
+    sensors: Sensors
+    devices: list[Device] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if self.version != FORMAT_VERSION:
+            raise ValueError(f"format version {self.version} is not supported (expected {FORMAT_VERSION})")
+        ids = [d.id for d in self.devices]
+        if len(ids) != len(set(ids)):
+            raise ValueError("two devices have the same id")
+        sources = {sensor.source for _, sensor in self.sensors.all()}
+        for device in self.devices:
+            if device.after is not None and device.after not in ids:
+                raise ValueError(f"{device.id} runs after {device.after!r}, which is not a device")
+            power = [device.power] if isinstance(device.power, str) else device.power or []
+            missing = [p for p in power if p not in sources]
+            if missing:
+                raise ValueError(f"{device.id}: power sensor {', '.join(missing)} is not declared in sensors")
+        return self
+
+    def device(self, device_id):
+        return next(d for d in self.devices if d.id == device_id)
+
+
+def load_config(path):
+    """Read and check a home configuration; raise ConfigError with a readable message."""
+    path = Path(path)
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigError(f"{path}: file not found") from None
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: not valid YAML ({e})") from None
+    try:
+        return HouseConfig.model_validate(raw)
+    except ValidationError as e:
+        problems = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'file'}: {err['msg']}" for err in e.errors())
+        raise ConfigError(f"{path}: {problems}") from None

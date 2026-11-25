@@ -1,6 +1,8 @@
 # One image for the five services; compose picks the service with the command.
 # Built from the repository root: docker build -f deploy/Dockerfile .
 FROM python:3.14-slim
+# security fixes of the base system published after the base image was built
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
