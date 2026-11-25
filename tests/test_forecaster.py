@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -12,10 +13,10 @@ from housemind.common.events import SeriesPoint, SeriesUpdated, TrainingDecision
 from housemind.common.store import open_store
 from housemind.forecaster.baseline import baseline_forecast
 from housemind.forecaster.data import store_series, store_weather
-from housemind.forecaster.features import FEATURES, rows_for
+from housemind.forecaster.features import FEATURES, SIGNATURE, rows_for
 from housemind.forecaster.job import Forecaster
 from housemind.forecaster.metrics import coverage, pinball, psi, reference
-from housemind.forecaster.model import champion, load, predict, promote, rollback, train
+from housemind.forecaster.model import champion, load, model_forecast, predict, promote, rollback, train
 from housemind.forecaster.monitor import (
     active_source,
     ask_before_training,
@@ -112,12 +113,12 @@ def test_too_little_data_means_baseline_only(db, tmp_path):
     assert model_id is None and report == "not enough data yet"
 
 
-def add_model(db, version, status, error=0.1):
+def add_model(db, version, status, error=0.1, features=json.dumps(SIGNATURE)):
     with db:
         return db.execute(
-            "INSERT INTO models (quantity, horizon, version, trained_at, error, file, status)"
-            " VALUES ('consumption', '24h', ?, '2026-03-01T00:00:00+00:00', ?, 'f', ?)",
-            (version, error, status),
+            "INSERT INTO models (quantity, horizon, version, trained_at, error, file, status, features)"
+            " VALUES ('consumption', '24h', ?, '2026-03-01T00:00:00+00:00', ?, 'f', ?, ?)",
+            (version, error, status, features),
         ).lastrowid
 
 
@@ -258,3 +259,45 @@ def test_a_refused_training_is_not_asked_again_for_a_week(db, tmp_path):
     assert decide(db, "consumption", False, now)
     assert ask_before_training(db, "consumption", "level", now + timedelta(days=3)) is None
     assert ask_before_training(db, "consumption", "level", now + timedelta(days=8))
+
+
+def test_a_model_trained_with_other_inputs_is_not_used(db, tmp_path):
+    load_kw, _, weather = home(40)
+    receive(db, "consumption", load_kw, weather)
+    now = START + 40 * 24 * HOUR
+    model_id, _ = train(db, "consumption", TZ, now, tmp_path / "models")
+    row = champion(db, "consumption")
+    assert json.loads(row["features"]) == SIGNATURE
+    assert model_forecast(db, "consumption", now, TZ)
+    # the code now computes one more input: the stored version must not be fed the new columns
+    older = {"version": SIGNATURE["version"], "names": SIGNATURE["names"][:-1]}
+    with db:
+        db.execute("UPDATE models SET features = ? WHERE id = ?", (json.dumps(older), model_id))
+    assert model_forecast(db, "consumption", now, TZ) == []
+    assert retraining_due(db, "consumption", {}, now) == "the model was trained with other inputs"
+    new_id, _ = train(db, "consumption", TZ, now, tmp_path / "models")  # no comparison with the old columns
+    assert champion(db, "consumption")["id"] == new_id
+
+
+def test_the_forecaster_starts_when_the_first_data_arrive(db, tmp_path):
+    config = load_config(EXAMPLE)
+    service = SimpleNamespace(name="forecaster", db=db, config=config, bus=FakeBus())
+    now = START + 40 * 24 * HOUR + timedelta(hours=9, minutes=2)
+    forecaster = Forecaster(tmp_path / "models", clock=lambda: now)
+    forecaster(service)  # nothing received yet: nothing done, nothing marked as done
+    assert service.bus.sent == []
+    load_kw, _, weather = home(40)
+    first_week = {t: v for t, v in load_kw.items() if t < START + 7 * 24 * HOUR}
+    receive(db, "consumption", first_week, weather)  # the history arrives a week at a time, oldest first
+    forecaster(service)
+    assert service.bus.sent == [] and db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0
+    receive(db, "consumption", load_kw)
+    forecaster(service)  # same hour: the forecast goes out as soon as the recent days are there
+    assert [e.quantity for _, e in service.bus.sent] == ["consumption"]
+    assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0  # tried with the first week: next try next hour
+    now += HOUR
+    forecaster(service)  # the next hour trains, without waiting for tomorrow
+    assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 1
+    now += HOUR
+    forecaster(service)  # a version exists: no more hourly trainings, the daily rules take over
+    assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 1
