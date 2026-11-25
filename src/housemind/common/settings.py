@@ -1,0 +1,57 @@
+"""Runtime settings, read from environment variables.
+
+In the add-on they come from the add-on options; in development from .env or docker compose.
+"""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    house_config: Path
+    data_dir: Path
+    mqtt_host: str
+    mqtt_port: int
+    log_level: str
+    health_every_s: int
+    ha_url: str | None = None
+    ha_token: str | None = field(default=None, repr=False)  # never printed, never logged
+    mqtt_secrets: Path | None = None
+    metrics_port: int = 0
+    notify_service: str = "notify.notify"
+    trainer_port: int = 0
+    history_days: int = 365
+
+    @classmethod
+    def from_env(cls, env=None):
+        env = os.environ if env is None else env
+        return cls(
+            house_config=Path(env.get("HOUSE_CONFIG", "houses/example.yaml")),
+            data_dir=Path(env.get("HOUSEMIND_DATA", "/data")),
+            mqtt_host=env.get("MQTT_HOST", "localhost"),
+            mqtt_port=int(env.get("MQTT_PORT", "1883")),
+            log_level=env.get("LOG_LEVEL", "INFO"),
+            health_every_s=int(env.get("HEALTH_EVERY_S", "60")),
+            # in the add-on the Supervisor provides the token and the address of Home Assistant
+            ha_url=env.get("HA_URL") or ("http://supervisor/core" if env.get("SUPERVISOR_TOKEN") else None),
+            ha_token=env.get("HA_TOKEN") or env.get("SUPERVISOR_TOKEN"),
+            history_days=int(env.get("HISTORY_DAYS", "365")),
+            mqtt_secrets=Path(env["MQTT_SECRETS"]) if env.get("MQTT_SECRETS") else None,
+            metrics_port=int(env.get("METRICS_PORT", "0")),
+            # the phone app of Home Assistant gives notify.mobile_app_<phone>
+            notify_service=env.get("NOTIFY_SERVICE", "notify.notify"),
+            # API for a PC of the home that trains (D-54); 0: off
+            trainer_port=int(env.get("TRAINER_PORT", "0")),
+        )
+
+    def mqtt_password(self, service):
+        """The service's own MQTT password, from the secrets folder (None: a broker without users)."""
+        if self.mqtt_secrets is None:
+            return None
+        return (self.mqtt_secrets / service).read_text().strip()
+
+    def database(self, service):
+        """Each service owns one SQLite file (D-29)."""
+        return self.data_dir / f"{service}.sqlite"

@@ -1,0 +1,63 @@
+"""Database schema of the planner service, as numbered migrations (D-25, D-29)."""
+
+MIGRATIONS = [
+    """
+    CREATE TABLE plans (
+        id INTEGER PRIMARY KEY,
+        computed_at TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('hourly', 'rules', 'cycle', 'manual')),
+        estimated_cost_eur REAL,
+        solve_s REAL
+    );
+    CREATE TABLE plan_steps (
+        plan_id INTEGER NOT NULL REFERENCES plans (id) ON DELETE CASCADE,
+        ts TEXT NOT NULL,
+        device TEXT NOT NULL,
+        action TEXT NOT NULL,
+        value REAL,
+        PRIMARY KEY (plan_id, ts, device)
+    );
+    CREATE TABLE advice (
+        id INTEGER PRIMARY KEY,
+        plan_id INTEGER REFERENCES plans (id),
+        created_at TEXT NOT NULL,
+        device TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at TEXT NOT NULL,
+        estimated_saving_eur REAL,
+        notified_to TEXT,
+        outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending', 'followed', 'ignored'))
+    );
+    CREATE TABLE commands (
+        id INTEGER PRIMARY KEY,
+        sent_at TEXT NOT NULL,
+        device TEXT NOT NULL,
+        value REAL,
+        reason TEXT NOT NULL,
+        origin TEXT NOT NULL CHECK (origin IN ('plan', 'request', 'manual')),
+        result TEXT NOT NULL DEFAULT 'pending' CHECK (result IN ('pending', 'ok', 'refused', 'failed')),
+        confirmed_at TEXT
+    );
+    CREATE TABLE rules (
+        id INTEGER PRIMARY KEY,
+        type TEXT NOT NULL,
+        params TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1,
+        changed_at TEXT NOT NULL,
+        changed_by TEXT
+    );
+    CREATE TABLE device_modes (
+        device TEXT PRIMARY KEY,
+        mode TEXT NOT NULL CHECK (mode IN ('manual', 'advice', 'automatic', 'paused')),
+        paused_until TEXT
+    );
+    CREATE TABLE requests (
+        id INTEGER PRIMARY KEY,
+        user TEXT NOT NULL,
+        device TEXT NOT NULL,
+        finish_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'planned', 'done', 'cancelled'))
+    );
+    """,
+]

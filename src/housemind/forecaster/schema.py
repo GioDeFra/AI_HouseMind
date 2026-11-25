@@ -1,0 +1,108 @@
+"""Database schema of the forecaster service, as numbered migrations (D-25, D-29)."""
+
+MIGRATIONS = [
+    # Every forecast is kept with issue time, target time, horizon and source, so the nightly comparison
+    # and drift checks can look back (D-13).
+    """
+    CREATE TABLE models (
+        id INTEGER PRIMARY KEY,
+        quantity TEXT NOT NULL,
+        horizon TEXT NOT NULL CHECK (horizon IN ('2h', '24h')),
+        version INTEGER NOT NULL,
+        trained_at TEXT NOT NULL,
+        error REAL,
+        baseline_error REAL,
+        active INTEGER NOT NULL DEFAULT 0,
+        file TEXT NOT NULL,
+        UNIQUE (quantity, horizon, version)
+    );
+    CREATE TABLE forecasts (
+        issued_at TEXT NOT NULL,
+        valid_at TEXT NOT NULL,
+        quantity TEXT NOT NULL,
+        horizon TEXT NOT NULL,
+        p10 REAL,
+        p50 REAL,
+        p90 REAL,
+        source TEXT NOT NULL,
+        PRIMARY KEY (issued_at, valid_at, quantity, horizon)
+    );
+    """,
+    # The forecaster's own copy of the data it needs, received with the events (D-29), and what it needs to
+    # watch its models: a status for each version, the nightly scores of every source, the reference the
+    # drift is measured against (D-13, D-43).
+    """
+    CREATE TABLE observations (
+        quantity TEXT NOT NULL,
+        start TEXT NOT NULL,
+        kw REAL,
+        PRIMARY KEY (quantity, start)
+    );
+    CREATE TABLE weather (
+        issued_at TEXT NOT NULL,
+        valid_at TEXT NOT NULL,
+        irradiance_w_m2 REAL,
+        temperature_c REAL,
+        cloud_cover REAL,
+        humidity REAL,
+        PRIMARY KEY (issued_at, valid_at)
+    );
+    ALTER TABLE models ADD COLUMN status TEXT NOT NULL DEFAULT 'challenger'
+        CHECK (status IN ('champion', 'challenger', 'retired'));
+    ALTER TABLE models ADD COLUMN coverage REAL;
+    ALTER TABLE models ADD COLUMN reference TEXT;
+    CREATE TABLE evaluations (
+        day TEXT NOT NULL,
+        quantity TEXT NOT NULL,
+        source TEXT NOT NULL,
+        pinball REAL NOT NULL,
+        mae REAL NOT NULL,
+        coverage REAL NOT NULL,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (day, quantity, source)
+    );
+    CREATE TABLE drift (
+        checked_at TEXT NOT NULL,
+        quantity TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        psi REAL NOT NULL,
+        PRIMARY KEY (checked_at, quantity, feature)
+    );
+    """,
+    # A sudden, very strong drift can be a change in the home or data that someone altered (poisoning): the
+    # training waits for the administrator (D-51).
+    """
+    CREATE TABLE training_requests (
+        id INTEGER PRIMARY KEY,
+        quantity TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'done')),
+        created_at TEXT NOT NULL,
+        decided_at TEXT
+    );
+    """,
+    # Training on a PC of the home (D-43, D-46, D-54): the PC is paired once with a short code and then uses a
+    # token; only hashes are stored. The hyperparameters it finds are candidates the next training tries.
+    """
+    CREATE TABLE pairing_codes (
+        code_hash TEXT PRIMARY KEY,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE trainer_tokens (
+        token_hash TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT
+    );
+    CREATE TABLE hyperparameters (
+        id INTEGER PRIMARY KEY,
+        quantity TEXT NOT NULL,
+        params TEXT NOT NULL,
+        pinball REAL NOT NULL,
+        trials INTEGER NOT NULL,
+        received_at TEXT NOT NULL
+    );
+    ALTER TABLE models ADD COLUMN params_from TEXT NOT NULL DEFAULT 'fixed';
+    """,
+]

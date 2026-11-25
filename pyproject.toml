@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "housemind"
+version = "0.5.0.dev0"
+description = "Home Assistant add-on that plans when a home uses energy"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "paho-mqtt>=2.1",
+    "websockets>=13",
+    "numpy>=2.0",
+    "scipy>=1.13",
+    "xgboost>=2.1",
+    "prometheus-client>=0.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov>=6", "optuna>=4"]
+# only on the PC that trains (D-54), never on the home server
+trainer = ["optuna>=4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+markers = ["requirement(id): the requirement a test verifies, listed in docs/sysml/traceability.md"]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.coverage.run]
+source = ["housemind"]
+# entry points only start a service; the image job in CI checks that they import
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true

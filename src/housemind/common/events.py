@@ -1,0 +1,128 @@
+"""Events the services exchange on MQTT (D-29, Confluence page 03).
+
+A publisher does not know who listens: a service that is down never blocks the others. Every payload is JSON
+and carries the service that sent it and the time in UTC.
+"""
+
+from datetime import UTC, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+PREFIX = "housemind"
+
+READINGS_READY = f"{PREFIX}/readings/ready"
+FORECASTS_UPDATED = f"{PREFIX}/forecasts/updated"
+RULES_CHANGED = f"{PREFIX}/rules/changed"
+PLAN_UPDATED = f"{PREFIX}/plan/updated"
+COMMANDS_REQUEST = f"{PREFIX}/commands/request"
+COMMANDS_RESULT = f"{PREFIX}/commands/result"
+NOTIFICATIONS_SEND = f"{PREFIX}/notifications/send"
+SERIES_UPDATED = f"{PREFIX}/series/updated"
+WEATHER_UPDATED = f"{PREFIX}/weather/updated"
+TRAINING_DECISION = f"{PREFIX}/training/decision"
+
+
+def health_topic(service):
+    return f"{PREFIX}/health/{service}"
+
+
+def now():
+    return datetime.now(UTC)
+
+
+class Event(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: str
+    sent_at: datetime = Field(default_factory=now)
+
+    def to_json(self):
+        return self.model_dump_json()
+
+    @classmethod
+    def from_json(cls, payload):
+        return cls.model_validate_json(payload)
+
+
+class Health(Event):
+    status: Literal["starting", "ok", "error", "stopping"]
+    last_work_at: datetime | None = None
+    error: str | None = None
+
+
+class ReadingsReady(Event):
+    resolution: Literal["5min", "15min", "1h"]
+    up_to: datetime
+
+
+# Event-carried data: the services never read each other's database (D-29), so the data a service needs
+# travel inside the event and the receiver keeps its own copy.
+
+
+class SeriesPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    start: datetime
+    kw: float | None
+
+
+class SeriesUpdated(Event):
+    """Hourly series of one quantity (consumption, pv), in kW, as the connector rebuilt it."""
+
+    quantity: Literal["consumption", "non_controllable", "pv"]
+    resolution: Literal["15min", "1h"]
+    points: list[SeriesPoint]
+
+
+class WeatherHour(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    valid_at: datetime
+    irradiance_w_m2: float | None = None
+    temperature_c: float | None = None
+    cloud_cover: float | None = None
+    humidity: float | None = None
+
+
+class WeatherUpdated(Event):
+    issued_at: datetime
+    hours: list[WeatherHour]
+
+
+class ForecastStep(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    valid_at: datetime
+    p10: float
+    p50: float
+    p90: float
+
+
+class ForecastsUpdated(Event):
+    """The forecast the planner should use: from the model when it beats the baseline rule, else the rule (D-03)."""
+
+    issued_at: datetime
+    quantity: Literal["consumption", "non_controllable", "pv"]
+    method: str  # "baseline" or the model version, e.g. "model-v3"
+    steps: list[ForecastStep]
+
+
+class PlanUpdated(Event):
+    plan_id: int
+    computed_at: datetime
+    estimated_cost_eur: float
+    estimated_saving_eur: float
+    fallback: bool
+
+
+class Notification(Event):
+    title: str
+    message: str
+
+
+class TrainingDecision(Event):
+    """The administrator's answer when a sudden drift held back a training (D-51)."""
+
+    quantity: Literal["consumption", "non_controllable", "pv"]
+    approve: bool

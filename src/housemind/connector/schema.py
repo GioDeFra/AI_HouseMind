@@ -1,0 +1,76 @@
+"""Database schema of the connector service, as numbered migrations (D-25, D-29)."""
+
+MIGRATIONS = [
+    # Readings as received and the regular intervals built from them (data contract, D-27).
+    # Times are ISO 8601 strings in UTC.
+    """
+    CREATE TABLE readings (
+        sensor TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        value REAL,
+        unit TEXT NOT NULL,
+        source TEXT NOT NULL
+            CHECK (source IN ('ha_statistics_5min', 'ha_statistics_hour', 'ha_state', 'dataset', 'simulator')),
+        PRIMARY KEY (sensor, ts)
+    );
+    CREATE TABLE intervals (
+        sensor TEXT NOT NULL,
+        resolution TEXT NOT NULL CHECK (resolution IN ('15min', '1h')),
+        start TEXT NOT NULL,
+        role TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        value REAL,
+        coverage REAL NOT NULL CHECK (coverage BETWEEN 0 AND 1),
+        invalidated_by TEXT,
+        PRIMARY KEY (sensor, resolution, start)
+    );
+    CREATE TABLE weather (
+        issued_at TEXT NOT NULL,
+        valid_at TEXT NOT NULL,
+        irradiance_w_m2 REAL,
+        temperature_c REAL,
+        cloud_cover REAL,
+        humidity REAL,
+        PRIMARY KEY (issued_at, valid_at)
+    );
+    CREATE TABLE prices (
+        hour TEXT PRIMARY KEY,
+        buy_eur_kwh REAL NOT NULL,
+        sell_eur_kwh REAL NOT NULL
+    );
+    """,
+    # Files of past readings loaded by the user (D-31). Each reading keeps the import it came from, so an
+    # import can be removed as a whole (D-40).
+    """
+    CREATE TABLE imports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        accepted INTEGER NOT NULL DEFAULT 0,
+        rejected INTEGER NOT NULL DEFAULT 0,
+        problems TEXT NOT NULL DEFAULT '{}'
+    );
+    ALTER TABLE readings ADD COLUMN import_id INTEGER REFERENCES imports (id) ON DELETE CASCADE;
+    CREATE INDEX readings_by_import ON readings (import_id);
+    """,
+    # Periods the user (or the assistant, once confirmed) marks on the data (D-40, D-41). The readings are
+    # never touched: a fault hides a sensor's intervals, the other kinds tell the forecaster what to skip.
+    """
+    CREATE TABLE annotations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('fault', 'away', 'exceptional')),
+        sensor TEXT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL CHECK (end > start),
+        note TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user', 'assistant', 'system')),
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX annotations_by_time ON annotations (start, end);
+    -- sensors whose history was already asked to Home Assistant, found or not
+    CREATE TABLE history_fetched (
+        sensor TEXT PRIMARY KEY,
+        fetched_at TEXT NOT NULL
+    );
+    """,
+]
