@@ -1,0 +1,280 @@
+"""Setup of home, contract and sensors from a page (HOUSE-86, D-32, D-33, D-34)."""
+
+import json
+from datetime import timedelta
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+from conftest import EXAMPLE
+from test_probe import NOW, FakeHomeAssistant, ms
+
+from housemind.common.api import Api, ApiError, Client
+from housemind.common.config import load_config
+from housemind.common.service import Service
+from housemind.common.settings import Settings
+from housemind.connector.setup import SetupReads, home_assistant_view, users
+from housemind.web import setup
+from housemind.web.schema import MIGRATIONS
+from housemind.web.server import Web
+
+
+class SetupHomeAssistant(FakeHomeAssistant):
+    """The probe's home, with rooms, users and the last 24 hours."""
+
+    def call(self, kind, **payload):
+        if kind == "config/area_registry/list":
+            return [{"area_id": "laundry", "name": "Lavanderia"}, {"area_id": "living", "name": "Soggiorno"}]
+        if kind == "config/device_registry/list":
+            return [{"id": "d1", "area_id": "laundry"}]
+        if kind == "config/entity_registry/list":
+            return [{"entity_id": "sensor.washer_power", "device_id": "d1"}]
+        if kind == "config/auth/list":
+            return [
+                {"id": "u1", "name": "Gio", "group_ids": ["system-admin"]},
+                {"id": "u2", "name": "Ospite", "group_ids": ["system-users"]},
+                {"id": "u3", "name": "Supervisor", "group_ids": ["system-admin"], "system_generated": True},
+            ]
+        if kind == "recorder/statistics_during_period" and payload["period"] == "hour":
+            self.sent.append(kind)
+            hours = [NOW - timedelta(hours=24 - h) for h in range(25)]
+            rows = {}
+            for e in payload["statistic_ids"]:
+                if e == "sensor.washer_power":
+                    rows[e] = [{"start": ms(t), "mean": 500.0} for t in hours]
+                else:
+                    rows[e] = [{"start": ms(t), "sum": 2.0 * k} for k, t in enumerate(hours)]
+            return rows
+        return super().call(kind, **payload)
+
+
+def test_the_boxes_start_from_the_energy_panel_and_the_names():
+    ha = SetupHomeAssistant()
+    view = home_assistant_view(ha, NOW)
+    boxes = view["boxes"]
+    assert boxes["grid_import"] == ["sensor.grid_import"]
+    assert boxes["grid_export"] == ["sensor.grid_export"]
+    assert boxes["pv"] == ["sensor.solar_energy"]
+    assert boxes["shiftable_cycle"] == ["sensor.washer_power"]  # "washer" in its name
+    assert boxes["non_controllable"] == []  # the panel's only device went to its box
+    assert boxes["consumption"] == []  # nothing measures it: the setup derives it from the balance
+    washer = next(s for s in view["sensors"] if s["entity"] == "sensor.washer_power")
+    assert washer["room"] == "Lavanderia" and washer["mean_last_day"] == pytest.approx(0.5)
+    grid = next(s for s in view["sensors"] if s["entity"] == "sensor.grid_import")
+    assert grid["mean_last_day"] == pytest.approx(2.0) and len(grid["last_day"]) == 24
+    assert view["home"] == {
+        "name": "Casa",
+        "latitude": 47.66,
+        "longitude": 9.18,
+        "timezone": "Europe/Berlin",
+        "holidays": "DE",
+    }
+    # sensors with problems are never proposed
+    assert not any("old_meter" in e or "broken" in e for entities in boxes.values() for e in entities)
+
+
+@pytest.mark.requirement("RF-01")
+def test_the_setup_only_reads_home_assistant():
+    guarded = SetupReads(SetupHomeAssistant())
+    with pytest.raises(PermissionError):
+        guarded.call("call_service", domain="switch", service="turn_on")
+    assert [u["id"] for u in users(guarded) if u["is_admin"]] == ["u1"]  # system users left out
+
+
+def draft(**changes):
+    sensors = {
+        "sensor.grid_import": {"kind": "counter", "unit": "kWh", "mean_last_day": 1.0},
+        "sensor.home_power": {"kind": "power", "unit": "W", "mean_last_day": 1.0},
+        "sensor.washer_power": {"kind": "power", "unit": "W", "mean_last_day": 0.3},
+        "sensor.boiler_power": {"kind": "power", "unit": "W", "mean_last_day": 0.9},
+        "sensor.living_temperature": {"kind": "temperature", "unit": "°C"},
+    }
+    base = {
+        "home": {"name": "Casa", "latitude": 45.0, "longitude": 9.0, "timezone": "Europe/Rome", "holidays": "IT"},
+        "tariff": {**setup.EXAMPLE_TARIFF, "contracted_kw": 3.0},
+        "boxes": {
+            "grid_import": ["sensor.grid_import"],
+            "consumption": ["sensor.home_power"],
+            "shiftable_cycle": ["sensor.washer_power"],
+            "environment": ["sensor.living_temperature"],
+        },
+        "sensors": sensors,
+        "devices": [],
+    }
+    base.update(changes)
+    return base
+
+
+@pytest.mark.requirement("RF-04")
+def test_a_draft_becomes_a_valid_home_file(tmp_path):
+    result = setup.check(draft())
+    assert result["errors"] == []
+    home = result["home"]
+    assert home["sensors"]["consumption"] == {"source": "sensor.home_power", "kind": "power", "unit": "W"}
+    assert home["sensors"]["submeters"] == [{"source": "sensor.washer_power", "kind": "power", "unit": "W"}]
+    assert home["sensors"]["indoor_temperature"]["source"] == "sensor.living_temperature"
+    assert home["devices"] == [{"id": "washer", "kind": "shiftable_cycle", "power": "sensor.washer_power"}]
+    assert any("coprono il 30%" in w for w in result["warnings"])
+
+    path = tmp_path / "home.yaml"
+    setup.write_home(path, home)
+    config = load_config(path)
+    assert config.devices[0].id == "washer" and config.tariff.contracted_kw == 3.0
+    assert setup.current(path)["sensors"]["consumption"]["source"] == "sensor.home_power"
+    setup.write_home(path, {**home, "home": {**home["home"], "name": "Casa nuova"}})
+    assert load_config(path).home.name == "Casa nuova"
+    assert load_config(tmp_path / "home.yaml.previous").home.name == "Casa"  # the old one is kept
+
+
+def test_without_a_meter_consumption_comes_from_the_balance_or_the_submeters():
+    boxes = {"grid_import": ["sensor.grid_import"], "shiftable_cycle": ["sensor.washer_power"]}
+    assert setup.check(draft(boxes=boxes))["home"]["sensors"]["consumption"] == {"from": "balance"}
+    result = setup.check(draft(boxes={"shiftable_cycle": ["sensor.washer_power"]}))
+    assert result["home"]["sensors"]["consumption"] == {"from": "submeters"}
+    assert any("carichi non misurati" in w for w in result["warnings"])
+
+
+@pytest.mark.requirement("RF-04")
+def test_the_setup_does_not_close_without_the_minimum():
+    no_consumption = setup.check(draft(boxes={"environment": ["sensor.living_temperature"]}))
+    assert any("consumo della casa" in e for e in no_consumption["errors"])
+    assert any("almeno un dispositivo" in e for e in no_consumption["errors"])
+    wrong_box = setup.check(draft(boxes={"consumption": ["sensor.living_temperature"]}))
+    assert any("non va in consumption" in e for e in wrong_box["errors"])
+    twice = draft(boxes={"consumption": ["sensor.home_power"], "shiftable_cycle": ["sensor.home_power"]})
+    assert any("un riquadro per sensore" in e for e in setup.check(twice)["errors"])
+    bad_unit = draft()
+    bad_unit["sensors"]["sensor.home_power"] = {"kind": "power", "unit": "MJ"}
+    assert any("unità" in e for e in setup.check(bad_unit)["errors"])
+
+
+def test_double_counting_and_missing_export_are_warned():
+    d = draft(
+        boxes={"consumption": ["sensor.home_power"], "water_heater": ["sensor.boiler_power", "sensor.washer_power"]}
+    )
+    d["boxes"]["pv"] = ["sensor.grid_import"]
+    result = setup.check(d)
+    assert any("contato due volte" in w for w in result["warnings"])
+    assert any("immissione" in w for w in result["warnings"])
+    assert [x["id"] for x in result["home"]["devices"]] == ["boiler", "washer"]
+
+
+def test_an_invalid_file_is_never_written(tmp_path):
+    path = tmp_path / "home.yaml"
+    home = setup.check(draft())["home"]
+    with pytest.raises(Exception, match="latitude"):
+        setup.write_home(path, {**home, "home": {**home["home"], "latitude": 200}})
+    assert not path.exists() and list(tmp_path.iterdir()) == []
+
+
+# --- the pages, behind Ingress ---------------------------------------------------------------------------------
+
+
+class FakeConnector:
+    def __init__(self):
+        self.calls = []
+
+    def get(self, path):
+        self.calls.append(path)
+        if path == "/users":
+            return {"users": [{"id": "u1", "name": "Gio", "is_admin": True}, {"id": "u2", "is_admin": False}]}
+        if path == "/setup/home-assistant":
+            return home_assistant_view(SetupHomeAssistant(), NOW)
+        raise ApiError(404, path)
+
+
+def web_settings(tmp_path, **env):
+    return Settings.from_env({"HOUSE_CONFIG": str(tmp_path / "home.yaml"), "INGRESS_PROXY": "127.0.0.1", **env})
+
+
+@pytest.fixture
+def web(tmp_path):
+    connector = FakeConnector()
+    server = Web(web_settings(tmp_path), clients={"connector": connector}).serve(0, host="127.0.0.1")
+    yield f"http://127.0.0.1:{server.server_port}", connector
+    server.shutdown()
+
+
+def ask(url, path, user=None, body=None, method=None, content_type="application/json"):
+    headers = {"X-Remote-User-Id": user} if user else {}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = content_type
+    request = Request(url + path, data=data, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=10) as response:
+            payload = response.read()
+            is_json = response.headers["Content-Type"].startswith("application/json")
+            return response.status, json.loads(payload) if is_json else payload
+    except HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_only_administrators_through_ingress_reach_the_setup(web, tmp_path):
+    url, connector = web
+    assert ask(url, "/api/me")[0] == 403  # no user from Ingress
+    status, me = ask(url, "/api/me", user="u2")
+    assert status == 200 and me["user"]["is_admin"] is False and me["set_up"] is False
+    assert ask(url, "/api/setup", user="u2")[0] == 403
+    status, page = ask(url, "/", user="u2")
+    assert status == 200 and b"HouseMind" in page  # the page itself, which then says what the user may do
+    status, view = ask(url, "/api/setup", user="u1")
+    assert status == 200 and view["current"] is None and view["ha"]["boxes"]["pv"] == ["sensor.solar_energy"]
+    assert connector.calls.count("/users") == 1  # administrators are kept for a few minutes
+    assert ask(url, "/api/setup/check", user="u1", body=draft(), content_type="text/plain")[0] == 415
+
+
+@pytest.mark.requirement("RF-04")
+def test_the_page_checks_and_writes_the_home_file(web, tmp_path):
+    url, _ = web
+    status, result = ask(url, "/api/setup/check", user="u1", body=draft(devices=[]), method="POST")
+    assert status == 200 and result["errors"] == []
+    status, refused = ask(url, "/api/setup/save", user="u1", body=draft(boxes={}), method="POST")
+    assert status == 422 and "consumo della casa" in refused["error"]
+    status, saved = ask(url, "/api/setup/save", user="u1", body=draft(), method="POST")
+    assert status == 200 and saved["saved"] is True
+    assert load_config(tmp_path / "home.yaml").home.name == "Casa"
+    assert ask(url, "/api/me", user="u1")[1]["set_up"] is True
+
+
+def test_a_read_only_home_file_is_offered_to_download(tmp_path):
+    folder = tmp_path / "houses"
+    folder.mkdir()
+    folder.chmod(0o500)
+    settings = Settings.from_env({"HOUSE_CONFIG": str(folder / "home.yaml"), "WEB_DEV_ADMIN": "1"})
+    server = Web(settings, clients={"connector": FakeConnector()}).serve(0, host="127.0.0.1")
+    try:
+        status, result = ask(f"http://127.0.0.1:{server.server_port}", "/api/setup/save", body=draft(), method="POST")
+    finally:
+        server.shutdown()
+        folder.chmod(0o700)
+    assert status == 200 and result["saved"] is False and "sensor.home_power" in result["yaml"]
+
+
+def test_the_internal_api_needs_the_shared_key():
+    api = Api("k" * 32)
+    api.route("GET", "/imports/{id}", lambda request: {"id": request.params["id"]})
+    server = api.serve(0, host="127.0.0.1")
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert Client(url, "k" * 32).get("/imports/7") == {"id": "7"}
+        with pytest.raises(ApiError) as refused:
+            Client(url, "wrong").get("/imports/7")
+        assert refused.value.status == 401
+        with pytest.raises(ApiError) as missing:
+            Client(url, "k" * 32).get("/nothing")
+        assert missing.value.status == 404
+    finally:
+        server.shutdown()
+    with pytest.raises(ApiError):
+        Client(None, "k").get("/imports/7")  # a service without an address is reported, not called
+
+
+def test_before_the_setup_the_services_wait_and_after_it_they_restart(tmp_path):
+    settings = Settings.from_env({"HOUSE_CONFIG": str(tmp_path / "home.yaml"), "HOUSEMIND_DATA": str(tmp_path)})
+    service = Service("web", MIGRATIONS, settings, wait_for_setup=False)
+    assert service.config is None and not service.config_changed()
+    (tmp_path / "home.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    assert service.config_changed()  # the loop then stops, and the add-on starts the service again
+    assert Service("connector", [], settings).config.home.name == "My home"

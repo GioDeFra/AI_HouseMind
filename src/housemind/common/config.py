@@ -131,7 +131,7 @@ class Home(Model):
 
 
 class Tariff(Model):
-    type: Literal["time_bands", "hourly"]
+    type: Literal["single", "time_bands", "hourly"]  # single price, F1/F2/F3 bands, or a price per hour
     buy_eur_kwh: dict[str, float] | float
     sell_eur_kwh: float = Field(ge=0)
     contracted_kw: float | None = Field(default=None, gt=0)  # limit on grid import, asked by the setup (D-32)

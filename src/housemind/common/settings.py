@@ -7,6 +7,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+SERVICES = ("connector", "forecaster", "planner", "assistant", "web")
+
 
 def token_from_file(path):
     """A token kept in a file (the test home writes its own); None if there is none yet."""
@@ -30,6 +32,11 @@ class Settings:
     notify_service: str = "notify.notify"
     trainer_port: int = 0
     history_days: int = 365
+    api_port: int = 0
+    api_urls: dict = field(default_factory=dict)
+    web_port: int = 0
+    ingress_proxy: str = "172.30.32.2"
+    web_dev_admin: bool = False
 
     @classmethod
     def from_env(cls, env=None):
@@ -51,6 +58,14 @@ class Settings:
             notify_service=env.get("NOTIFY_SERVICE", "notify.notify"),
             # API for a PC of the home that trains (D-54); 0: off
             trainer_port=int(env.get("TRAINER_PORT", "0")),
+            # internal API for the pages (D-47); 0: off. <SERVICE>_API is where the web service finds each one
+            api_port=int(env.get("API_PORT", "0")),
+            api_urls={s: env[f"{s.upper()}_API"] for s in SERVICES if env.get(f"{s.upper()}_API")},
+            # the pages, through Ingress: only the Supervisor's proxy may call them (HOUSE-86)
+            web_port=int(env.get("WEB_PORT", "0")),
+            ingress_proxy=env.get("INGRESS_PROXY", "172.30.32.2"),
+            # development only: a browser on the PC counts as an administrator, without Ingress
+            web_dev_admin=env.get("WEB_DEV_ADMIN", "") == "1",
         )
 
     def mqtt_password(self, service):
@@ -58,6 +73,12 @@ class Settings:
         if self.mqtt_secrets is None:
             return None
         return (self.mqtt_secrets / service).read_text().strip()
+
+    def api_key(self):
+        """Key shared by the services for their internal API (None: the API refuses every call)."""
+        if self.mqtt_secrets is None or not (self.mqtt_secrets / "api").exists():
+            return None
+        return (self.mqtt_secrets / "api").read_text().strip() or None
 
     def database(self, service):
         """Each service owns one SQLite file (D-29)."""

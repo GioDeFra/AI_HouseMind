@@ -1,0 +1,174 @@
+"""What the setup page needs from Home Assistant (D-32, D-33), read only, as the probe does (HOUSE-83).
+
+The sensors HouseMind could read come with their room, the problems that keep them out and their last 24 hours.
+The boxes of the page start filled in: the main meters from the Energy panel, the devices from names and
+rooms. The user corrects them; the system only proposes (D-10).
+"""
+
+from datetime import timedelta
+
+from housemind.common.config import Kind
+from housemind.common.devices import BOXES
+from housemind.connector.homeassistant import STATISTIC_UNITS, statistic_time
+from housemind.connector.probe import READ_ONLY, ReadOnly, energy_sources, probe
+
+SETUP_READS = READ_ONLY | {
+    "config/entity_registry/list",
+    "config/area_registry/list",
+    "config/device_registry/list",
+    "config/auth/list",
+}
+DAY = timedelta(days=1)
+
+# Words in the entity id, the name or the room that suggest a device box; Italian and English.
+HINTS = {
+    "heat_pump": ("heat_pump", "heatpump", "pompa", "pdc", "hvac", "climat", "condizionat"),
+    "water_heater": ("water_heater", "boiler", "scaldabagno", "scalda_acqua"),
+    "shiftable_cycle": ("wash", "lavatrice", "lavastoviglie", "dishwasher", "dryer", "asciugatrice"),
+    "dehumidifier": ("dehumid", "deumid"),
+    "ev_charger": ("wallbox", "ev_charger", "charger", "caricatore", "auto_elettrica", "tesla", "zoe", "easee"),
+}
+
+
+class SetupReads(ReadOnly):
+    """The probe's guard, with the registries that tell the room of each sensor."""
+
+    def call(self, kind, **payload):
+        if kind not in SETUP_READS:
+            raise PermissionError(f"the setup does not send {kind}")
+        return self.ha.call(kind, **payload)
+
+
+def rooms(ha):
+    """{entity: room name}, from the entity's own area or else its device's."""
+    try:
+        areas = {a["area_id"]: a["name"] for a in ha.call("config/area_registry/list")}
+        devices = {d["id"]: d.get("area_id") for d in ha.call("config/device_registry/list")}
+        entities = ha.call("config/entity_registry/list")
+    except Exception:  # a user without access to the registries still gets the sensors, without rooms
+        return {}
+    found = {}
+    for e in entities:
+        area = e.get("area_id") or devices.get(e.get("device_id"))
+        if area in areas:
+            found[e["entity_id"]] = areas[area]
+    return found
+
+
+def last_day(ha, candidates, now):
+    """{entity: hourly kW (or °C, %) of the last 24 h}, for the small graph next to each sensor."""
+    entities = [c.entity for c in candidates if c.state_class is not None]
+    if not entities:
+        return {}
+    result = ha.call(
+        "recorder/statistics_during_period",
+        start_time=(now - DAY).isoformat(),
+        end_time=now.isoformat(),
+        statistic_ids=entities,
+        period="hour",
+        types=["mean", "sum"],
+        units=STATISTIC_UNITS,
+    )
+    kinds = {c.entity: c.config_kind for c in candidates}
+    series = {}
+    for entity, rows in (result or {}).items():
+        points, previous = [], None
+        for row in rows:
+            if kinds.get(entity) in (Kind.COUNTER, Kind.ENERGY):
+                total = row.get("sum")
+                value = None if previous is None or total is None else total - previous  # kWh in one hour = kW
+                previous = total
+            elif kinds.get(entity) == Kind.POWER:
+                value = None if row.get("mean") is None else row["mean"] / 1000  # statistics come in W
+            else:
+                value = row.get("mean")
+            points.append([statistic_time(row["start"]).isoformat(), value])
+        series[entity] = points[1:] if kinds.get(entity) in (Kind.COUNTER, Kind.ENERGY) else points
+    return series
+
+
+def mean_of(points):
+    values = [v for _, v in points if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def hinted_box(candidate, room):
+    text = f"{candidate.entity} {candidate.name} {room or ''}".lower().replace(" ", "_")
+    return next((box for box, words in HINTS.items() if any(w in text for w in words)), None)
+
+
+def propose(prefs, found, room_of):
+    """{box: [entities]}: the Energy panel first, then names and rooms; only sensors without problems."""
+    usable = {c.entity: c for c in found if not c.problems}
+    grid_in, grid_out, solar, devices = energy_sources(prefs)
+    boxes = {box: [] for box in BOXES}
+    taken = set()
+
+    def put(box, entity):
+        if entity in usable and entity not in taken and usable[entity].config_kind in BOXES[box]["kinds"]:
+            if BOXES[box]["many"] or not boxes[box]:
+                boxes[box].append(entity)
+                taken.add(entity)
+
+    for e in grid_in[:1]:
+        put("grid_import", e)
+    for e in grid_out[:1]:
+        put("grid_export", e)
+    for e in solar:
+        put("pv", e)
+    for c in usable.values():
+        box = hinted_box(c, room_of.get(c.entity))
+        if box:
+            put(box, c.entity)
+    for e in devices:  # devices of the Energy panel without a hint are loads HouseMind does not plan
+        put("non_controllable", e)
+    for kind in (Kind.TEMPERATURE, Kind.HUMIDITY):
+        same = [c for c in usable.values() if c.kind == kind]
+        living = [c for c in same if any(w in (room_of.get(c.entity) or "").lower() for w in ("soggiorno", "living"))]
+        for c in (living or same)[:1]:
+            put("environment", c.entity)
+    return boxes
+
+
+def home_assistant_view(ha, now):
+    """Everything the setup shows about Home Assistant: place, sensors with rooms and graphs, proposed boxes."""
+    ha = SetupReads(ha)
+    config, prefs, found = probe(ha, now)
+    room_of = rooms(ha)
+    graphs = last_day(ha, found, now)
+    sensors = [
+        {
+            "entity": c.entity,
+            "name": c.name,
+            "kind": str(c.config_kind),
+            "unit": c.unit,
+            "state_class": c.state_class,
+            "room": room_of.get(c.entity),
+            "history_days": c.history_days,
+            "problems": c.problems,
+            "last_day": graphs.get(c.entity, []),
+            "mean_last_day": mean_of(graphs.get(c.entity, [])),
+        }
+        for c in found
+    ]
+    return {
+        "home": {
+            "name": config.get("location_name") or "Casa",
+            "latitude": round(config.get("latitude", 0.0), 2),  # two decimals are enough for the weather
+            "longitude": round(config.get("longitude", 0.0), 2),
+            "timezone": config.get("time_zone", "UTC"),
+            "holidays": config.get("country"),
+        },
+        "energy_panel": prefs is not None,
+        "sensors": sensors,
+        "boxes": propose(prefs, found, room_of),
+    }
+
+
+def users(ha):
+    """Users of Home Assistant with their role, to tell administrators apart (D-38)."""
+    return [
+        {"id": u["id"], "name": u.get("name"), "is_admin": "system-admin" in u.get("group_ids", [])}
+        for u in ha.call("config/auth/list")
+        if not u.get("system_generated")
+    ]
