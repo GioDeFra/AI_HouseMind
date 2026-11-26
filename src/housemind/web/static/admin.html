@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HouseMind · controllo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>HouseMind · controllo</h1>
+  <nav><a href="./">Configurazione</a><button id="refresh" type="button">Aggiorna</button></nav>
+  <span id="user"></span>
+</header>
+<main>
+  <p id="message" hidden></p>
+
+  <section class="card">
+    <h2>Servizi</h2>
+    <div id="services"></div>
+  </section>
+
+  <section class="card">
+    <h2>Dispositivi</h2>
+    <p class="hint">Ogni dispositivo parte in consigli. L'automatico passa da una prova di 24 ore, in cui HouseMind mostra
+      i comandi che avrebbe mandato senza mandarli; poi si conferma.</p>
+    <div id="devices"></div>
+    <button id="all-advice" type="button">Riporta subito tutti i dispositivi in consigli</button>
+    <h3>Registro dei comandi</h3>
+    <div id="commands"></div>
+  </section>
+
+  <section class="card">
+    <h2>Previsioni</h2>
+    <div id="forecasts"></div>
+  </section>
+
+  <section class="card">
+    <h2>Qualità dei dati (ultimi 7 giorni)</h2>
+    <div id="quality"></div>
+  </section>
+
+  <section class="card">
+    <h2>Annotazioni</h2>
+    <p class="hint">Le misure non si modificano mai: un'annotazione si aggiunge accanto e si può togliere. I periodi
+      annotati escono dall'addestramento e dal confronto notturno.</p>
+    <div class="grid">
+      <label>Tipo
+        <select id="annotation-kind">
+          <option value="fault">Guasto di un sensore</option>
+          <option value="away">Casa vuota</option>
+          <option value="exceptional">Evento eccezionale</option>
+        </select>
+      </label>
+      <label>Sensore (per un guasto) <select id="annotation-sensor"><option value="">—</option></select></label>
+      <label>Dal <input id="annotation-start" type="datetime-local"></label>
+      <label>Al <input id="annotation-end" type="datetime-local"></label>
+      <label>Nota <input id="annotation-note" maxlength="200"></label>
+    </div>
+    <div class="actions">
+      <button id="annotation-effect" type="button">Vedi l'effetto</button>
+      <button id="annotation-add" type="button" class="primary">Aggiungi</button>
+    </div>
+    <p id="effect" class="hint"></p>
+    <div id="annotations"></div>
+  </section>
+
+  <section class="card">
+    <h2>Storico importato</h2>
+    <ul id="imports"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Spesa del modello di linguaggio</h2>
+    <div id="llm"></div>
+  </section>
+
+  <section class="card">
+    <h2>I dati della casa</h2>
+    <p><a href="api/export" download>Esporta tutti i dati (CSV)</a></p>
+    <p class="hint">Cancellare tutto toglie misure, intervalli, import e annotazioni da HouseMind; non si può annullare.
+      Le misure che Home Assistant conserva restano in Home Assistant, e alla lettura successiva HouseMind riprende il
+      suo storico.</p>
+    <div class="actions">
+      <input id="delete-word" placeholder="scrivi CANCELLA">
+      <button id="delete-everything" type="button">Cancella tutti i dati</button>
+    </div>
+  </section>
+</main>
+<script src="admin.js"></script>
+</body>
+</html>

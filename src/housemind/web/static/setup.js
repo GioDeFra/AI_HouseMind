@@ -1,0 +1,345 @@
+// Guided setup (D-32): one page, one step at a time. The draft is sent to the web service, which checks it
+// and writes the home file. Other scripts add their steps with HM.addStep before the page starts.
+'use strict';
+
+const HM = {
+  steps: [],
+  state: { home: {}, tariff: {}, boxes: {}, sensors: {}, devices: [] },
+  ha: null,
+  current: 0,
+};
+
+const BOX_LABELS = {
+  grid_import: 'Prelievo dalla rete',
+  grid_export: 'Immissione in rete',
+  pv: 'Fotovoltaico',
+  consumption: 'Consumo totale',
+  heat_pump: 'Pompa di calore',
+  water_heater: 'Scaldabagno',
+  shiftable_cycle: 'Elettrodomestici spostabili',
+  dehumidifier: 'Deumidificatore',
+  ev_charger: 'Auto elettrica',
+  non_controllable: 'Non controllabili',
+  environment: 'Ambiente (temperatura, umidità)',
+};
+const ENERGY = ['power', 'counter', 'energy'];
+const BOX_KINDS = {
+  grid_import: ENERGY, grid_export: ENERGY, pv: ENERGY, consumption: ENERGY, heat_pump: ENERGY,
+  water_heater: ENERGY, shiftable_cycle: ENERGY, dehumidifier: ENERGY, ev_charger: ENERGY,
+  non_controllable: ENERGY, environment: ['temperature', 'humidity'],
+};
+const SINGLE_BOXES = ['grid_import', 'grid_export', 'consumption'];
+const DEVICE_BOXES = ['heat_pump', 'water_heater', 'shiftable_cycle', 'dehumidifier', 'ev_charger'];
+
+const $ = (id) => document.getElementById(id);
+
+HM.api = async function (method, path, body, raw) {
+  const options = { method, headers: {} };
+  if (raw !== undefined) {
+    options.body = raw;
+    options.headers['Content-Type'] = 'text/csv';
+  } else if (body !== undefined) {
+    options.body = JSON.stringify(body);
+    options.headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch(path, options);  // relative: works behind the Ingress prefix
+  const type = response.headers.get('Content-Type') || '';
+  const data = type.startsWith('application/json') ? await response.json() : await response.blob();
+  if (!response.ok) throw new Error((data && data.error) || response.statusText);
+  return data;
+};
+
+HM.message = function (text, kind) {
+  const box = $('message');
+  box.textContent = text || '';
+  box.className = kind || '';
+  box.hidden = !text;
+};
+
+HM.el = function (tag, attributes, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attributes || {})) {
+    if (k === 'class') node.className = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v);
+  }
+  for (const child of children.flat()) {
+    if (child !== null && child !== undefined) node.append(child.nodeType ? child : String(child));
+  }
+  return node;
+};
+
+HM.addStep = function (step, before) {
+  const at = before ? HM.steps.findIndex((s) => s.id === before) : -1;
+  HM.steps.splice(at < 0 ? HM.steps.length : at, 0, step);
+};
+
+// --- step 1: home and contract ----------------------------------------------------------------------------
+function showHome() {
+  const { home, tariff } = HM.state;
+  for (const key of ['name', 'latitude', 'longitude', 'timezone', 'holidays']) $(`home-${key}`).value = home[key] ?? '';
+  const prices = tariff.buy_eur_kwh;
+  $('tariff-type').value = tariff.type === 'single' ? 'single' : 'time_bands';
+  for (const band of ['F1', 'F2', 'F3']) $(`tariff-${band}`).value = typeof prices === 'object' ? prices[band] ?? '' : '';
+  $('tariff-single').value = typeof prices === 'number' ? prices : '';
+  $('tariff-sell').value = tariff.sell_eur_kwh ?? '';
+  $('tariff-contracted').value = tariff.contracted_kw ?? '';
+  bandsVisible();
+}
+
+function bandsVisible() {
+  const single = $('tariff-type').value === 'single';
+  document.querySelectorAll('.bands').forEach((n) => { n.hidden = single; });
+  document.querySelectorAll('.single').forEach((n) => { n.hidden = !single; });
+}
+
+function number(id) {
+  const value = $(id).value;
+  return value === '' ? null : Number(value);
+}
+
+function readHome() {
+  const home = {};
+  for (const key of ['name', 'timezone', 'holidays']) home[key] = $(`home-${key}`).value.trim() || null;
+  home.latitude = number('home-latitude');
+  home.longitude = number('home-longitude');
+  const type = $('tariff-type').value;
+  const buy = type === 'single'
+    ? number('tariff-single')
+    : { F1: number('tariff-F1'), F2: number('tariff-F2'), F3: number('tariff-F3') };
+  HM.state.home = home;
+  HM.state.tariff = { type, buy_eur_kwh: buy, sell_eur_kwh: number('tariff-sell'), contracted_kw: number('tariff-contracted') };
+}
+
+// --- step 2: sensors dragged into boxes (D-33) ---------------------------------------------------------------
+function sparkline(points) {
+  const values = points.map((p) => p[1]).filter((v) => v !== null);
+  if (values.length < 2) return HM.el('span', { class: 'spark empty' }, 'nessun dato nelle ultime 24 h');
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const span = high - low || 1;
+  const step = 100 / (points.length - 1);
+  const path = points
+    .map((p, i) => (p[1] === null ? null : `${(i * step).toFixed(1)},${(20 - ((p[1] - low) / span) * 18 - 1).toFixed(1)}`))
+    .filter(Boolean).join(' ');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 100 20');
+  svg.setAttribute('class', 'spark');
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  line.setAttribute('points', path);
+  svg.append(line);
+  return svg;
+}
+
+function boxOf(entity) {
+  return Object.keys(HM.state.boxes).find((box) => HM.state.boxes[box].includes(entity));
+}
+
+function sensorCard(sensor) {
+  const usable = sensor.problems.length === 0;
+  const card = HM.el('div', {
+    class: `sensor ${usable ? '' : 'problem'}`, draggable: usable ? 'true' : 'false', title: sensor.problems.join('\n'),
+    ondragstart: (e) => e.dataTransfer.setData('text/plain', sensor.entity),
+  },
+  HM.el('strong', {}, sensor.name),
+  HM.el('small', {}, `${sensor.entity} · ${sensor.kind} · ${sensor.unit || '-'} · ${sensor.history_days} giorni`),
+  sparkline(sensor.last_day || []),
+  usable ? null : HM.el('small', { class: 'why' }, sensor.problems[0]));
+  return card;
+}
+
+function showSensorList() {
+  const list = $('sensor-list');
+  list.replaceChildren();
+  const filter = $('sensor-filter').value;
+  const byRoom = {};
+  for (const sensor of HM.ha.sensors || []) {
+    if (filter && sensor.kind !== filter) continue;
+    if (boxOf(sensor.entity)) continue;
+    (byRoom[sensor.room || 'Senza stanza'] ||= []).push(sensor);
+  }
+  for (const room of Object.keys(byRoom).sort()) {
+    list.append(HM.el('h4', {}, room), ...byRoom[room].map(sensorCard));
+  }
+}
+
+function accepts(box, entity) {
+  const info = HM.state.sensors[entity];
+  return info && BOX_KINDS[box].includes(info.kind);
+}
+
+function dropInto(box, entity) {
+  if (!accepts(box, entity)) {
+    HM.message(`${entity}: un sensore di tipo ${HM.state.sensors[entity]?.kind} non va in «${BOX_LABELS[box]}».`, 'error');
+    return;
+  }
+  const from = boxOf(entity);
+  if (from) removeFrom(from, entity);
+  if (SINGLE_BOXES.includes(box)) {
+    for (const old of [...HM.state.boxes[box]]) removeFrom(box, old);
+  }
+  HM.state.boxes[box].push(entity);
+  HM.message('');
+  showSensors();
+}
+
+function removeFrom(box, entity) {
+  HM.state.boxes[box] = HM.state.boxes[box].filter((e) => e !== entity);
+  if (DEVICE_BOXES.includes(box)) {
+    // a device keeps its sensor: without it, it goes too (it can be added back without one in the devices step)
+    HM.state.devices = HM.state.devices.filter((d) => d.power !== entity);
+  }
+}
+
+function showBoxes() {
+  const area = $('boxes');
+  area.replaceChildren();
+  for (const box of Object.keys(BOX_LABELS)) {
+    const zone = HM.el('div', {
+      class: 'box', 'data-box': box,
+      ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
+      ondragleave: () => zone.classList.remove('over'),
+      ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); dropInto(box, e.dataTransfer.getData('text/plain')); },
+    }, HM.el('h4', {}, BOX_LABELS[box]));
+    for (const entity of HM.state.boxes[box]) {
+      const info = HM.state.sensors[entity] || {};
+      zone.append(HM.el('div', { class: 'chip' }, `${info.name || entity}`,
+        HM.el('button', { type: 'button', title: 'Togli', onclick: () => { removeFrom(box, entity); showSensors(); } }, '×')));
+    }
+    if (!HM.state.boxes[box].length) zone.append(HM.el('small', {}, 'vuoto'));
+    area.append(zone);
+  }
+}
+
+function showSensors() {
+  if (HM.ha.error) HM.message(`Home Assistant non risponde: ${HM.ha.error}`, 'error');
+  else if (!HM.ha.energy_panel) HM.message('Il pannello Energia di Home Assistant non è configurato: scegli i sensori principali a mano.');
+  showSensorList();
+  showBoxes();
+}
+
+// --- step 3: summary -------------------------------------------------------------------------------------
+HM.draft = function () {
+  return { home: HM.state.home, tariff: HM.state.tariff, boxes: HM.state.boxes, sensors: HM.state.sensors, devices: HM.state.devices };
+};
+
+function list(title, items, kind) {
+  if (!items.length) return null;
+  return HM.el('div', { class: kind }, HM.el('h3', {}, title), HM.el('ul', {}, items.map((i) => HM.el('li', {}, i))));
+}
+
+async function showSummary() {
+  const result = await HM.api('POST', 'api/setup/check', HM.draft());
+  const home = result.home;
+  const read = [];
+  for (const [role, value] of Object.entries(home.sensors)) {
+    for (const s of [value].flat()) if (s.source) read.push(`${s.source} (${role}, ${s.kind}, ${s.unit})`);
+  }
+  $('summary').replaceChildren(
+    list('Da correggere prima di salvare', result.errors, 'error') || '',
+    list('Da sapere', result.warnings, 'warning') || '',
+    list('Sensori che HouseMind leggerà', read, '') || '',
+    list('Dispositivi', home.devices.map((d) => `${d.id} (${d.kind})`), '') || '',
+  );
+  $('save').disabled = result.errors.length > 0;
+}
+
+async function save() {
+  try {
+    const result = await HM.api('POST', 'api/setup/save', HM.draft());
+    const link = $('download');
+    link.href = URL.createObjectURL(new Blob([result.yaml], { type: 'text/yaml' }));
+    link.hidden = false;
+    HM.message(result.saved
+      ? 'File della casa salvato: i servizi ripartono con la nuova configurazione.'
+      : 'Il file della casa non si può scrivere qui: scaricalo e mettilo al suo posto.', result.saved ? 'ok' : 'warning');
+    if (HM.afterSave) await HM.afterSave(result);
+  } catch (e) {
+    HM.message(e.message, 'error');
+  }
+}
+
+// --- start ------------------------------------------------------------------------------------------------
+function fromCurrent(current) {
+  const boxes = Object.fromEntries(Object.keys(BOX_LABELS).map((b) => [b, []]));
+  const sensors = {};
+  const remember = (s) => { sensors[s.source] = { kind: s.kind, unit: s.unit, name: s.source }; };
+  const s = current.sensors;
+  for (const role of ['grid_import', 'grid_export']) if (s[role]) { boxes[role].push(s[role].source); remember(s[role]); }
+  if (s.consumption && s.consumption.source) { boxes.consumption.push(s.consumption.source); remember(s.consumption); }
+  for (const p of s.pv || []) { boxes.pv.push(p.source); remember(p); }
+  const devicePower = new Set();
+  for (const d of current.devices) {
+    for (const p of [d.power || []].flat()) {
+      devicePower.add(p);
+      if (DEVICE_BOXES.includes(d.kind)) boxes[d.kind].push(p);
+    }
+  }
+  for (const m of s.submeters || []) {
+    remember(m);
+    if (!devicePower.has(m.source)) boxes.non_controllable.push(m.source);
+  }
+  for (const role of ['indoor_temperature', 'indoor_humidity']) if (s[role]) { boxes.environment.push(s[role].source); remember(s[role]); }
+  return { boxes, sensors };
+}
+
+async function start() {
+  try {
+    const me = await HM.api('GET', 'api/me');
+    $('user').textContent = me.user.name || '';
+    if (!me.user.is_admin) {
+      HM.message('La configurazione è solo per gli amministratori di Home Assistant.', 'error');
+      document.querySelector('footer').hidden = true;
+      return;
+    }
+    const view = await HM.api('GET', 'api/setup');
+    HM.ha = view.ha;
+    HM.kinds = view.kinds;
+    for (const sensor of HM.ha.sensors || []) {
+      HM.state.sensors[sensor.entity] = { kind: sensor.kind, unit: sensor.unit, name: sensor.name, mean_last_day: sensor.mean_last_day };
+    }
+    if (view.current) {
+      const { boxes, sensors } = fromCurrent(view.current);
+      HM.state.sensors = { ...sensors, ...HM.state.sensors };
+      Object.assign(HM.state, { home: view.current.home, tariff: view.current.tariff, boxes, devices: view.current.devices });
+    } else {
+      HM.state.home = HM.ha.home || {};
+      HM.state.tariff = view.example_tariff;
+      HM.state.boxes = { ...Object.fromEntries(Object.keys(BOX_LABELS).map((b) => [b, []])), ...(HM.ha.boxes || {}) };
+    }
+    HM.current = 0;
+    showStep();
+  } catch (e) {
+    HM.message(e.message, 'error');
+  }
+}
+
+function showStep() {
+  const nav = $('steps');
+  nav.replaceChildren(...HM.steps.map((s, i) => HM.el('button', {
+    type: 'button', class: i === HM.current ? 'active' : '', onclick: () => go(i),
+  }, `${i + 1}. ${s.title}`)));
+  document.querySelectorAll('.step').forEach((n) => { n.hidden = n.id !== `step-${HM.steps[HM.current].id}`; });
+  $('back').disabled = HM.current === 0;
+  $('next').hidden = HM.current === HM.steps.length - 1;
+  Promise.resolve(HM.steps[HM.current].show()).catch((e) => HM.message(e.message, 'error'));
+}
+
+function go(index) {
+  const leaving = HM.steps[HM.current];
+  if (leaving.leave) leaving.leave();
+  HM.message('');
+  HM.current = Math.max(0, Math.min(index, HM.steps.length - 1));
+  showStep();
+}
+
+HM.addStep({ id: 'home', title: 'Casa e contratto', show: showHome, leave: readHome });
+HM.addStep({ id: 'sensors', title: 'Sensori', show: showSensors });
+HM.addStep({ id: 'summary', title: 'Riepilogo', show: showSummary });
+
+$('tariff-type').addEventListener('change', bandsVisible);
+$('sensor-filter').addEventListener('change', showSensorList);
+$('back').addEventListener('click', () => go(HM.current - 1));
+$('next').addEventListener('click', () => go(HM.current + 1));
+$('save').addEventListener('click', save);
+window.addEventListener('DOMContentLoaded', start);

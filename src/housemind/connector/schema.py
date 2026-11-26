@@ -73,4 +73,15 @@ MIGRATIONS = [
         fetched_at TEXT NOT NULL
     );
     """,
+    # Periods to rebuild after a change made from the pages (an import loaded or removed, an annotation): the
+    # five-minute job rebuilds their intervals and sends the series again, on the service's own thread.
+    """
+    CREATE TABLE rebuilds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        requested_at TEXT NOT NULL
+    );
+    """,
 ]

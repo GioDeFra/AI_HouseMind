@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HouseMind</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>HouseMind</h1>
+  <nav id="steps"></nav>
+  <a href="admin.html">Pagina di controllo</a>
+  <span id="user"></span>
+</header>
+<main>
+  <p id="message" hidden></p>
+
+  <section id="step-home" class="step" hidden>
+    <h2>Casa e contratto</h2>
+    <p class="hint">Posizione e fuso arrivano da Home Assistant; servono per il meteo e per le fasce orarie.</p>
+    <div class="grid">
+      <label>Nome <input id="home-name" required></label>
+      <label>Latitudine <input id="home-latitude" type="number" step="0.01" min="-90" max="90"></label>
+      <label>Longitudine <input id="home-longitude" type="number" step="0.01" min="-180" max="180"></label>
+      <label>Fuso orario <input id="home-timezone"></label>
+      <label>Festività (paese) <input id="home-holidays" maxlength="2"></label>
+    </div>
+    <h3>Contratto</h3>
+    <div class="grid">
+      <label>Tariffa
+        <select id="tariff-type">
+          <option value="time_bands">A fasce (F1, F2, F3)</option>
+          <option value="single">Monoraria</option>
+        </select>
+      </label>
+      <label class="bands">F1 €/kWh <input id="tariff-F1" type="number" step="0.001" min="0"></label>
+      <label class="bands">F2 €/kWh <input id="tariff-F2" type="number" step="0.001" min="0"></label>
+      <label class="bands">F3 €/kWh <input id="tariff-F3" type="number" step="0.001" min="0"></label>
+      <label class="single">Prezzo €/kWh <input id="tariff-single" type="number" step="0.001" min="0"></label>
+      <label>Vendita dell'energia immessa €/kWh <input id="tariff-sell" type="number" step="0.001" min="0"></label>
+      <label>Potenza impegnata kW <input id="tariff-contracted" type="number" step="0.5" min="0"></label>
+    </div>
+    <p class="hint">Prezzi finali, con oneri e imposte: i valori di partenza sono un esempio da sostituire con la bolletta.</p>
+  </section>
+
+  <section id="step-sensors" class="step" hidden>
+    <h2>Sensori</h2>
+    <p class="hint">Trascina i sensori nei riquadri. I riquadri partono dal pannello Energia di Home Assistant e dai
+      nomi dei sensori: correggi quello che non va. Un riquadro vuoto vuol dire che quella parte in casa non c'è.</p>
+    <div class="sensors">
+      <div>
+        <label>Tipo
+          <select id="sensor-filter">
+            <option value="">tutti</option>
+            <option value="power">potenza</option>
+            <option value="counter">contatore</option>
+            <option value="energy">energia</option>
+            <option value="temperature">temperatura</option>
+            <option value="humidity">umidità</option>
+          </select>
+        </label>
+        <div id="sensor-list"></div>
+      </div>
+      <div id="boxes"></div>
+    </div>
+  </section>
+
+  <section id="step-devices" class="step" hidden>
+    <h2>Dispositivi</h2>
+    <p class="hint">Per ogni dispositivo marca e modello: HouseMind chiede al modello di linguaggio i dati tecnici e li
+      propone; escono solo marca e modello, nessun dato della casa. Senza rete i valori si inseriscono a mano.</p>
+    <div id="device-list"></div>
+    <datalist id="controls"></datalist>
+    <div class="actions">
+      <select id="new-device-kind"></select>
+      <button id="add-device" type="button">Aggiungi un dispositivo</button>
+    </div>
+  </section>
+
+  <section id="step-rules" class="step" hidden>
+    <h2>Regole</h2>
+    <p class="hint">Solo le regole dei dispositivi presenti, con valori di base. Un profilo sposta tutti i valori insieme;
+      poi si può cambiare ogni valore. A ogni modifica salvata il piano si ricalcola.</p>
+    <div id="profiles" class="actions"></div>
+    <div id="rule-list"></div>
+    <h2>Casa vuota e notte</h2>
+    <p class="hint">Le fonti trovate in Home Assistant: scegli quali usare e in che ordine; decide la prima attiva che
+      risponde. HouseMind legge solo lo stato, mai la posizione. Le fonti personali partono spente e si usano solo con il
+      consenso delle persone interessate.</p>
+    <div id="presence"></div>
+    <div class="actions">
+      <button id="presence-preview-button" type="button">Cosa avrebbe deciso HouseMind la notte scorsa</button>
+      <button id="save-rules" type="button">Salva le regole</button>
+    </div>
+    <div id="presence-preview"></div>
+  </section>
+
+  <section id="step-summary" class="step" hidden>
+    <h2>Riepilogo</h2>
+    <div id="summary"></div>
+    <button id="save" type="button">Salva il file della casa</button>
+    <a id="download" hidden download="home.yaml">Scarica il file della casa</a>
+  </section>
+
+  <section id="step-history" class="step" hidden>
+    <h2>Storico CSV (facoltativo)</h2>
+    <p class="hint">Uno storico più vecchio di quello di Home Assistant, come la curva a 15 minuti del distributore o
+      l'export dell'inverter, fa arrivare prima le previsioni del modello. Si carica dopo aver salvato il file della
+      casa; dove CSV e Home Assistant coprono lo stesso periodo vale Home Assistant.</p>
+    <input id="csv-file" type="file" accept=".csv,text/csv">
+    <div id="csv-mapping"></div>
+    <h3>File importati</h3>
+    <ul id="csv-imports"></ul>
+  </section>
+
+  <footer>
+    <button id="back" type="button">Indietro</button>
+    <button id="next" type="button">Avanti</button>
+  </footer>
+</main>
+<script src="setup.js"></script>
+<script src="devices.js"></script>
+<script src="rules.js"></script>
+</body>
+</html>

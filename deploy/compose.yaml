@@ -6,6 +6,8 @@
 # /run/housemind/secrets/grafana).
 # HOUSE picks the file in houses/ (default example): HOUSE=my-home docker compose ... up -d
 # Each service keeps its SQLite database in the "data" volume.
+# The pages (setup, control) are at http://127.0.0.1:8099; in the add-on they open from Home Assistant through
+# Ingress. houses/ is read only here: the setup then offers the home file to download instead of writing it.
 x-service: &service
   build:
     context: ..
@@ -16,6 +18,11 @@ x-service: &service
     MQTT_HOST: mosquitto
     MQTT_SECRETS: /run/housemind/secrets
     METRICS_PORT: "9100"  # /metrics for Prometheus, on the internal network only
+    API_PORT: "8080"  # API for the pages, on the internal network only (D-47)
+    CONNECTOR_API: http://connector:8080
+    FORECASTER_API: http://forecaster:8080
+    PLANNER_API: http://planner:8080
+    ASSISTANT_API: http://assistant:8080
     LOG_LEVEL: INFO
   volumes:
     - data:/data
@@ -62,6 +69,7 @@ services:
       MQTT_HOST: mosquitto
       MQTT_SECRETS: /run/housemind/secrets
       METRICS_PORT: "9100"
+      API_PORT: "8080"
       LOG_LEVEL: INFO
       TRAINER_PORT: "8765"  # API for a paired PC of the home (D-54)
     ports:
@@ -74,10 +82,28 @@ services:
   assistant:
     <<: *service
     command: ["python", "-m", "housemind.assistant"]
+    # LLM_API_URL, LLM_MODEL and LLM_API_KEY come from ../.env (D-23)
+    env_file:
+      - path: ../.env
+        required: false
 
   web:
     <<: *service
     command: ["python", "-m", "housemind.web"]
+    environment:
+      HOUSE_CONFIG: /app/houses/${HOUSE:-example}.yaml
+      MQTT_HOST: mosquitto
+      MQTT_SECRETS: /run/housemind/secrets
+      METRICS_PORT: "9100"
+      CONNECTOR_API: http://connector:8080
+      FORECASTER_API: http://forecaster:8080
+      PLANNER_API: http://planner:8080
+      ASSISTANT_API: http://assistant:8080
+      LOG_LEVEL: INFO
+      WEB_PORT: "8099"
+      WEB_DEV_ADMIN: "1"  # development only: no Ingress in front, the browser of the PC is an administrator
+    ports:
+      - "127.0.0.1:8099:8099"
 
   prometheus:
     profiles: [monitoring]

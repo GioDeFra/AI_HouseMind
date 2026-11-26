@@ -2,6 +2,10 @@
 
 Each service passes its own schema and, if it has one, a periodic job. While running it publishes its health on
 ``housemind/health/<service>`` so the web service can show it in Home Assistant (RNF-11).
+
+Before the first setup there is no home file: the services wait for it, while the web service runs the setup
+and the connector shows it what Home Assistant has. When the setup saves a new version, each service stops
+and is started again by the add-on (or by Docker Compose) with the new file.
 """
 
 import logging
@@ -10,18 +14,20 @@ import queue
 import signal
 import threading
 import time
+from pathlib import Path
 
 from paho.mqtt.client import topic_matches_sub
 
 from housemind.common import metrics
 from housemind.common.bus import Bus
-from housemind.common.config import load_config
+from housemind.common.config import ConfigError, load_config
 from housemind.common.events import Health, health_topic, now
 from housemind.common.settings import Settings
 from housemind.common.store import open_store
 
 log = logging.getLogger(__name__)
 MAX_MESSAGE_BYTES = 1_000_000  # a week of hourly series is about 20 kB; anything far larger is refused
+WAIT_FOR_SETUP_S = 10
 
 
 class Redact(logging.Filter):
@@ -44,8 +50,15 @@ class Redact(logging.Filter):
         return True
 
 
+def config_stamp(path):
+    try:
+        return Path(path).stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
 class Service:
-    def __init__(self, name, migrations, settings=None):
+    def __init__(self, name, migrations, settings=None, wait_for_setup=True, restart_on_change=True):
         self.name = name
         self.settings = settings or Settings.from_env()
         logging.basicConfig(level=self.settings.log_level, format=f"%(asctime)s {name} %(levelname)s %(message)s")
@@ -53,15 +66,43 @@ class Service:
         self.redact = Redact([self.settings.ha_token, password, os.environ.get("LLM_API_KEY")])
         for handler in logging.getLogger().handlers:
             handler.addFilter(self.redact)
-        self.config = load_config(self.settings.house_config)
+        self.restart_on_change = restart_on_change
+        self.stopping = threading.Event()
+        self.config = self.wait_for_config() if wait_for_setup else self.read_config()
+        self.config_stamp = config_stamp(self.settings.house_config)
         self.db = open_store(self.settings.database(name), migrations)
         self.bus = Bus(name, self.settings.mqtt_host, self.settings.mqtt_port, password)
-        self.stopping = threading.Event()
         self.last_work_at = None
         # messages arrive on the MQTT thread; they are queued and handled on the service's own thread, the
         # only one that touches the database
         self.inbox = queue.Queue()
         self.handlers = {}
+
+    def read_config(self):
+        """The home file, or None while the setup has not written it yet."""
+        try:
+            return load_config(self.settings.house_config)
+        except ConfigError:
+            if Path(self.settings.house_config).exists():
+                raise
+            return None
+
+    def wait_for_config(self):
+        while (config := self.read_config()) is None:
+            log.info("waiting for the setup to write %s", self.settings.house_config)
+            if self.stopping.wait(WAIT_FOR_SETUP_S):
+                raise SystemExit(0)
+        return config
+
+    def config_changed(self):
+        """True when the setup has saved a new home file: the service then stops and is started again."""
+        return self.restart_on_change and config_stamp(self.settings.house_config) != self.config_stamp
+
+    def serve_api(self, api):
+        """Offer ``api`` to the web service if a port is set (D-47); return the server or None."""
+        if not self.settings.api_port:
+            return None
+        return api.serve(self.settings.api_port)
 
     def on(self, topic, event_type, handler):
         """Call ``handler(service, event)`` for every ``event_type`` published on ``topic``."""
@@ -94,12 +135,15 @@ class Service:
         metrics.UP.labels(self.name).set(1)
         self.bus.start()
         self.health("starting")
-        log.info("%s started for %s", self.name, self.config.home.name)
+        log.info("%s started for %s", self.name, self.config.home.name if self.config else "a home not set up yet")
 
         tick = min(x for x in (every_s, self.settings.health_every_s) if x)  # a service may only react to events
         start = time.monotonic()
         next_job = next_health = 0.0
         while not self.stopping.is_set():
+            if self.config_changed():
+                log.info("the home file changed: %s stops to start again with it", self.name)
+                break
             clock = time.monotonic() - start
             error = None
             if job is not None and every_s and clock >= next_job:
