@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.5.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. It works for any home described in a configuration file and is tested on simulated and recorded data; it has not yet been run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.6.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. It works for any home described in a configuration file. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
@@ -78,7 +78,7 @@ flowchart LR
 | **M0** · Kickoff | Goals, repository, Jira and Confluence ready | Done |
 | **M1** · Design | Requirements, architecture, database schema, dataset selection | Done: data, forecasts and optimizer studied on the development house (v0.2.0), web demo (v0.3.0), system design (v0.4.0) |
 | **M2** · Foundations | Home Assistant connection, local database and a first complete chain | Done: connector, forecaster (baseline rule, model, nightly comparison, drift), battery planner, closed-loop simulation, security, monitoring (v0.5.0) |
-| **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | To do |
+| **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | Done: test home replayed in Home Assistant, end-to-end check against the replayed data, feature list kept with each model, read-only probe (v0.6.0) |
 | **M4** · Setup | Guided setup, preferences and roles | To do |
 | **M5** · Forecasts | The study of the notebooks run on each home (cross-validation, tuning, calibration) on a paired PC or the user's own cloud; the same features in study and production; 2-hour models; heat pump | To do |
 | **M6** · Advice | Full optimizer (heat pump, water heater, appliances), dashboard, assistant | To do |
@@ -175,6 +175,37 @@ Prometheus answers on http://127.0.0.1:9090 and Grafana on http://127.0.0.1:3000
 
 For the family, the connector writes four sensors in Home Assistant (`sensor.housemind_status`, `_data_age`, `_forecast`, `_saving`) and sends a notification to the phone (`NOTIFY_SERVICE`, for example `notify.mobile_app_<phone>`) when a service stops answering or the readings stop arriving, and again when the problem is over.
 
+### Test home
+
+A recorded home replayed in a development Home Assistant, next to the services: HouseMind reads it through the connector exactly as it would read a real home. Write the NIST home as a plain hourly CSV once (any other home works from a CSV with `time` in UTC and `consumption_kw`, `pv_kw`), then start everything:
+
+```bash
+python -m housemind.testhome csv --nist ./data data/test-home.csv
+HOUSE=test-home docker compose -f deploy/compose.yaml -f deploy/test-home.yaml up -d --build
+```
+
+On the first start the replay prepares Home Assistant (an owner `housemind` and a token, nothing to type), imports the past of the home as long-term statistics and then writes the readings hour by hour, moved forward by whole weeks so that hours and weekdays stay the same. Home Assistant answers on http://127.0.0.1:8123; the password is in the `testhome` volume:
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/test-home.yaml exec replay cat /run/housemind/testhome/homeassistant-password
+```
+
+Alerts go to the notifications of Home Assistant. `down -v` removes the volumes and starts the test home again from scratch.
+
+Since the replayed data are known, the whole path can be checked against them: the series the connector builds, the forecaster's copy, the model inputs computed on it (feature by feature), recent forecasts and plans, HouseMind's sensors in Home Assistant. The check waits until everything holds, at most 25 minutes; the *Test home* workflow runs it every week on a synthetic home:
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/test-home.yaml run --rm check
+```
+
+### Looking at a real Home Assistant
+
+Before HouseMind is set up in a home, a read-only probe tells what that Home Assistant has: the power, energy, temperature and humidity sensors, their units and `state_class`, how many days of statistics they keep (hourly and at 5 minutes), the Energy panel, and what keeps a sensor from being used, with the fix. It also proposes a home file built from the Energy panel. Only reading commands can be sent, and the two files stay in `reports/`, which Git ignores:
+
+```bash
+python -m housemind.connector.probe --env .env --out reports
+```
+
 ### Training on a PC of the home
 
 The heavy part of training can run on a PC of the home instead of the home server (D-54). Pair it once with the six-digit code HouseMind shows, then let it search:
@@ -211,10 +242,10 @@ The PC downloads the data over the home network, searches the hyperparameters wi
 | `demo/` | Web demo of the optimizer's NIST year, with house rules, the assistant chat and Home Assistant |
 | `docs/sysml/` | System model in SysML v2: goals and requirements, blocks, hourly cycle, device states |
 | `docs/data-contract/` | Data contract for the sensor readings, in Open Data Contract Standard (ODCS) v3.2.0 |
-| `src/housemind/` | The services: `common` (configuration, database, events) and `connector`, `forecaster`, `planner`, `assistant`, `web` |
+| `src/housemind/` | The services: `common` (configuration, database, events) and `connector`, `forecaster`, `planner`, `assistant`, `web`; `testhome` replays a recorded home in Home Assistant |
 | `tests/` | Tests of the services, run with pytest |
 | `houses/` | Configuration of each home: sensors, devices, tariff |
-| `deploy/` | Docker Compose for the services; `deploy/mosquitto/` broker settings, users and topic permissions; `deploy/monitoring/` Prometheus, alert rules and the Grafana dashboard |
+| `deploy/` | Docker Compose for the services; `deploy/mosquitto/` broker settings, users and topic permissions; `deploy/monitoring/` Prometheus, alert rules and the Grafana dashboard; `deploy/test-home.yaml` and `deploy/homeassistant/` the test home |
 | `.github/` | CI: repository checks, ruff, pytest and the Docker images |
 
 Each notebook lists in its first cell the notebooks to run before it.

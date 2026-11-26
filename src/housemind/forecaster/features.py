@@ -14,6 +14,9 @@ from housemind.forecaster.data import weather_known_at
 
 HOUR = timedelta(hours=1)
 LEADS = 24
+# Raise the version whenever a feature changes meaning without changing name: models trained before stop
+# being used and a new training is asked (HOUSE-82).
+FEATURES_VERSION = 1
 FEATURES = [
     "lead",
     "hour_sin",
@@ -28,6 +31,7 @@ FEATURES = [
     "temperature",
     "cloud_cover",
 ]
+SIGNATURE = {"version": FEATURES_VERSION, "names": FEATURES}
 # Features watched for data drift (D-13): the ones that carry the home's behaviour and the weather.
 DRIFT_FEATURES = ["lag_24", "mean_24", "irradiance", "temperature"]
 

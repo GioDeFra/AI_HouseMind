@@ -20,7 +20,7 @@ from housemind.common.times import floor, utc_text
 from housemind.forecaster.data import observations, weather_forecasts
 from housemind.forecaster.features import DRIFT_FEATURES, FEATURES, HOUR, rows_for
 from housemind.forecaster.metrics import psi, scores
-from housemind.forecaster.model import champion
+from housemind.forecaster.model import champion, usable
 
 SHADOW_DAYS = 3
 WORSE_DAYS = 3
@@ -165,6 +165,8 @@ def suspicious(ratio):
 def retraining_due(db, quantity, drift, now):
     """Why a new training is due, or None."""
     row = champion(db, quantity)
+    if row is not None and not usable(row):
+        return "the model was trained with other inputs"
     if row is None:
         last = db.execute("SELECT MAX(trained_at) FROM models WHERE quantity = ?", (quantity,)).fetchone()[0]
         if last is None or now - datetime.fromisoformat(last) >= timedelta(days=1):

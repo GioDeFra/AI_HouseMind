@@ -110,11 +110,14 @@ def test_statistics_become_readings(config):
 class RecordingHomeAssistant:
     """Answers statistics calls with a constant power and records what was asked."""
 
-    def __init__(self):
+    def __init__(self, five_minutes=True):
         self.calls = []
+        self.five_minutes = five_minutes
 
     def statistics(self, sensors, start, end, period):
         self.calls.append((period, start, end))
+        if period == "5minute" and not self.five_minutes:
+            return {}
         step = timedelta(minutes=5) if period == "5minute" else timedelta(hours=1)
         rows, t = [], start
         while t + step <= end:
@@ -128,7 +131,7 @@ def test_first_sync_takes_history_then_recent_days(db, config):
     ha = RecordingHomeAssistant()
     report, changed_from = sync_readings(ha, db, config, NOW, history_days=30, recent_days=10)
     periods = [period for period, _, _ in ha.calls]
-    assert periods == ["hour", "5minute"]
+    assert periods == ["hour", "5minute", "hour"]  # the last one fills recent hours without 5-minute data
     hour_end, five_start = ha.calls[0][2], ha.calls[1][1]
     assert hour_end == five_start == datetime(2026, 3, 1, 10, tzinfo=UTC)
     assert report.accepted > 0 and report.total_rejected == 0
@@ -144,3 +147,23 @@ def test_later_syncs_ask_only_what_is_new(db, config):
     assert [period for period, _, _ in ha.calls] == ["5minute"]
     assert ha.calls[0][1] == datetime(2026, 3, 11, 9, 25, tzinfo=UTC)  # last stored 09:55, minus half an hour
     assert report.accepted == 2 and changed_from == ha.calls[0][1]
+
+
+@pytest.mark.requirement("RF-01")
+def test_an_imported_history_fills_the_recent_days_from_hourly_statistics(db, config):
+    # a history imported in Home Assistant has hourly statistics only, also for the last ten days
+    ha = RecordingHomeAssistant(five_minutes=False)
+    sync_readings(ha, db, config, NOW, history_days=30, recent_days=10)
+    recent = db.execute(
+        "SELECT COUNT(*) FROM readings WHERE source = 'ha_statistics_hour' AND ts >= '2026-03-01T10:00:00+00:00'"
+    ).fetchone()[0]
+    assert recent == 10 * 24  # up to 10:00 today, the last hour that has ended
+
+
+def test_hourly_statistics_never_cover_an_hour_with_5_minute_readings(db, config):
+    ha = RecordingHomeAssistant()
+    sync_readings(ha, db, config, NOW, history_days=30, recent_days=10)
+    mixed = db.execute(
+        "SELECT COUNT(*) FROM readings WHERE source = 'ha_statistics_hour' AND ts >= '2026-03-01T10:00:00+00:00'"
+    ).fetchone()[0]
+    assert mixed == 0

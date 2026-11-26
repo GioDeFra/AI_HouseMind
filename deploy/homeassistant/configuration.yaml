@@ -1,0 +1,22 @@
+# Home Assistant of the test home (deploy/test-home.yaml). Only what HouseMind uses is loaded: the API, the
+# recorder with its statistics, the Energy panel, and the pages to look at it. Users, tokens and history are
+# created by Home Assistant in its own volume.
+homeassistant:
+  name: HouseMind test home
+  unit_system: metric
+  currency: EUR
+  country: US
+  time_zone: America/New_York   # the recorded home's, as in houses/test-home.yaml
+  latitude: 39.14
+  longitude: -77.22
+  elevation: 130
+
+api:
+config:
+energy:
+frontend:
+history:
+logbook:
+notify:                         # notify.persistent_notification: HouseMind's alerts in the bell
+person:
+recorder:

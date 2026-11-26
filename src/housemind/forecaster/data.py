@@ -32,6 +32,12 @@ def store_weather(db, event):
         )
 
 
+def has_data(db, quantity):
+    return db.execute(
+        "SELECT 1 FROM observations WHERE quantity = ? AND kw IS NOT NULL LIMIT 1", (quantity,)
+    ).fetchone()
+
+
 def observations(db, quantity):
     """{start: kW} of every hour received, missing hours included as None."""
     rows = db.execute("SELECT start, kw FROM observations WHERE quantity = ?", (quantity,)).fetchall()
