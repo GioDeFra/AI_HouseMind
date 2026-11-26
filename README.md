@@ -198,6 +198,14 @@ Since the replayed data are known, the whole path can be checked against them: t
 docker compose -f deploy/compose.yaml -f deploy/test-home.yaml run --rm check
 ```
 
+### Looking at a real Home Assistant
+
+Before HouseMind is set up in a home, a read-only probe tells what that Home Assistant has: the power, energy, temperature and humidity sensors, their units and `state_class`, how many days of statistics they keep (hourly and at 5 minutes), the Energy panel, and what keeps a sensor from being used, with the fix. It also proposes a home file built from the Energy panel. Only reading commands can be sent, and the two files stay in `reports/`, which Git ignores:
+
+```bash
+python -m housemind.connector.probe --env .env --out reports
+```
+
 ### Training on a PC of the home
 
 The heavy part of training can run on a PC of the home instead of the home server (D-54). Pair it once with the six-digit code HouseMind shows, then let it search:

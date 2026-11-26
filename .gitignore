@@ -24,3 +24,6 @@ demo/homeassistant/*
 build/
 .coverage
 models/
+
+# Reports of the probe of a real Home Assistant: they name the devices of the home
+reports/
