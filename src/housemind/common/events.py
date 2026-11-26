@@ -126,3 +126,15 @@ class TrainingDecision(Event):
 
     quantity: Literal["consumption", "non_controllable", "pv"]
     approve: bool
+
+
+class RulesChanged(Event):
+    """Every rule of the home at once, from the pages (D-37), and the presence and night sources (D-41).
+
+    Published retained: a planner that starts later, or again after a new home file, still receives it.
+    """
+
+    profile: Literal["saving", "balanced", "comfort"]
+    rules: list[dict]
+    presence: dict | None = None
+    changed_by: str | None = None

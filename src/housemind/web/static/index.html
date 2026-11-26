@@ -77,6 +77,24 @@
     </div>
   </section>
 
+  <section id="step-rules" class="step" hidden>
+    <h2>Regole</h2>
+    <p class="hint">Solo le regole dei dispositivi presenti, con valori di base. Un profilo sposta tutti i valori insieme;
+      poi si può cambiare ogni valore. A ogni modifica salvata il piano si ricalcola.</p>
+    <div id="profiles" class="actions"></div>
+    <div id="rule-list"></div>
+    <h2>Casa vuota e notte</h2>
+    <p class="hint">Le fonti trovate in Home Assistant: scegli quali usare e in che ordine; decide la prima attiva che
+      risponde. HouseMind legge solo lo stato, mai la posizione. Le fonti personali partono spente e si usano solo con il
+      consenso delle persone interessate.</p>
+    <div id="presence"></div>
+    <div class="actions">
+      <button id="presence-preview-button" type="button">Cosa avrebbe deciso HouseMind la notte scorsa</button>
+      <button id="save-rules" type="button">Salva le regole</button>
+    </div>
+    <div id="presence-preview"></div>
+  </section>
+
   <section id="step-summary" class="step" hidden>
     <h2>Riepilogo</h2>
     <div id="summary"></div>
@@ -102,5 +120,6 @@
 </main>
 <script src="setup.js"></script>
 <script src="devices.js"></script>
+<script src="rules.js"></script>
 </body>
 </html>

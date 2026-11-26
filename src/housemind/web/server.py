@@ -11,10 +11,15 @@ treated as an administrator.
 
 import logging
 import time
+from datetime import UTC, datetime, timedelta
 from importlib import resources
+from zoneinfo import ZoneInfo
 
 from housemind.common.api import Api, ApiError, Client, Raw
 from housemind.common.devices import KINDS
+from housemind.common.events import RULES_CHANGED, RulesChanged
+from housemind.common.presence import check_presence, decide, states_at
+from housemind.common.rules import PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
 
 log = logging.getLogger(__name__)
@@ -23,6 +28,7 @@ STATIC = {
     "index.html": "text/html; charset=utf-8",
     "setup.js": "text/javascript; charset=utf-8",
     "devices.js": "text/javascript; charset=utf-8",
+    "rules.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
 
@@ -32,12 +38,14 @@ def static(name):
 
 
 class Web(Api):
-    def __init__(self, settings, clients=None, clock=time.monotonic):
+    def __init__(self, settings, clients=None, bus=None, clock=time.monotonic, now=lambda: datetime.now(UTC)):
         super().__init__(key=None, uploads={"/api/history/upload"})
         self.settings = settings
         key = settings.api_key()
         self.clients = clients or {name: Client(url, key) for name, url in settings.api_urls.items()}
+        self.bus = bus
         self.clock = clock
+        self.now = now
         self.admins = (None, set())
         for name in STATIC:
             self.route("GET", "/" + ("" if name == "index.html" else name), lambda request, n=name: static(n))
@@ -50,6 +58,11 @@ class Web(Api):
         self.route("POST", "/api/history/import", lambda r: self.client("connector").post("/csv/import", r.body))
         self.route("GET", "/api/history", lambda r: self.client("connector").get("/imports"))
         self.route("DELETE", "/api/history/{id}", self.history_remove)
+        self.route("GET", "/api/rules", self.rules)
+        self.route("POST", "/api/rules/defaults", self.rule_defaults)
+        self.route("PUT", "/api/rules", self.change_rules)
+        self.route("GET", "/api/presence/sources", lambda r: self.client("connector").get("/presence/sources"))
+        self.route("POST", "/api/presence/preview", self.presence_preview)
 
     def client(self, service):
         if service not in self.clients:
@@ -130,3 +143,77 @@ class Web(Api):
 
     def history_remove(self, request):
         return self.client("connector").delete(f"/imports/{int(request.params['id'])}")
+
+    # rules, presence and night (HOUSE-88) -------------------------------------------------------------------
+    def saved_home(self):
+        home = setup.current(self.settings.house_config)
+        if home is None:
+            raise ApiError(409, "salva prima il file della casa")
+        return home
+
+    def rules(self, request):
+        """The rules as the planner keeps them; before the planner has any, the base ones (D-37)."""
+        try:
+            return self.client("planner").get("/rules")
+        except ApiError:
+            devices = self.saved_home()["devices"]
+            return {
+                "profile": "balanced",
+                "profiles": PROFILE_LABELS,
+                "rules": default_rules(devices),
+                "presence": None,
+            }
+
+    def rule_defaults(self, request):
+        """Rules of a profile for the devices on the page, which may not be saved yet."""
+        body = request.body or {}
+        devices = [d for d in body.get("devices", []) if d.get("kind") in KINDS and d.get("id")]
+        return {
+            "profile": body.get("profile", "balanced"),
+            "rules": default_rules(devices, body.get("profile", "balanced")),
+        }
+
+    def change_rules(self, request):
+        """Check the rules against the saved home and publish them: the planner keeps them and plans again."""
+        body = request.body or {}
+        devices = self.saved_home()["devices"]
+        profile = body.get("profile", "balanced")
+        if profile not in PROFILE_LABELS:
+            raise ValueError(f"unknown profile {profile!r}")
+        check_rules(body.get("rules", []), devices)
+        if body.get("presence") is not None:
+            check_presence(body["presence"])
+        if self.bus is None:
+            raise ApiError(503, "the web service is not connected to the bus")
+        event = RulesChanged(
+            source="web",
+            profile=profile,
+            rules=body.get("rules", []),
+            presence=body.get("presence"),
+            changed_by=request.user["name"],
+        )
+        self.bus.publish(RULES_CHANGED, event, retain=True)
+        log.info("rules changed by %s (%s profile)", request.user["name"], profile)
+        return {"published": True}
+
+    def presence_preview(self, request):
+        """What the chosen sources would have decided last night, hour by hour (D-41)."""
+        choice = (request.body or {}).get("presence")
+        check_presence(choice)
+        tz = ZoneInfo(self.saved_home()["home"]["timezone"])
+        local = self.now().astimezone(tz)
+        end = local.replace(hour=9, minute=0, second=0, microsecond=0)
+        if end > local:
+            end -= timedelta(days=1)
+        start = end - timedelta(hours=15)  # from 18:00 to 9:00
+        entities = sorted({e for q in ("away", "night") for s in choice[q]["sources"] for e in s["entities"]})
+        history = {}
+        if entities:
+            query = f"/presence/history?entities={','.join(entities)}&start={start.isoformat()}&end={end.isoformat()}"
+            history = self.client("connector").get(query.replace("+", "%2B"))["history"]
+        timeline = {e: [(datetime.fromisoformat(t), state) for t, state in changes] for e, changes in history.items()}
+        hours = []
+        for k in range(16):
+            at = start + timedelta(hours=k)
+            hours.append({"at": at.strftime("%H:%M"), **decide(choice, states_at(timeline, at), at)})
+        return {"from": start.isoformat(), "hours": hours}

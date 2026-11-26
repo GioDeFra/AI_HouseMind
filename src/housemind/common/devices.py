@@ -1,7 +1,7 @@
-"""Boxes of the setup page and kinds of device, described in one place (D-33, D-35, D-44).
+"""Boxes of the setup page and kinds of device, described in one place (D-33, D-35, D-37, D-44).
 
-The setup page, the proposal from Home Assistant, the home file and the limits the assistant proposes all
-read from here: adding a kind of device means adding it here.
+The setup page, the proposal from Home Assistant, the home file, the limits the assistant proposes and the base
+rules all read from here: adding a kind of device means adding it here.
 """
 
 POWER_KINDS = {"power", "counter", "energy"}
@@ -26,6 +26,8 @@ DEVICE_BOXES = [box for box, rule in BOXES.items() if "device" in rule]
 # Technical limits of each kind of device: unit, plausible range, and whether the home file needs it. The
 # assistant asks the LLM for these fields only, from brand and model; values outside the range are dropped,
 # never stretched to fit, and the user confirms what is left (D-35).
+# Base rules of each kind, with the values tried in the demo (D-22, D-37): only the rules of the devices present
+# are shown, and the profiles move them all together (common/rules.py).
 KINDS = {
     "battery": {
         "label": "Batteria",
@@ -34,17 +36,33 @@ KINDS = {
             "max_charge_kw": ("kW", 0.1, 50, False),
             "max_discharge_kw": ("kW", 0.1, 50, False),
         },
+        "rules": [("battery_reserve", {"percent": 10})],
     },
     "heat_pump": {
         "label": "Pompa di calore",
         "fields": {"max_kw": ("kW", 0.3, 30, False), "min_kw": ("kW", 0.0, 10, False)},
+        "rules": [
+            ("comfort_heat", {"min_c": 20.0, "max_c": 22.0}),
+            ("comfort_cool", {"min_c": 22.0, "max_c": 24.0}),
+            ("away_widen", {"degrees": 1.5}),
+            ("heat_pump_min_on", {"hours": 2.0}),
+        ],
     },
-    "water_heater": {"label": "Scaldabagno", "fields": {"max_kw": ("kW", 0.3, 10, False)}},
+    "water_heater": {
+        "label": "Scaldabagno",
+        "fields": {"max_kw": ("kW", 0.3, 10, False)},
+        "rules": [("hot_water_ready", {"at": "07:00"})],
+    },
     "shiftable_cycle": {
         "label": "Elettrodomestico spostabile",
         "fields": {"max_kw": ("kW", 0.1, 5, False), "cycle_hours": ("h", 0.25, 6, False)},
+        "rules": [("max_delay", {"hours": 4.0}), ("quiet_hours", {"from": "23:00", "to": "07:00"})],
     },
-    "dehumidifier": {"label": "Deumidificatore", "fields": {"max_kw": ("kW", 0.05, 2, False)}},
+    "dehumidifier": {
+        "label": "Deumidificatore",
+        "fields": {"max_kw": ("kW", 0.05, 2, False)},
+        "rules": [("humidity_max", {"percent": 55.0})],
+    },
     # charged only, by a deadline: a battery on wheels (D-44)
     "ev_charger": {
         "label": "Auto elettrica",
@@ -53,8 +71,15 @@ KINDS = {
             "min_kw": ("kW", 1.4, 11, False),
             "capacity_kwh": ("kWh", 10, 200, True),
         },
+        "rules": [
+            ("ev_ready_by", {"weekday": "07:30", "weekend": "09:00", "mode": "ready_by"}),
+            ("ev_min_charge", {"percent": 30.0}),
+        ],
     },
 }
+# A dishwasher waits longer than a washing machine (D-37); recognised from its id
+LONG_DELAY_HOURS = 18.0
+LONG_DELAY_WORDS = ("dish", "lavastoviglie")
 
 
 def required(kind):
