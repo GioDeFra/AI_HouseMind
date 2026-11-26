@@ -3,7 +3,8 @@
 1. Fetch from Home Assistant the statistics still missing.
 2. Rebuild the intervals that may have changed and that have ended (T3).
 3. Announce on MQTT up to when the readings are ready, so the forecaster can start.
-4. Once an hour, store a new weather forecast.
+4. Rebuild and send again the periods a change from the pages touched (a CSV import, D-31, D-40).
+5. Once an hour, store a new weather forecast.
 
 Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
 reported in the service health.
@@ -49,7 +50,7 @@ class Connector:
     def __call__(self, service):
         now = self.clock()
         errors = []
-        for step in (self.readings, self.forecast, self.retention, self.monitoring):
+        for step in (self.readings, self.rebuilds, self.forecast, self.retention, self.monitoring):
             try:
                 step(service, now)
             except Exception as e:
@@ -76,6 +77,20 @@ class Connector:
             build_intervals(service.db, service.config, resolution, floor(changed_from, step), up_to)
             service.bus.publish(READINGS_READY, ReadingsReady(source=service.name, resolution=resolution, up_to=up_to))
         self.publish_series(service, floor(changed_from, HOUR), floor(now, HOUR))
+
+    def rebuilds(self, service, now):
+        """Periods asked by the pages: rebuild their ended intervals and send their series again."""
+        rows = service.db.execute("SELECT * FROM rebuilds ORDER BY id").fetchall()
+        for row in rows:
+            start, end = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
+            for resolution, step in RESOLUTIONS.items():
+                until = min(floor(now, step), floor(end, step) + step)
+                if until > floor(start, step):
+                    build_intervals(service.db, service.config, resolution, floor(start, step), until)
+            self.publish_series(service, floor(start, HOUR), min(floor(now, HOUR), floor(end, HOUR) + HOUR))
+            with service.db:
+                service.db.execute("DELETE FROM rebuilds WHERE id = ?", (row["id"],))
+            log.info("rebuilt %s … %s after %s", row["start"], row["end"], row["reason"])
 
     def publish_series(self, service, since, until):
         """Send the hourly series by role to whoever needs them (the forecaster keeps its own copy)."""

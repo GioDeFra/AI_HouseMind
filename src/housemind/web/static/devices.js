@@ -1,0 +1,173 @@
+// Devices with brand and model (D-35, D-44) and past readings from CSV (D-31): two steps of the setup.
+'use strict';
+
+const NUMBER_LABELS = {
+  capacity_kwh: 'Capacità', max_charge_kw: 'Carica massima', max_discharge_kw: 'Scarica massima',
+  max_kw: 'Potenza massima', min_kw: 'Potenza minima', cycle_hours: 'Durata del ciclo',
+};
+
+function deviceId(entity) {
+  const name = entity.split('.').pop().replace(/_(power|energy|consumption|consumo|potenza|w|kw|kwh)$/, '');
+  return name.toLowerCase().replace(/[^a-z0-9_]/g, '_') || 'device';
+}
+
+function syncDevices() {
+  // one device for each sensor in a device box, as the web service does when it writes the file
+  const used = new Set(HM.state.devices.flatMap((d) => [d.power || []].flat()));
+  const ids = new Set(HM.state.devices.map((d) => d.id));
+  for (const box of DEVICE_BOXES) {
+    for (const entity of HM.state.boxes[box] || []) {
+      if (used.has(entity)) continue;
+      let id = deviceId(entity);
+      for (let n = 2; ids.has(id); n += 1) id = `${deviceId(entity)}_${n}`;
+      HM.state.devices.push({ id, kind: box, power: entity });
+      ids.add(id);
+    }
+  }
+}
+
+async function propose(device, card) {
+  if (!device.brand || !device.model) {
+    HM.message('Inserisci marca e modello del dispositivo.', 'error');
+    return;
+  }
+  try {
+    HM.message('Chiedo i dati tecnici al modello di linguaggio…');
+    const result = await HM.api('POST', 'api/devices/limits', { kind: device.kind, brand: device.brand, model: device.model });
+    Object.assign(device, result.values, { unconfirmed: Object.keys(result.values).length > 0 });
+    const dropped = result.dropped.length ? ` Scartati perché fuori dai valori plausibili: ${result.dropped.join(', ')}.` : '';
+    HM.message(Object.keys(result.values).length
+      ? `Valori proposti per ${result.brand} ${result.model}: controllali e conferma.${dropped}`
+      : `Nessun valore affidabile per ${result.brand} ${result.model}: inseriscili a mano.${dropped}`, 'warning');
+  } catch (e) {
+    HM.message(e.message, 'error');  // no network or no key: the values are typed by hand
+  }
+  card.replaceWith(deviceCard(device));
+}
+
+function deviceCard(device) {
+  const kinds = HM.kinds || {};
+  const spec = kinds[device.kind] || { label: device.kind, fields: {} };
+  const input = (key, attributes) => HM.el('input', {
+    value: device[key] ?? '', ...attributes,
+    onchange: (e) => {
+      const v = e.target.value.trim();
+      device[key] = attributes && attributes.type === 'number' ? (v === '' ? null : Number(v)) : v || null;
+    },
+  });
+  const card = HM.el('div', { class: `card ${device.unconfirmed ? 'proposed' : ''}` },
+    HM.el('h3', {}, `${spec.label}: `, input('id', { size: 18 })),
+    device.power ? HM.el('small', {}, `Misurato da ${[device.power].flat().join(', ')}`) : HM.el('small', {}, 'Senza sensore di potenza: resta in consigli.'),
+    HM.el('div', { class: 'grid' },
+      HM.el('label', {}, 'Marca', input('brand')),
+      HM.el('label', {}, 'Modello', input('model')),
+      HM.el('label', {}, 'Entità di comando', input('control', { list: 'controls', placeholder: 'facoltativa' })),
+      ...Object.entries(spec.fields).map(([key, unit]) => HM.el('label', {},
+        `${NUMBER_LABELS[key] || key} (${unit})`, input(key, { type: 'number', step: 'any', min: '0' })))),
+    HM.el('div', { class: 'actions' },
+      HM.el('button', { type: 'button', onclick: () => propose(device, card) }, 'Proponi i valori da marca e modello'),
+      device.unconfirmed ? HM.el('button', {
+        type: 'button', class: 'primary',
+        onclick: () => { device.unconfirmed = false; card.replaceWith(deviceCard(device)); HM.message(''); },
+      }, 'Confermo i valori') : null,
+      HM.el('button', {
+        type: 'button',
+        onclick: () => {
+          HM.state.devices = HM.state.devices.filter((d) => d !== device);
+          for (const box of DEVICE_BOXES) HM.state.boxes[box] = (HM.state.boxes[box] || []).filter((e) => e !== device.power);
+          showDevices();
+        },
+      }, 'Togli')));
+  return card;
+}
+
+function showDevices() {
+  syncDevices();
+  const area = $('device-list');
+  area.replaceChildren(...HM.state.devices.map(deviceCard));
+  const list = $('controls');
+  list.replaceChildren(...((HM.ha && HM.ha.controls) || []).map((c) => HM.el('option', { value: c.entity }, c.name)));
+  const kind = $('new-device-kind');
+  if (!kind.options.length) {
+    kind.append(...Object.entries(HM.kinds || {}).map(([k, spec]) => HM.el('option', { value: k }, spec.label)));
+  }
+}
+
+function addDevice() {
+  const kind = $('new-device-kind').value;
+  const ids = new Set(HM.state.devices.map((d) => d.id));
+  let id = kind;
+  for (let n = 2; ids.has(id); n += 1) id = `${kind}_${n}`;
+  HM.state.devices.push({ id, kind });
+  showDevices();
+}
+
+// --- past readings from CSV ---------------------------------------------------------------------------------
+let upload = null;
+
+function select(options, value, onchange) {
+  return HM.el('select', { onchange: (e) => onchange(e.target.value) },
+    options.map(([v, label]) => HM.el('option', { value: v, selected: v === value ? 'selected' : null }, label)));
+}
+
+function showMapping() {
+  const { preview, mapping, sensors } = upload;
+  const sensorOptions = [['', '—'], ...sensors.map((s) => [s.source, `${s.source} (${s.role})`])];
+  const head = preview.header.map((column) => {
+    if (column === mapping.time_column) return HM.el('th', {}, column, HM.el('br'), HM.el('small', {}, 'ora'));
+    return HM.el('th', {}, column, HM.el('br'), select(sensorOptions, mapping.columns[column] || '', (v) => {
+      if (v) mapping.columns[column] = v; else delete mapping.columns[column];
+      const sensor = sensors.find((s) => s.source === v);
+      if (sensor && !mapping.units[column]) mapping.units[column] = sensor.unit;
+    }));
+  });
+  $('csv-mapping').replaceChildren(
+    HM.el('div', { class: 'grid' },
+      HM.el('label', {}, 'Colonna dell\'ora', select(preview.header.map((c) => [c, c]), mapping.time_column, (v) => { mapping.time_column = v; showMapping(); })),
+      HM.el('label', {}, 'Formato dell\'ora', HM.el('input', { value: mapping.time_format || '', placeholder: 'ISO 8601', onchange: (e) => { mapping.time_format = e.target.value || null; } })),
+      HM.el('label', {}, 'Fuso orario', HM.el('input', { value: mapping.timezone, onchange: (e) => { mapping.timezone = e.target.value; } })),
+      HM.el('label', {}, 'Separatore decimale', select([['.', 'punto'], [',', 'virgola']], mapping.decimal, (v) => { mapping.decimal = v; }))),
+    HM.el('table', {}, HM.el('thead', {}, HM.el('tr', {}, head)),
+      HM.el('tbody', {}, preview.rows.map((row) => HM.el('tr', {}, row.map((v) => HM.el('td', {}, v)))))),
+    HM.el('button', { type: 'button', class: 'primary', onclick: importFile }, 'Importa'));
+}
+
+async function readFile(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    upload = await HM.api('POST', 'api/history/upload', undefined, await file.text());
+    upload.name = file.name;
+    showMapping();
+  } catch (e) {
+    HM.message(e.message, 'error');
+  }
+}
+
+async function importFile() {
+  try {
+    const result = await HM.api('POST', 'api/history/import', { upload: upload.upload, mapping: upload.mapping, name: upload.name });
+    HM.message(`Importate ${result.accepted} misure dal ${result.from || '-'} al ${result.to || '-'}; ${result.rejected} scartate dai controlli.`, 'ok');
+    $('csv-mapping').replaceChildren();
+    $('csv-file').value = '';
+    showImports();
+  } catch (e) {
+    HM.message(e.message, 'error');
+  }
+}
+
+async function showImports() {
+  try {
+    const { imports } = await HM.api('GET', 'api/history');
+    $('csv-imports').replaceChildren(...imports.map((i) => HM.el('li', {},
+      `${i.name}: ${i.accepted} misure (${(i.first || '').slice(0, 10)} … ${(i.last || '').slice(0, 10)}), ${i.rejected} scartate `,
+      HM.el('button', { type: 'button', onclick: async () => { await HM.api('DELETE', `api/history/${i.id}`); showImports(); } }, 'Togli'))));
+  } catch (e) {
+    $('csv-imports').replaceChildren(HM.el('li', {}, e.message));
+  }
+}
+
+HM.addStep({ id: 'devices', title: 'Dispositivi', show: showDevices }, 'summary');
+HM.addStep({ id: 'history', title: 'Storico CSV', show: showImports });
+$('add-device').addEventListener('click', addDevice);
+$('csv-file').addEventListener('change', readFile);

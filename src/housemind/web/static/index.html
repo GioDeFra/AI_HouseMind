@@ -65,11 +65,34 @@
     </div>
   </section>
 
+  <section id="step-devices" class="step" hidden>
+    <h2>Dispositivi</h2>
+    <p class="hint">Per ogni dispositivo marca e modello: HouseMind chiede al modello di linguaggio i dati tecnici e li
+      propone; escono solo marca e modello, nessun dato della casa. Senza rete i valori si inseriscono a mano.</p>
+    <div id="device-list"></div>
+    <datalist id="controls"></datalist>
+    <div class="actions">
+      <select id="new-device-kind"></select>
+      <button id="add-device" type="button">Aggiungi un dispositivo</button>
+    </div>
+  </section>
+
   <section id="step-summary" class="step" hidden>
     <h2>Riepilogo</h2>
     <div id="summary"></div>
     <button id="save" type="button">Salva il file della casa</button>
     <a id="download" hidden download="home.yaml">Scarica il file della casa</a>
+  </section>
+
+  <section id="step-history" class="step" hidden>
+    <h2>Storico CSV (facoltativo)</h2>
+    <p class="hint">Uno storico più vecchio di quello di Home Assistant, come la curva a 15 minuti del distributore o
+      l'export dell'inverter, fa arrivare prima le previsioni del modello. Si carica dopo aver salvato il file della
+      casa; dove CSV e Home Assistant coprono lo stesso periodo vale Home Assistant.</p>
+    <input id="csv-file" type="file" accept=".csv,text/csv">
+    <div id="csv-mapping"></div>
+    <h3>File importati</h3>
+    <ul id="csv-imports"></ul>
   </section>
 
   <footer>
@@ -78,5 +101,6 @@
   </footer>
 </main>
 <script src="setup.js"></script>
+<script src="devices.js"></script>
 </body>
 </html>
