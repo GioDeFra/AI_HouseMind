@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.5.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. It works for any home described in a configuration file and is tested on simulated and recorded data; it has not yet been run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.6.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. It works for any home described in a configuration file. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
@@ -78,7 +78,7 @@ flowchart LR
 | **M0** · Kickoff | Goals, repository, Jira and Confluence ready | Done |
 | **M1** · Design | Requirements, architecture, database schema, dataset selection | Done: data, forecasts and optimizer studied on the development house (v0.2.0), web demo (v0.3.0), system design (v0.4.0) |
 | **M2** · Foundations | Home Assistant connection, local database and a first complete chain | Done: connector, forecaster (baseline rule, model, nightly comparison, drift), battery planner, closed-loop simulation, security, monitoring (v0.5.0) |
-| **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | To do |
+| **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | Done: test home replayed in Home Assistant, end-to-end check against the replayed data, feature list kept with each model, read-only probe (v0.6.0) |
 | **M4** · Setup | Guided setup, preferences and roles | To do |
 | **M5** · Forecasts | The study of the notebooks run on each home (cross-validation, tuning, calibration) on a paired PC or the user's own cloud; the same features in study and production; 2-hour models; heat pump | To do |
 | **M6** · Advice | Full optimizer (heat pump, water heater, appliances), dashboard, assistant | To do |
