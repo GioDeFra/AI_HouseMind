@@ -82,6 +82,10 @@ services:
   assistant:
     <<: *service
     command: ["python", "-m", "housemind.assistant"]
+    # LLM_API_URL, LLM_MODEL and LLM_API_KEY come from ../.env (D-23)
+    env_file:
+      - path: ../.env
+        required: false
 
   web:
     <<: *service

@@ -49,6 +49,11 @@ footer { display: flex; justify-content: space-between; margin-top: 24px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 th, td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
 .card { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin-bottom: 12px; }
+.card h3 { margin-top: 0; }
+.card.proposed { border-color: var(--warning); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+button.primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 4px; }
+#csv-mapping { overflow-x: auto; margin: 12px 0; }
 
 @media (max-width: 700px) {
   .sensors { grid-template-columns: 1fr; }

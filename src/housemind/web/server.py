@@ -14,6 +14,7 @@ import time
 from importlib import resources
 
 from housemind.common.api import Api, ApiError, Client, Raw
+from housemind.common.devices import KINDS
 from housemind.web import setup
 
 log = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ ADMINS_FOR_S = 300
 STATIC = {
     "index.html": "text/html; charset=utf-8",
     "setup.js": "text/javascript; charset=utf-8",
+    "devices.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
 
@@ -31,7 +33,7 @@ def static(name):
 
 class Web(Api):
     def __init__(self, settings, clients=None, clock=time.monotonic):
-        super().__init__(key=None)
+        super().__init__(key=None, uploads={"/api/history/upload"})
         self.settings = settings
         key = settings.api_key()
         self.clients = clients or {name: Client(url, key) for name, url in settings.api_urls.items()}
@@ -43,6 +45,11 @@ class Web(Api):
         self.route("GET", "/api/setup", self.setup_view)
         self.route("POST", "/api/setup/check", self.check)
         self.route("POST", "/api/setup/save", self.save)
+        self.route("POST", "/api/devices/limits", self.limits)
+        self.route("POST", "/api/history/upload", self.history_upload)
+        self.route("POST", "/api/history/import", lambda r: self.client("connector").post("/csv/import", r.body))
+        self.route("GET", "/api/history", lambda r: self.client("connector").get("/imports"))
+        self.route("DELETE", "/api/history/{id}", self.history_remove)
 
     def client(self, service):
         if service not in self.clients:
@@ -83,7 +90,16 @@ class Web(Api):
             ha = self.client("connector").get("/setup/home-assistant")
         except ApiError as e:
             ha = {"error": str(e)}
-        return {"current": setup.current(self.settings.house_config), "example_tariff": setup.EXAMPLE_TARIFF, "ha": ha}
+        kinds = {
+            kind: {"label": spec["label"], "fields": {name: f[0] for name, f in spec["fields"].items()}}
+            for kind, spec in KINDS.items()
+        }
+        return {
+            "current": setup.current(self.settings.house_config),
+            "example_tariff": setup.EXAMPLE_TARIFF,
+            "kinds": kinds,
+            "ha": ha,
+        }
 
     def check(self, request):
         return setup.check(request.body or {})
@@ -100,3 +116,17 @@ class Web(Api):
             return {**result, "saved": False, "yaml": setup.yaml_text(result["home"])}
         log.info("home file written by %s", request.user["name"])
         return {**result, "saved": True, "yaml": text}
+
+    # devices and past readings (HOUSE-87) -------------------------------------------------------------------
+    def limits(self, request):
+        """Limits proposed from brand and model; only kind, brand and model reach the assistant (D-35)."""
+        body = request.body or {}
+        return self.client("assistant").post(
+            "/limits", {"kind": body.get("kind"), "brand": body.get("brand"), "model": body.get("model")}
+        )
+
+    def history_upload(self, request):
+        return self.client("connector").call("POST", "/csv/upload", raw=request.raw, content_type="text/csv")
+
+    def history_remove(self, request):
+        return self.client("connector").delete(f"/imports/{int(request.params['id'])}")

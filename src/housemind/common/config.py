@@ -11,6 +11,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from housemind.common.devices import required
+
 FORMAT_VERSION = 1
 
 
@@ -102,23 +104,31 @@ class DeviceKind(StrEnum):
     WATER_HEATER = "water_heater"
     SHIFTABLE_CYCLE = "shiftable_cycle"
     DEHUMIDIFIER = "dehumidifier"
+    EV_CHARGER = "ev_charger"  # the electric car, charged by a deadline (D-44)
 
 
 class Device(Model):
     id: str = Field(min_length=1)
     kind: DeviceKind
+    brand: str | None = None  # brand and model, from which the limits were proposed (D-35)
+    model: str | None = None
     power: str | list[str] | None = None
     control: str | None = None
     max_kw: float | None = Field(default=None, gt=0)
+    min_kw: float | None = Field(default=None, ge=0)
+    cycle_hours: float | None = Field(default=None, gt=0)
     after: str | None = None
     capacity_kwh: float | None = Field(default=None, gt=0)
     max_charge_kw: float | None = Field(default=None, gt=0)
     max_discharge_kw: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
-    def battery_has_size(self):
-        if self.kind == DeviceKind.BATTERY and self.capacity_kwh is None:
-            raise ValueError(f"{self.id}: a battery needs capacity_kwh")
+    def has_its_limits(self):
+        missing = [name for name in required(self.kind) if getattr(self, name) is None]
+        if missing:
+            raise ValueError(f"{self.id}: a {self.kind} needs {', '.join(missing)}")
+        if self.min_kw is not None and self.max_kw is not None and self.min_kw > self.max_kw:
+            raise ValueError(f"{self.id}: min_kw is above max_kw")
         return self
 
 

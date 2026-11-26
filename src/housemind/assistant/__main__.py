@@ -1,11 +1,15 @@
 """Start the assistant service: python -m housemind.assistant"""
 
-from housemind.common.service import Service
+from housemind.assistant.api import AssistantApi
 from housemind.assistant.schema import MIGRATIONS
+from housemind.common.service import Service
 
 
 def main():
-    Service("assistant", MIGRATIONS).run()
+    # the setup asks for device limits before the home file exists
+    service = Service("assistant", MIGRATIONS, wait_for_setup=False)
+    service.serve_api(AssistantApi(service.settings).build(service.settings.api_key()))
+    service.run()
 
 
 if __name__ == "__main__":

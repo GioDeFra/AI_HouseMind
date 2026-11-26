@@ -289,6 +289,7 @@ async function start() {
     $('user').textContent = me.user.name || '';
     const view = await HM.api('GET', 'api/setup');
     HM.ha = view.ha;
+    HM.kinds = view.kinds;
     for (const sensor of HM.ha.sensors || []) {
       HM.state.sensors[sensor.entity] = { kind: sensor.kind, unit: sensor.unit, name: sensor.name, mean_last_day: sensor.mean_last_day };
     }

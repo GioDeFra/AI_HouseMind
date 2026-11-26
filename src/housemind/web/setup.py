@@ -16,7 +16,7 @@ import yaml
 
 from pydantic import ValidationError
 
-from housemind.common.config import FORMAT_VERSION, UNITS, ConfigError, HouseConfig, Kind, load_config
+from housemind.common.config import FORMAT_VERSION, UNITS, ConfigError, Device, HouseConfig, Kind, load_config
 from housemind.common.devices import BOXES, DEVICE_BOXES
 
 # Example contract the page starts from: Italian time bands, editable (D-32).
@@ -97,7 +97,9 @@ def home_file(draft):
         "home": {k: v for k, v in draft.get("home", {}).items() if v not in (None, "")},
         "tariff": tariff,
         "sensors": section,
-        "devices": [{k: v for k, v in d.items() if v not in (None, "", [])} for d in devices],
+        "devices": [
+            {k: v for k, v in d.items() if k in Device.model_fields and v not in (None, "", [])} for d in devices
+        ],
     }
 
 
@@ -167,6 +169,9 @@ def check(draft):
         )
     if not home["devices"]:
         errors.append("Serve almeno un dispositivo da pianificare.")
+    for device in draft.get("devices", []):
+        if device.get("unconfirmed"):  # limits proposed by the assistant wait for the user (D-35)
+            errors.append(f"{device.get('id')}: conferma i valori proposti da marca e modello, o correggili.")
     if not errors:
         try:
             HouseConfig.model_validate(home)

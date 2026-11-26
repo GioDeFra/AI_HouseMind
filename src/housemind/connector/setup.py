@@ -130,6 +130,21 @@ def propose(prefs, found, room_of):
     return boxes
 
 
+CONTROL_DOMAINS = ("climate", "water_heater", "switch", "number", "select", "input_number", "input_boolean")
+
+
+def controls(states):
+    """Entities a device could be commanded through, for the devices step (D-36)."""
+    return sorted(
+        (
+            {"entity": s["entity_id"], "name": s.get("attributes", {}).get("friendly_name", s["entity_id"])}
+            for s in states
+            if s["entity_id"].split(".", 1)[0] in CONTROL_DOMAINS
+        ),
+        key=lambda c: c["entity"],
+    )
+
+
 def home_assistant_view(ha, now):
     """Everything the setup shows about Home Assistant: place, sensors with rooms and graphs, proposed boxes."""
     ha = SetupReads(ha)
@@ -162,6 +177,7 @@ def home_assistant_view(ha, now):
         "energy_panel": prefs is not None,
         "sensors": sensors,
         "boxes": propose(prefs, found, room_of),
+        "controls": controls(ha.call("get_states")),
     }
 
 
