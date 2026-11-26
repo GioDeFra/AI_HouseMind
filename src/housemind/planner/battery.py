@@ -70,12 +70,15 @@ def check(plan, battery, soc_min, contracted_kw):
     return problems
 
 
-def plan_battery(load_kw, pv_kw, buy, sell, battery, soc0_kwh, contracted_kw=None):
-    """Hourly plan for the next len(buy) hours; every input in kW, prices in EUR/kWh."""
+def plan_battery(load_kw, pv_kw, buy, sell, battery, soc0_kwh, contracted_kw=None, reserve=RESERVE):
+    """Hourly plan for the next len(buy) hours; every input in kW, prices in EUR/kWh.
+
+    ``reserve`` is the share of the capacity always kept, from the rules of the home (D-37).
+    """
     hours = len(buy)
     if battery is None:
         return idle(load_kw if readable(load_kw, hours) else None, pv_kw or [0.0] * hours, buy, sell, 0.0, "no battery")
-    soc_min = RESERVE * battery.capacity_kwh
+    soc_min = min(max(reserve, 0.0), 1.0) * battery.capacity_kwh
     soc0 = min(max(soc0_kwh, soc_min), battery.capacity_kwh)
     pv_kw = pv_kw if pv_kw is not None else [0.0] * hours
     if not readable(load_kw, hours) or not readable(pv_kw, hours):

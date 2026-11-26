@@ -53,6 +53,11 @@ th, td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: lef
 .card.proposed { border-color: var(--warning); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 button.primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 4px; }
+label.inline { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin-right: 12px; }
+.rule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; }
+.rule > span { min-width: 220px; }
+.rule input[type=number] { width: 5em; }
+.consent { color: var(--warning); }
 #csv-mapping { overflow-x: auto; margin: 12px 0; }
 
 @media (max-width: 700px) {

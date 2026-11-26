@@ -9,7 +9,7 @@ def main():
     # the web service runs the setup, so it starts before the home file exists and never waits for it
     service = Service("web", MIGRATIONS, wait_for_setup=False, restart_on_change=False)
     if service.settings.web_port:
-        Web(service.settings).serve(service.settings.web_port)
+        Web(service.settings, bus=service.bus).serve(service.settings.web_port)
     service.run()
 
 

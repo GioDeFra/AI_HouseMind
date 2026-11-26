@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from housemind.common.config import Kind
 from housemind.common.devices import BOXES
+from housemind.common.presence import PHONE, discover
 from housemind.connector.homeassistant import STATISTIC_UNITS, statistic_time
 from housemind.connector.probe import READ_ONLY, ReadOnly, energy_sources, probe
 
@@ -17,6 +18,7 @@ SETUP_READS = READ_ONLY | {
     "config/area_registry/list",
     "config/device_registry/list",
     "config/auth/list",
+    "history/history_during_period",
 }
 DAY = timedelta(days=1)
 
@@ -188,3 +190,33 @@ def users(ha):
         for u in ha.call("config/auth/list")
         if not u.get("system_generated")
     ]
+
+
+def presence_sources(ha):
+    """Sources of home empty and night found in Home Assistant (D-41)."""
+    return discover(SetupReads(ha).call("get_states"))
+
+
+def watchable(entity):
+    domain = entity.split(".", 1)[0]
+    return domain in {"alarm_control_panel", "person", "input_boolean"} or bool(PHONE.match(entity))
+
+
+def state_history(ha, entities, start, end):
+    """{entity: [[time, state], ...]} of presence and night sources only: states, never attributes or positions."""
+    entities = [e for e in entities if watchable(e)]
+    if not entities:
+        return {}
+    result = SetupReads(ha).call(
+        "history/history_during_period",
+        start_time=start.isoformat(),
+        end_time=end.isoformat(),
+        entity_ids=entities,
+        minimal_response=True,
+        no_attributes=True,
+        significant_changes_only=False,
+    )
+    return {
+        entity: [[statistic_time(row["lu"] * 1000).isoformat(), row.get("s")] for row in rows if "lu" in row]
+        for entity, rows in (result or {}).items()
+    }

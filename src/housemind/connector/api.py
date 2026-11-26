@@ -10,13 +10,13 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from housemind.common.api import Api, ApiError
 from housemind.common.times import utc_text
 from housemind.connector.csv_import import CsvMapping, import_csv, preview, remove_import
 from housemind.connector.csv_match import propose_mapping
-from housemind.connector.setup import SetupReads, home_assistant_view, users
+from housemind.connector.setup import SetupReads, home_assistant_view, presence_sources, state_history, users
 
 UPLOAD_FOR_S = 24 * 3600
 UPLOAD_NAME = "^[0-9a-f]{32}$"
@@ -47,7 +47,23 @@ class ConnectorApi:
         api.route("POST", "/csv/import", self.csv_import)
         api.route("GET", "/imports", self.imports)
         api.route("DELETE", "/imports/{id}", self.remove)
+        api.route("GET", "/presence/sources", self.presence_sources)
+        api.route("GET", "/presence/history", self.presence_history)
         return api
+
+    # presence and night (D-41) --------------------------------------------------------------------------------
+    def presence_sources(self, request):
+        with self.home_assistant() as ha:
+            return presence_sources(ha)
+
+    def presence_history(self, request):
+        entities = [e for e in (request.arg("entities") or "").split(",") if e]
+        start = datetime.fromisoformat(request.arg("start"))
+        end = datetime.fromisoformat(request.arg("end"))
+        if not timedelta(0) < end - start <= timedelta(days=2):
+            raise ValueError("at most two days of history")
+        with self.home_assistant() as ha:
+            return {"history": state_history(ha, entities, start, end)}
 
     def configured(self):
         if self.config is None:
