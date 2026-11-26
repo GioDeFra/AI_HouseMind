@@ -18,7 +18,7 @@ import xgboost as xgb
 from housemind.common.times import floor, utc_text
 from housemind.forecaster.baseline import baseline_forecast
 from housemind.forecaster.data import observations, weather_forecasts
-from housemind.forecaster.features import DRIFT_FEATURES, FEATURES, HOUR, dataset, rows_for
+from housemind.forecaster.features import DRIFT_FEATURES, FEATURES, HOUR, SIGNATURE, dataset, rows_for
 from housemind.forecaster.metrics import QUANTILES, reference, scores
 
 log = logging.getLogger(__name__)
@@ -92,6 +92,19 @@ def champion(db, quantity):
     return db.execute(
         "SELECT * FROM models WHERE quantity = ? AND status = 'champion' ORDER BY version DESC LIMIT 1", (quantity,)
     ).fetchone()
+
+
+def usable(row):
+    """True for a version trained with the inputs the code computes now (HOUSE-82)."""
+    return row is not None and row["features"] is not None and json.loads(row["features"]) == SIGNATURE
+
+
+def ever_trained(db, quantity):
+    """True once a version has been trained with today's inputs, champion or not."""
+    found = db.execute(
+        "SELECT 1 FROM models WHERE quantity = ? AND features = ? LIMIT 1", (quantity, json.dumps(SIGNATURE))
+    ).fetchone()
+    return found is not None
 
 
 def promote(db, model_id):
@@ -189,7 +202,7 @@ def train(db, quantity, tz, now, model_dir):
 
     current = champion(db, quantity)
     current_pinball = None
-    if current is not None:
+    if usable(current):
         current_pinball = scores(y_valid[keep], predict(load(current["file"]), x_valid[keep]))["pinball"]
 
     version = (db.execute("SELECT MAX(version) FROM models WHERE quantity = ?", (quantity,)).fetchone()[0] or 0) + 1
@@ -204,7 +217,7 @@ def train(db, quantity, tz, now, model_dir):
     with db:
         model_id = db.execute(
             "INSERT INTO models (quantity, horizon, version, trained_at, error, baseline_error, coverage, reference,"
-            " file, status, params_from) VALUES (?, '24h', ?, ?, ?, ?, ?, ?, ?, 'retired', ?)",
+            " file, status, params_from, features) VALUES (?, '24h', ?, ?, ?, ?, ?, ?, ?, 'retired', ?, ?)",
             (
                 quantity,
                 version,
@@ -215,6 +228,7 @@ def train(db, quantity, tz, now, model_dir):
                 json.dumps(ref),
                 path,
                 params_from,
+                json.dumps(SIGNATURE),
             ),
         ).lastrowid
     if better:
@@ -229,9 +243,9 @@ def train(db, quantity, tz, now, model_dir):
 
 
 def model_forecast(db, quantity, issue, tz):
-    """[(start, p10, p50, p90)] from the champion, or [] if there is none."""
+    """[(start, p10, p50, p90)] from the champion, or [] if there is none or its inputs are not today's."""
     row = champion(db, quantity)
-    if row is None:
+    if not usable(row):
         return []
     rows, starts = rows_for(issue, observations(db, quantity), weather_forecasts(db), tz)
     q = predict(load(row["file"]), rows)

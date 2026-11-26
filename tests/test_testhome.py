@@ -3,12 +3,15 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.error import URLError
+from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import HOUSES
 
 from housemind.common.config import load_config
 from housemind.common.settings import Settings
+from housemind.forecaster.features import FEATURES
+from housemind.testhome.check import compare_features, compare_series, monitoring_result, recent_result, series_result
 from housemind.testhome.onboarding import OnboardingError, onboard
 from housemind.testhome.replay import (
     HOUR,
@@ -186,3 +189,40 @@ def test_the_connector_takes_the_token_from_a_file(tmp_path):
     assert Settings.from_env(env).ha_token == "from-file"
     env["HA_TOKEN_FILE"] = str(Path(tmp_path / "missing"))
     assert Settings.from_env(env).ha_token == "from-env"
+
+
+def test_series_are_compared_hour_by_hour():
+    expected = series(2)
+    found = dict(expected)
+    end = FIRST + 48 * HOUR
+    assert compare_series(found, expected, FIRST, end) == (48, 0, 0)
+    found[FIRST + HOUR] += 0.01  # a unit or rounding error in the path
+    del found[FIRST + 2 * HOUR]  # an hour lost on the way
+    assert compare_series(found, expected, FIRST, end) == (47, 1, 1)
+    assert not series_result("consumption", found, expected, FIRST, end).ok
+
+
+def test_model_inputs_are_compared_by_feature_name():
+    tz = ZoneInfo("America/New_York")
+    expected = series(20)
+    issues = [FIRST + 19 * 24 * HOUR]
+    largest = compare_features(dict(expected), expected, {}, tz, issues)
+    assert set(largest) == set(FEATURES) and max(largest.values()) == 0.0
+    shifted_hour = dict(expected)
+    shifted_hour[FIRST + 18 * 24 * HOUR] = 2.5  # an hour stored one hour off would change the lags
+    largest = compare_features(shifted_hour, expected, {}, tz, issues)
+    assert largest["lag_24"] > 0 and largest["hour_sin"] == 0.0
+
+
+def test_home_assistant_must_show_housemind_healthy():
+    healthy = {
+        "sensor.housemind_status": "ok",
+        "sensor.housemind_data_age": "4",
+        "sensor.housemind_forecast": "baseline",
+        "sensor.housemind_saving": "0.42",
+    }
+    assert monitoring_result(healthy).ok
+    assert not monitoring_result({**healthy, "sensor.housemind_data_age": "95"}).ok
+    assert not monitoring_result({**healthy, "sensor.housemind_status": "problem"}).ok
+    assert not recent_result("plan", None, NOW).ok
+    assert recent_result("plan", "2026-11-25T13:00:00+00:00", NOW).ok

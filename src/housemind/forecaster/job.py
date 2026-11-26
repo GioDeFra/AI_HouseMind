@@ -4,6 +4,10 @@ Events: the series and the weather from the connector are stored as they arrive.
 rule and the champion both forecast the next 24 hours (the model in shadow), and the forecast of the
 active source is sent to the planner. Once a day: yesterday is scored, drift is checked and, when due, a
 new version is trained.
+
+The work on a quantity starts when its first data arrive, not at the next hour or day: a new home gets its
+first forecast within minutes of the history, and until a first version is trained a training is tried
+every hour, so the first model comes as soon as the history is long enough.
 """
 
 import logging
@@ -20,9 +24,9 @@ from housemind.common.events import (
 )
 from housemind.common.times import floor
 from housemind.forecaster.baseline import baseline_forecast
-from housemind.forecaster.data import observations, store_series, store_weather
+from housemind.forecaster.data import has_data, observations, store_series, store_weather
 from housemind.forecaster.features import HOUR
-from housemind.forecaster.model import champion, model_forecast, train
+from housemind.forecaster.model import champion, ever_trained, model_forecast, train, usable
 from housemind.forecaster.monitor import (
     BASELINE,
     active_source,
@@ -54,8 +58,9 @@ class Forecaster:
     def __init__(self, model_dir, clock=None):
         self.model_dir = model_dir
         self.clock = clock or (lambda: datetime.now(UTC))
-        self.last_issue = None
-        self.last_day = None
+        self.last_issue = {}
+        self.last_day = {}
+        self.last_try = {}
 
     def quantities(self, config):
         return ["consumption", "pv"] if config.sensors.pv else ["consumption"]
@@ -63,16 +68,18 @@ class Forecaster:
     def __call__(self, service):
         now = self.clock()
         tz = ZoneInfo(service.config.home.timezone)
-        today = floor(now, DAY)
-        if self.last_day != today:
-            for quantity in self.quantities(service.config):
+        today, issue = floor(now, DAY), floor(now, HOUR)
+        for quantity in self.quantities(service.config):
+            if not has_data(service.db, quantity):
+                continue
+            if self.last_day.get(quantity) != today:
                 self.daily(service, quantity, tz, now, today)
-            self.last_day = today
-        issue = floor(now, HOUR)
-        if self.last_issue != issue:
-            for quantity in self.quantities(service.config):
-                self.forecast(service, quantity, tz, issue)
-            self.last_issue = issue
+                self.last_day[quantity], self.last_try[quantity] = today, issue
+            elif self.last_try.get(quantity) != issue and not ever_trained(service.db, quantity):
+                self.retrain(service, quantity, tz, now, "no model yet")
+                self.last_try[quantity] = issue
+            if self.last_issue.get(quantity) != issue and self.forecast(service, quantity, tz, issue):
+                self.last_issue[quantity] = issue
 
     def daily(self, service, quantity, tz, now, today):
         scored = evaluate_day(service.db, quantity, today - DAY)
@@ -134,11 +141,10 @@ class Forecaster:
             service.db.execute("UPDATE training_requests SET status = 'done' WHERE id = ?", (row["id"],))
 
     def forecast(self, service, quantity, tz, issue):
-        if not any(v is not None for v in observations(service.db, quantity).values()):
-            return
+        """Forecast from ``issue``; False if the recent data are not there yet, to try again at the next run."""
         steps = {BASELINE: baseline_forecast(observations(service.db, quantity), issue, tz)}
         row = champion(service.db, quantity)
-        if row is not None:
+        if usable(row):
             steps[model_source(row)] = model_forecast(service.db, quantity, issue, tz)
         for source, values in steps.items():
             store_forecast(service.db, quantity, issue, source, values)
@@ -147,7 +153,7 @@ class Forecaster:
         metrics.MODEL_IN_USE.labels(quantity).set(0 if source == BASELINE or not steps.get(source) else 1)
         metrics.MODEL_VERSION.labels(quantity).set(row["version"] if row is not None else 0)
         if not chosen:
-            return
+            return False
         event = ForecastsUpdated(
             source=service.name,
             issued_at=issue,
@@ -156,3 +162,4 @@ class Forecaster:
             steps=[ForecastStep(valid_at=t, p10=p10, p50=p50, p90=p90) for t, p10, p50, p90 in chosen],
         )
         service.bus.publish(FORECASTS_UPDATED, event)
+        return True

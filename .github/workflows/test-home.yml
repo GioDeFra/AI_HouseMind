@@ -1,0 +1,43 @@
+name: Test home
+
+# HouseMind end to end on the test home (HOUSE-82): a real Home Assistant, a home replayed in it, the five
+# services, and a check of every step against the replayed data. Slower than CI, so weekly and on demand.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"  # Monday 04:00 UTC
+
+permissions:
+  contents: read
+
+env:
+  COMPOSE: docker compose --file deploy/compose.yaml --file deploy/test-home.yaml
+  HOUSE: test-home
+
+jobs:
+  end-to-end:
+    name: End to end on the test home
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -e .
+      # the recorded homes are licensed or large and never enter the repository: a synthetic one is replayed
+      - name: Synthetic home, 120 days
+        run: >-
+          mkdir -p data && PYTHONPATH=tests python -c
+          "from synthetic import home; from housemind.testhome.__main__ import write_csv;
+          load, pv, _ = home(120); write_csv(load, pv, 'data/test-home.csv')"
+      - name: Start Home Assistant, the replay and the services
+        run: $COMPOSE up --detach --build
+      - name: Check every step against the replayed data
+        run: $COMPOSE run --rm check
+      - name: Logs
+        if: failure()
+        run: $COMPOSE logs --no-color --tail 200
+      - name: Stop
+        if: always()
+        run: $COMPOSE down --volumes

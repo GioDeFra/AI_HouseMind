@@ -2,6 +2,7 @@
 
     python -m housemind.testhome csv --nist data data/test-home.csv   # once, on the development PC
     python -m housemind.testhome run --csv /datasets/test-home.csv    # in deploy/test-home.yaml
+    python -m housemind.testhome check --csv /datasets/test-home.csv  # end-to-end check (check.py)
 
 ``csv`` writes the hourly series of the NIST home in the plain form the replay reads (time in UTC, kW), so
 the services image does not need the libraries that read the study's files. Any other home can be replayed
@@ -13,13 +14,16 @@ import argparse
 import csv
 import logging
 import os
+import sys
 from pathlib import Path
 
 from housemind.common.config import load_config
+from housemind.common.settings import Settings
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.monitoring import post
 from housemind.simulation import read_nist, read_series
-from housemind.testhome.onboarding import onboard
+from housemind.testhome.check import report, run_check
+from housemind.testhome.onboarding import TOKEN_FILE, onboard
 from housemind.testhome.replay import replay, sensors_to_replay
 
 
@@ -32,18 +36,31 @@ def write_csv(load, pv, path):
             out.writerow([t.isoformat(), *("" if v is None else f"{v:.4f}" for v in values)])
 
 
+def folder():
+    return Path(os.environ.get("TESTHOME_DIR", "/run/housemind/testhome"))
+
+
+def check(args):
+    settings = Settings.from_env()
+    config = load_config(settings.house_config)
+    load, pv = read_series(args.csv, args.time, args.load, args.pv)
+    token = (folder() / TOKEN_FILE).read_text().strip()
+    dataset = {"consumption": load, "pv": pv}
+    results = run_check(settings, config, dataset, folder() / "replay.json", token, args.timeout_min * 60)
+    sys.exit(0 if report(results) else 1)
+
+
 def run(args):
     base_url = os.environ.get("HA_URL", "http://homeassistant:8123")
-    folder = Path(os.environ.get("TESTHOME_DIR", "/run/housemind/testhome"))
     config = load_config(Path(os.environ.get("HOUSE_CONFIG", "houses/test-home.yaml")))
     load, pv = read_series(args.csv, args.time, args.load, args.pv)
     pairs = sensors_to_replay(config, load, pv)
-    token = onboard(base_url, folder)
+    token = onboard(base_url, folder())
 
     def write_state(entity, body):
         post(base_url, token, f"states/{entity}", body)
 
-    replay(lambda: HomeAssistant(base_url, token), write_state, pairs, folder / "replay.json", args.live_days)
+    replay(lambda: HomeAssistant(base_url, token), write_state, pairs, folder() / "replay.json", args.live_days)
 
 
 def main():
@@ -54,14 +71,19 @@ def main():
     export.add_argument("--nist", required=True, metavar="DATA_DIR", help="folder with NIST/processed")
     export.add_argument("out", type=Path)
     play = commands.add_parser("run", help="prepare Home Assistant and replay the home")
-    play.add_argument("--csv", required=True)
-    play.add_argument("--time", default="time")
-    play.add_argument("--load", default="consumption_kw")
-    play.add_argument("--pv", default="pv_kw")
+    verify = commands.add_parser("check", help="check HouseMind end to end against the replayed data")
+    for command in (play, verify):
+        command.add_argument("--csv", required=True)
+        command.add_argument("--time", default="time")
+        command.add_argument("--load", default="consumption_kw")
+        command.add_argument("--pv", default="pv_kw")
     play.add_argument("--live-days", type=int, default=28, help="last days of the data replayed live")
+    verify.add_argument("--timeout-min", type=int, default=25, help="how long to wait for everything to hold")
     args = parser.parse_args()
     if args.command == "csv":
         write_csv(*read_nist(args.nist), args.out)
+    elif args.command == "check":
+        check(args)
     else:
         run(args)
 

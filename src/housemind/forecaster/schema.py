@@ -105,4 +105,9 @@ MIGRATIONS = [
     );
     ALTER TABLE models ADD COLUMN params_from TEXT NOT NULL DEFAULT 'fixed';
     """,
+    # The inputs each version was trained with (HOUSE-82): a version whose list differs from the code's is
+    # never used, so a feature added or changed later cannot feed a model the wrong columns.
+    """
+    ALTER TABLE models ADD COLUMN features TEXT;
+    """,
 ]

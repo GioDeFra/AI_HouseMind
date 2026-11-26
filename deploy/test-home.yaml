@@ -5,6 +5,8 @@
 #   HOUSE=test-home docker compose -f deploy/compose.yaml -f deploy/test-home.yaml up -d --build
 # Home Assistant is at http://127.0.0.1:8123, user housemind; the password is in the testhome volume:
 #   docker compose -f deploy/compose.yaml -f deploy/test-home.yaml exec replay cat /run/housemind/testhome/homeassistant-password
+# End-to-end check against the replayed data (waits until everything holds, at most 25 minutes):
+#   docker compose -f deploy/compose.yaml -f deploy/test-home.yaml run --rm check
 # To start again from scratch: ... down -v (removes the volumes of the services too).
 services:
   homeassistant:
@@ -40,6 +42,22 @@ services:
       retries: 60
     restart: unless-stopped
 
+  # reads the services' databases and Home Assistant, and compares them with the dataset (HOUSE-82)
+  check:
+    profiles: [check]
+    image: housemind-services
+    command: ["python", "-m", "housemind.testhome", "check", "--csv", "/datasets/test-home.csv"]
+    environment:
+      HA_URL: http://homeassistant:8123
+      HOUSE_CONFIG: /app/houses/test-home.yaml
+      TESTHOME_DIR: /run/housemind/testhome
+      LOG_LEVEL: INFO
+    volumes:
+      - data:/data  # opened read only by the check; SQLite in WAL mode needs a writable folder
+      - ../data:/datasets:ro,Z
+      - ../houses:/app/houses:ro,Z
+      - testhome:/run/housemind/testhome:ro
+
   # the connector reads the test home instead of the Home Assistant in .env
   connector:
     environment:
@@ -53,5 +71,6 @@ services:
         condition: service_healthy
 
 volumes:
+  data:
   homeassistant:
   testhome:

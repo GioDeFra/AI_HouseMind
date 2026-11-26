@@ -192,6 +192,12 @@ docker compose -f deploy/compose.yaml -f deploy/test-home.yaml exec replay cat /
 
 Alerts go to the notifications of Home Assistant. `down -v` removes the volumes and starts the test home again from scratch.
 
+Since the replayed data are known, the whole path can be checked against them: the series the connector builds, the forecaster's copy, the model inputs computed on it (feature by feature), recent forecasts and plans, HouseMind's sensors in Home Assistant. The check waits until everything holds, at most 25 minutes; the *Test home* workflow runs it every week on a synthetic home:
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/test-home.yaml run --rm check
+```
+
 ### Training on a PC of the home
 
 The heavy part of training can run on a PC of the home instead of the home server (D-54). Pair it once with the six-digit code HouseMind shows, then let it search:
