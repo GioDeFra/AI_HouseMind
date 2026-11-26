@@ -26,6 +26,10 @@ trainer = ["optuna>=4"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# the pages of the web service (HOUSE-86)
+"housemind.web" = ["static/*"]
+
 [tool.pytest.ini_options]
 markers = ["requirement(id): the requirement a test verifies, listed in docs/sysml/traceability.md"]
 testpaths = ["tests"]
