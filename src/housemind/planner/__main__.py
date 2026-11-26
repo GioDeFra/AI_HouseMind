@@ -13,7 +13,7 @@ def main():
     planner.load_rules(service)
     service.on(FORECASTS_UPDATED, ForecastsUpdated, planner.on_forecast)
     service.on(RULES_CHANGED, RulesChanged, planner.on_rules)
-    service.serve_api(PlannerApi(service.settings, service.config).build(service.settings.api_key()))
+    service.serve_api(PlannerApi(service.settings, service.config, planner).build(service.settings.api_key()))
     service.run()
 
 

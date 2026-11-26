@@ -110,8 +110,8 @@ class Planner:
             return
         self.rules = complete(rules, devices, event.profile)
         keep_rules(service.db, event.profile, self.rules, event.presence, event.changed_by, self.clock())
-        log.info("rules changed (%s profile), planning again", event.profile)
-        if self.issued_at is not None:
+        log.info("rules changed (%s profile)", event.profile)
+        if self.issued_at is not None:  # plan again at once with the forecasts already received
             self.plan(service, self.issued_at, reason="rules")
 
     def on_forecast(self, service, event):

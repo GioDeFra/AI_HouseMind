@@ -1,20 +1,30 @@
-"""The planner's internal API for the pages (D-47): the rules of the home as they are kept (D-37, D-41).
+"""The planner's internal API for the pages (D-47): the rules as they are kept (D-37, D-41), the mode of each
+device and the commands log (D-36, D-38).
 
-Changes do not come through here: they arrive as an event (housemind/rules/changed), so the planner plans
-again on its own thread.
+Rule changes do not come through here: they arrive as an event (housemind/rules/changed), so the planner plans
+again on its own thread. Modes are only rows of the planner's database and change here.
 """
 
 import sqlite3
+from datetime import UTC, datetime
 
 from housemind.common.api import Api
 from housemind.common.rules import PROFILE_LABELS
 from housemind.planner.job import stored_rules
+from housemind.planner.modes import all_to_advice, missing_for_automatic, modes, set_mode, would_have_sent
 
 
 class PlannerApi:
-    def __init__(self, settings, config):
+    def __init__(self, settings, config, planner=None, clock=None):
         self.settings = settings
         self.config = config
+        self.planner = planner
+        self.clock = clock or (lambda: datetime.now(UTC))
+
+    def model_in_use(self):
+        """A trained model feeds the plan: the forecasts the planner received are not the baseline rule (D-43)."""
+        forecasts = self.planner.forecasts.values() if self.planner else []
+        return any(f.method != "baseline" for f in forecasts)
 
     def db(self):
         db = sqlite3.connect(self.settings.database("planner"))
@@ -24,6 +34,9 @@ class PlannerApi:
     def build(self, key):
         api = Api(key)
         api.route("GET", "/rules", self.rules)
+        api.route("GET", "/modes", self.modes)
+        api.route("PUT", "/modes/{device}", self.change_mode)
+        api.route("POST", "/modes/advice", self.advice_all)
         return api
 
     def rules(self, request):
@@ -41,3 +54,36 @@ class PlannerApi:
             "changed_at": changed["at"],
             "changed_by": changed["by"],
         }
+
+    def modes(self, request):
+        db = self.db()
+        try:
+            now, in_use = self.clock(), self.model_in_use()
+            devices = []
+            for device_id, row in modes(db, self.config).items():
+                device = self.config.device(device_id)
+                trial = would_have_sent(db, device, row["trial_started_at"]) if row["mode"] == "trial" else []
+                missing = missing_for_automatic(db, device, in_use, now)
+                devices.append({**row, "kind": str(device.kind), "missing_for_automatic": missing, "trial": trial})
+            commands = [dict(r) for r in db.execute("SELECT * FROM commands ORDER BY id DESC LIMIT 50")]
+            return {"devices": devices, "commands": commands, "model_in_use": in_use}
+        finally:
+            db.close()
+
+    def change_mode(self, request):
+        body = request.body or {}
+        db = self.db()
+        try:
+            device = request.params["device"]
+            return set_mode(
+                db, self.config, device, body.get("mode"), body.get("user"), self.model_in_use(), self.clock()
+            )
+        finally:
+            db.close()
+
+    def advice_all(self, request):
+        db = self.db()
+        try:
+            return {"devices": all_to_advice(db, self.config, (request.body or {}).get("user"), self.clock())}
+        finally:
+            db.close()

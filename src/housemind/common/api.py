@@ -116,6 +116,9 @@ class Api:
                     api.authorize(request)
                 except ApiError as e:
                     return self.reply(e.status, {"error": str(e)})
+                except Exception:  # who is asking could not be checked: refused
+                    log.exception("api %s %s: caller not checked", self.command, url.path)
+                    return self.reply(503, {"error": "caller not checked"})
                 handler, request.params = api.find(self.command, url.path)
                 if handler is None:
                     return self.reply(404, {"error": "not found"})
