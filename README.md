@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.6.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. It works for any home described in a configuration file. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.7.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. A guided setup page writes the configuration of the home, with its devices, rules and past readings, and a control page lets the administrator follow and correct HouseMind. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
@@ -79,7 +79,7 @@ flowchart LR
 | **M1** · Design | Requirements, architecture, database schema, dataset selection | Done: data, forecasts and optimizer studied on the development house (v0.2.0), web demo (v0.3.0), system design (v0.4.0) |
 | **M2** · Foundations | Home Assistant connection, local database and a first complete chain | Done: connector, forecaster (baseline rule, model, nightly comparison, drift), battery planner, closed-loop simulation, security, monitoring (v0.5.0) |
 | **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | Done: test home replayed in Home Assistant, end-to-end check against the replayed data, feature list kept with each model, read-only probe (v0.6.0) |
-| **M4** · Setup | Guided setup, preferences and roles | To do |
+| **M4** · Setup | Guided setup, preferences and roles | Done: setup page for home, contract and sensors, devices with limits proposed from brand and model, CSV history, rules with three profiles, presence and night sources, control page for administrators (v0.7.0) |
 | **M5** · Forecasts | The study of the notebooks run on each home (cross-validation, tuning, calibration) on a paired PC or the user's own cloud; the same features in study and production; 2-hour models; heat pump | To do |
 | **M6** · Advice | Full optimizer (heat pump, water heater, appliances), dashboard, assistant | To do |
 | **M7** · Automatic | Device control, one device at a time | To do |
@@ -205,6 +205,23 @@ Before HouseMind is set up in a home, a read-only probe tells what that Home Ass
 ```bash
 python -m housemind.connector.probe --env .env --out reports
 ```
+
+### Setting up a home
+
+The web service shows a guided setup, opened from Home Assistant through Ingress and only for its administrators. In development it answers on http://127.0.0.1:8099 (`WEB_DEV_ADMIN=1` in compose: the browser of the PC counts as an administrator).
+
+1. **Home and contract.** Place and time zone come from Home Assistant; the tariff starts from an example with time bands F1/F2/F3, to replace with the bill (single price also possible), with the selling price and the contracted power.
+2. **Sensors.** The sensors of Home Assistant, by room and kind, each with its last 24 hours, are dragged into boxes (grid, solar, total consumption, heat pump, water heater, appliances, dehumidifier, electric car, other loads, indoor climate). The boxes start filled from the Energy panel and the names, as the probe does; a box accepts only sensors of a fitting kind and unit.
+3. **Devices.** Brand and model of each device: the assistant asks the LLM for its technical limits (only brand and model leave the home) and the user confirms them; without network or key they are typed by hand. The electric car is a device like the others.
+4. **Rules.** Only the rules of the devices present, with base values and three profiles (Saving, Balanced, Comfort); every change makes the planner plan again at once. Home empty and night come from the sources found in Home Assistant (alarm, people, buttons, phone), chosen and ordered by the user, with the sleep schedule as the last one; personal sources stay off until consent. A preview shows what HouseMind would have decided last night.
+5. **Summary.** The checks (missing consumption, no device, double counting, the share the submeters cover) and the list of sensors HouseMind will read; the home file is written only if it passes the same checks as the services, and the services start again with it. If the file cannot be written (in compose `houses/` is read only) the page offers it to download.
+6. **CSV history**, optional: a file of past readings (a distributor's 15-minute curve, an inverter export), with the columns matched to the sensors and the time zone; it can be removed as a whole later.
+
+The services talk to the pages through a small internal API (`API_PORT`, internal network only), protected by a key generated at the first start like the MQTT passwords.
+
+### Control page
+
+`admin.html`, for administrators only: the mode of each device (advice, manual, paused, a 24-hour trial before automatic, which shows what would have been commanded) with the button that brings every device back to advice, the commands log, the state of the services, the quality of the data of each sensor (coverage, gaps, values refused by the data contract), the forecast in use with its daily error and drift, the trainings waiting for a decision, the LLM spending. The user's data can be annotated (fault, home empty, exceptional day, with the effect on the training days shown first), exported as CSV and deleted.
 
 ### Training on a PC of the home
 
