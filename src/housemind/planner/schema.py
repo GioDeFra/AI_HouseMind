@@ -60,4 +60,19 @@ MIGRATIONS = [
         status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'planned', 'done', 'cancelled'))
     );
     """,
+    # Modes of each device from the control page (D-36, D-38): a trial of 24 hours comes before automatic, and
+    # every change records when and by whom.
+    """
+    CREATE TABLE device_modes_new (
+        device TEXT PRIMARY KEY,
+        mode TEXT NOT NULL CHECK (mode IN ('manual', 'advice', 'trial', 'automatic', 'paused')),
+        paused_until TEXT,
+        since TEXT,
+        trial_started_at TEXT,
+        changed_by TEXT
+    );
+    INSERT INTO device_modes_new (device, mode, paused_until) SELECT device, mode, paused_until FROM device_modes;
+    DROP TABLE device_modes;
+    ALTER TABLE device_modes_new RENAME TO device_modes;
+    """,
 ]

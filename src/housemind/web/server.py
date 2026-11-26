@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from housemind.common.api import Api, ApiError, Client, Raw
 from housemind.common.devices import KINDS
-from housemind.common.events import RULES_CHANGED, RulesChanged
+from housemind.common.events import RULES_CHANGED, TRAINING_DECISION, RulesChanged, TrainingDecision
 from housemind.common.presence import check_presence, decide, states_at
 from housemind.common.rules import PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
@@ -29,6 +29,8 @@ STATIC = {
     "setup.js": "text/javascript; charset=utf-8",
     "devices.js": "text/javascript; charset=utf-8",
     "rules.js": "text/javascript; charset=utf-8",
+    "admin.html": "text/html; charset=utf-8",
+    "admin.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
 
@@ -46,7 +48,8 @@ class Web(Api):
         self.bus = bus
         self.clock = clock
         self.now = now
-        self.admins = (None, set())
+        self.admins = (None, {})
+        self.services = {}
         for name in STATIC:
             self.route("GET", "/" + ("" if name == "index.html" else name), lambda request, n=name: static(n))
         self.route("GET", "/api/me", self.me)
@@ -63,6 +66,17 @@ class Web(Api):
         self.route("PUT", "/api/rules", self.change_rules)
         self.route("GET", "/api/presence/sources", lambda r: self.client("connector").get("/presence/sources"))
         self.route("POST", "/api/presence/preview", self.presence_preview)
+        self.route("GET", "/api/control", self.control)
+        self.route("PUT", "/api/modes/{device}", self.change_mode)
+        self.route("POST", "/api/modes/advice", self.all_to_advice)
+        self.route("POST", "/api/training/{quantity}", self.training_decision)
+        self.route(
+            "POST", "/api/annotations/effect", lambda r: self.client("connector").post("/annotations/effect", r.body)
+        )
+        self.route("POST", "/api/annotations", lambda r: self.client("connector").post("/annotations", r.body))
+        self.route("DELETE", "/api/annotations/{id}", self.remove_annotation)
+        self.route("GET", "/api/export", self.export)
+        self.route("POST", "/api/delete-everything", self.delete_everything)
 
     def client(self, service):
         if service not in self.clients:
@@ -70,13 +84,13 @@ class Web(Api):
         return self.clients[service]
 
     # who is asking ---------------------------------------------------------------------------------------
-    def is_admin(self, user_id):
-        fetched, ids = self.admins
+    def known_user(self, user_id):
+        """{"name", "is_admin"} of a Home Assistant user, asked again every few minutes."""
+        fetched, users = self.admins
         if fetched is None or self.clock() - fetched > ADMINS_FOR_S:
-            users = self.client("connector").get("/users")["users"]
-            ids = {u["id"] for u in users if u["is_admin"]}
-            self.admins = (self.clock(), ids)
-        return user_id in ids
+            users = {u["id"]: u for u in self.client("connector").get("/users")["users"]}
+            self.admins = (self.clock(), users)
+        return users.get(user_id, {"name": None, "is_admin": False})
 
     def authorize(self, request):
         if self.settings.web_dev_admin:
@@ -85,8 +99,9 @@ class Web(Api):
             raise ApiError(403, "HouseMind si apre da Home Assistant")
         else:
             user_id = request.headers["x-remote-user-id"]
-            name = request.headers.get("x-remote-user-display-name") or request.headers.get("x-remote-user-name")
-            request.user = {"id": user_id, "name": name, "is_admin": self.is_admin(user_id)}
+            known = self.known_user(user_id)
+            name = request.headers.get("x-remote-user-display-name") or known.get("name")
+            request.user = {"id": user_id, "name": name, "is_admin": bool(known.get("is_admin"))}
         changes = request.headers.get("content-length", "0") != "0"
         if changes and not request.headers.get("content-type", "").startswith(("application/json", "text/csv")):
             raise ApiError(415, "only JSON or CSV bodies")
@@ -217,3 +232,66 @@ class Web(Api):
             at = start + timedelta(hours=k)
             hours.append({"at": at.strftime("%H:%M"), **decide(choice, states_at(timeline, at), at)})
         return {"from": start.isoformat(), "hours": hours}
+
+    # control page, administrators only (HOUSE-89) --------------------------------------------------------------
+    def on_health(self, service, event):
+        """State of each service from its health events (RNF-11)."""
+        self.services[event.source] = event
+
+    def part(self, service, path):
+        try:
+            return self.client(service).get(path)
+        except ApiError as e:
+            return {"error": str(e)}
+
+    def control(self, request):
+        """Everything the control page shows; a service that does not answer leaves only its part empty."""
+        now = self.now()
+        services = {}
+        for name in ("connector", "forecaster", "planner", "assistant", "web"):
+            event = self.services.get(name)
+            age = None if event is None else round((now - event.sent_at).total_seconds())
+            services[name] = {
+                "status": "ok" if name == "web" else (event.status if event else "unknown"),
+                "seconds_ago": 0 if name == "web" else age,
+                "error": event.error if event else None,
+            }
+        return {
+            "services": services,
+            "modes": self.part("planner", "/modes"),
+            "forecasts": self.part("forecaster", "/status"),
+            "quality": self.part("connector", "/quality"),
+            "annotations": self.part("connector", "/annotations"),
+            "imports": self.part("connector", "/imports"),
+            "llm": self.part("assistant", "/spend"),
+        }
+
+    def change_mode(self, request):
+        body = {"mode": (request.body or {}).get("mode"), "user": request.user["name"]}
+        return self.client("planner").put(f"/modes/{request.params['device']}", body)
+
+    def all_to_advice(self, request):
+        return self.client("planner").post("/modes/advice", {"user": request.user["name"]})
+
+    def training_decision(self, request):
+        """The administrator's answer to a training held back by a sudden change of the data (D-51)."""
+        quantity = request.params["quantity"]
+        if quantity not in ("consumption", "non_controllable", "pv"):
+            raise ValueError(f"unknown quantity {quantity!r}")
+        if self.bus is None:
+            raise ApiError(503, "the web service is not connected to the bus")
+        approve = bool((request.body or {}).get("approve"))
+        self.bus.publish(TRAINING_DECISION, TrainingDecision(source="web", quantity=quantity, approve=approve))
+        log.info("training of %s %s by %s", quantity, "approved" if approve else "refused", request.user["name"])
+        return {"published": True}
+
+    def remove_annotation(self, request):
+        return self.client("connector").delete(f"/annotations/{int(request.params['id'])}")
+
+    def export(self, request):
+        data = self.client("connector").get("/export")
+        return Raw(data.data, "text/csv; charset=utf-8", f"housemind-{self.now():%Y%m%d}.csv")
+
+    def delete_everything(self, request):
+        log.warning("all the data of the home deleted by %s", request.user["name"])
+        return self.client("connector").post("/delete-everything", {"confirm": (request.body or {}).get("confirm")})

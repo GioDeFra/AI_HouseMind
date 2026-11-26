@@ -12,13 +12,19 @@ import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
-from housemind.common.api import Api, ApiError
+from housemind.common.api import Api, ApiError, Raw
 from housemind.common.times import utc_text
 from housemind.connector.csv_import import CsvMapping, import_csv, preview, remove_import
+from housemind.connector.annotations import KINDS as ANNOTATIONS
+from housemind.connector.annotations import add_annotation, annotations_between, remove_annotation
 from housemind.connector.csv_match import propose_mapping
+from housemind.connector.privacy import delete_everything, export_data
+from housemind.connector.quality import quality, training_days
 from housemind.connector.setup import SetupReads, home_assistant_view, presence_sources, state_history, users
 
 UPLOAD_FOR_S = 24 * 3600
+TRAINING_WINDOW = timedelta(days=365)  # D-54
+DELETE_WORD = "CANCELLA"  # typed by the user: deleting everything cannot be undone
 UPLOAD_NAME = "^[0-9a-f]{32}$"
 
 
@@ -49,7 +55,100 @@ class ConnectorApi:
         api.route("DELETE", "/imports/{id}", self.remove)
         api.route("GET", "/presence/sources", self.presence_sources)
         api.route("GET", "/presence/history", self.presence_history)
+        api.route("GET", "/quality", self.quality)
+        api.route("GET", "/annotations", self.annotations)
+        api.route("POST", "/annotations/effect", self.annotation_effect)
+        api.route("POST", "/annotations", self.annotate)
+        api.route("DELETE", "/annotations/{id}", self.unannotate)
+        api.route("GET", "/export", self.export)
+        api.route("POST", "/delete-everything", self.delete_everything)
         return api
+
+    # the user's data (D-38, D-40) ------------------------------------------------------------------------------
+    def quality(self, request):
+        config = self.configured()
+        db = self.db()
+        try:
+            return {"sensors": quality(db, config, self.clock(), int(request.arg("days", 7)))}
+        finally:
+            db.close()
+
+    def annotations(self, request):
+        db = self.db()
+        try:
+            now = self.clock()
+            return {"annotations": annotations_between(db, now - TRAINING_WINDOW, now + timedelta(days=366))}
+        finally:
+            db.close()
+
+    def period(self, body):
+        start, end = datetime.fromisoformat(body["start"]), datetime.fromisoformat(body["end"])
+        if start.tzinfo is None or end.tzinfo is None:
+            raise ValueError("times need their time zone")
+        if end <= start:
+            raise ValueError("an annotation must end after it starts")
+        return start.astimezone(UTC), end.astimezone(UTC)
+
+    def annotation_effect(self, request):
+        """What an annotation would change, shown before it is confirmed: the days left for training."""
+        start, end = self.period(request.body or {})
+        now = self.clock()
+        db = self.db()
+        try:
+            before = training_days(db, now - TRAINING_WINDOW, now)
+            after = training_days(db, now - TRAINING_WINDOW, now, without=(start, end))
+        finally:
+            db.close()
+        return {"training_days": before, "training_days_after": after}
+
+    def annotate(self, request):
+        config = self.configured()
+        body = request.body or {}
+        start, end = self.period(body)
+        if body.get("kind") not in ANNOTATIONS:
+            raise ValueError(f"kind must be one of {', '.join(sorted(ANNOTATIONS))}")
+        db = self.db()
+        try:
+            note = str(body.get("note") or "")[:200]
+            annotation_id = add_annotation(
+                db, config, body["kind"], start, end, body.get("sensor") or None, note, "user", self.clock()
+            )
+            self.request_rebuild(db, utc_text(start), utc_text(end), f"annotation {annotation_id}")
+        finally:
+            db.close()
+        return {"annotation": annotation_id}
+
+    def unannotate(self, request):
+        config = self.configured()
+        db = self.db()
+        try:
+            row = db.execute("SELECT start, end FROM annotations WHERE id = ?", (int(request.params["id"]),)).fetchone()
+            if row is None or not remove_annotation(db, config, int(request.params["id"]), self.clock()):
+                raise ApiError(404, "annotation not found")
+            self.request_rebuild(db, row["start"], row["end"], f"annotation {request.params['id']} removed")
+        finally:
+            db.close()
+        return {"removed": True}
+
+    def export(self, request):
+        """Every reading, hourly interval and annotation, as one CSV file (D-40)."""
+        path = self.uploads() / f"export-{secrets.token_hex(8)}.csv"
+        db = self.db()
+        try:
+            export_data(db, path)
+            return Raw(path.read_bytes(), "text/csv; charset=utf-8", f"housemind-{self.clock():%Y%m%d}.csv")
+        finally:
+            db.close()
+            path.unlink(missing_ok=True)
+
+    def delete_everything(self, request):
+        if (request.body or {}).get("confirm") != DELETE_WORD:
+            raise ValueError(f"type {DELETE_WORD} to confirm")
+        db = self.db()
+        try:
+            return {"removed": delete_everything(db)}
+        finally:
+            db.close()
 
     # presence and night (D-41) --------------------------------------------------------------------------------
     def presence_sources(self, request):

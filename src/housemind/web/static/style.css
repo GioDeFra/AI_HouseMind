@@ -58,6 +58,9 @@ label.inline { display: inline-flex; flex-direction: row; align-items: center; g
 .rule > span { min-width: 220px; }
 .rule input[type=number] { width: 5em; }
 .consent { color: var(--warning); }
+.bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 18px; }
+.bars i { display: inline-block; width: 5px; background: var(--accent); }
+p.error { color: var(--error); }
 #csv-mapping { overflow-x: auto; margin: 12px 0; }
 
 @media (max-width: 700px) {

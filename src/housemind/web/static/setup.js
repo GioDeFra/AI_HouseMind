@@ -287,6 +287,11 @@ async function start() {
   try {
     const me = await HM.api('GET', 'api/me');
     $('user').textContent = me.user.name || '';
+    if (!me.user.is_admin) {
+      HM.message('La configurazione è solo per gli amministratori di Home Assistant.', 'error');
+      document.querySelector('footer').hidden = true;
+      return;
+    }
     const view = await HM.api('GET', 'api/setup');
     HM.ha = view.ha;
     HM.kinds = view.kinds;
