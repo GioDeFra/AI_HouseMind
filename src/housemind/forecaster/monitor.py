@@ -17,10 +17,10 @@ from datetime import datetime, timedelta
 import numpy as np
 
 from housemind.common.times import floor, utc_text
-from housemind.forecaster.data import observations, weather_forecasts
-from housemind.forecaster.features import DRIFT_FEATURES, FEATURES, HOUR, rows_for
+from housemind.forecaster.data import KIND, Home, observations
+from housemind.forecaster.features import DRIFT_FEATURES, HOUR, LEVEL_FEATURE, table
 from housemind.forecaster.metrics import psi, scores
-from housemind.forecaster.model import champion, usable
+from housemind.forecaster.model import champion, home_inputs, spec_for, usable
 
 SHADOW_DAYS = 3
 WORSE_DAYS = 3
@@ -114,23 +114,26 @@ def worse_streak(days):
     return len(recent) == WORSE_DAYS and all(m > b for m, b in recent)
 
 
-def recent_rows(db, quantity, tz, now):
+def recent_rows(db, quantity, home, now):
     """Inputs of the last week, every six hours, issued on the hour as the forecasts are."""
-    obs, weather = observations(db, quantity), weather_forecasts(db)
     hour = floor(now, HOUR)
-    return np.vstack([rows_for(hour - k * 6 * HOUR, obs, weather, tz)[0] for k in range(1, 29)])
+    inputs = home_inputs(db, quantity, Home.of(home), hour - timedelta(days=36), hour + 25 * HOUR)
+    issues = np.array([inputs.position(hour - k * 6 * HOUR) for k in range(1, 29)])
+    return table(KIND[quantity], "24h", inputs, issues, training=False)
 
 
-def data_drift(db, quantity, tz, now):
+def data_drift(db, quantity, home, now):
     """PSI of the drift features over the last week; stored, and returned as {feature: psi}."""
     row = champion(db, quantity)
     if row is None or not row["reference"]:
         return {}
     ref = json.loads(row["reference"])
-    recent = recent_rows(db, quantity, tz, now)
+    recent = recent_rows(db, quantity, home, now)
     found = {}
-    for name in DRIFT_FEATURES:
-        value = psi(ref.get(name), recent[:, FEATURES.index(name)])
+    for name in DRIFT_FEATURES[KIND[quantity]]:
+        if name not in recent:
+            continue
+        value = psi(ref.get(name), recent[name])
         if value is not None:
             found[name] = value
     with db:
@@ -141,13 +144,14 @@ def data_drift(db, quantity, tz, now):
     return found
 
 
-def level_change(db, quantity, tz, now):
+def level_change(db, quantity, home, now):
     """Recent typical level over the one seen in training (1 = unchanged), or None if unknown."""
     row = champion(db, quantity)
     if row is None or not row["reference"]:
         return None
-    ref = json.loads(row["reference"]).get("lag_24")
-    recent = recent_rows(db, quantity, tz, now)[:, FEATURES.index("lag_24")]
+    name = LEVEL_FEATURE[KIND[quantity]]
+    ref = json.loads(row["reference"]).get(name)
+    recent = recent_rows(db, quantity, home, now).get(name, np.array([]))
     recent = recent[~np.isnan(recent)]
     if ref is None or recent.size == 0:
         return None
@@ -162,10 +166,10 @@ def suspicious(ratio):
     return ratio is not None and (ratio > SUSPICIOUS_RATIO or ratio < 1 / SUSPICIOUS_RATIO)
 
 
-def retraining_due(db, quantity, drift, now):
-    """Why a new training is due, or None."""
+def retraining_due(db, quantity, drift, now, sources=None):
+    """Why a new training is due, or None. ``sources`` are the data the home has now (D-55)."""
     row = champion(db, quantity)
-    if row is not None and not usable(row):
+    if row is not None and sources is not None and not usable(row, spec_for(quantity, "24h", sources)):
         return "the model was trained with other inputs"
     if row is None:
         last = db.execute("SELECT MAX(trained_at) FROM models WHERE quantity = ?", (quantity,)).fetchone()[0]
