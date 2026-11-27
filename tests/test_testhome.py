@@ -10,7 +10,8 @@ from conftest import HOUSES
 
 from housemind.common.config import load_config
 from housemind.common.settings import Settings
-from housemind.forecaster.features import FEATURES
+from housemind.forecaster.data import weather_arrays
+from housemind.forecaster.features import present
 from housemind.testhome.check import compare_features, compare_series, monitoring_result, recent_result, series_result
 from housemind.testhome.onboarding import OnboardingError, onboard
 from housemind.testhome.replay import (
@@ -206,12 +207,14 @@ def test_model_inputs_are_compared_by_feature_name():
     tz = ZoneInfo("America/New_York")
     expected = series(20)
     issues = [FIRST + 19 * 24 * HOUR]
-    largest = compare_features(dict(expected), expected, {}, tz, issues)
-    assert set(largest) == set(FEATURES) and max(largest.values()) == 0.0
+    weather = weather_arrays([])
+    largest = compare_features(dict(expected), expected, weather, tz, "consumption", issues)
+    names = present("consumption", "24h", {"target", "weather", "irradiance", "outdoor_temperature"})
+    assert set(largest) == set(names) and max(largest.values()) == 0.0
     shifted_hour = dict(expected)
-    shifted_hour[FIRST + 18 * 24 * HOUR] = 2.5  # an hour stored one hour off would change the lags
-    largest = compare_features(shifted_hour, expected, {}, tz, issues)
-    assert largest["lag_24"] > 0 and largest["hour_sin"] == 0.0
+    shifted_hour[FIRST + 18 * 24 * HOUR] = 2.5  # an hour stored one hour off would change the routine
+    largest = compare_features(shifted_hour, expected, weather, tz, "consumption", issues)
+    assert largest["hour_lag_24"] > 0 and largest["hour_sin"] == 0.0
 
 
 def test_home_assistant_must_show_housemind_healthy():

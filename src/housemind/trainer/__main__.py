@@ -17,8 +17,22 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
+from housemind.common.times import floor
+from housemind.forecaster.data import Home, build_inputs, weather_arrays
+from housemind.forecaster.features import HOUR
 from housemind.forecaster.metrics import scores
-from housemind.forecaster.model import PARAMS, ROUNDS, SEARCH_SPACE, clean_params, fit, predict, split_data
+from housemind.forecaster.model import (
+    LOG_SCALE,
+    PARAMS,
+    ROUNDS,
+    SEARCH_SPACE,
+    clean_params,
+    fit_parts,
+    predict_parts,
+    split,
+)
 
 log = logging.getLogger("housemind.trainer")
 STATE = Path(os.environ.get("HOUSEMIND_TRAINER_STATE", Path.home() / ".housemind-trainer"))
@@ -53,28 +67,39 @@ class Server:
 
 
 def unpack(payload):
-    """Observations and weather in the shapes the forecaster's own code reads."""
+    """The home's data as the forecaster's own code reads them: inputs on the hourly grid, and the time."""
     obs = {datetime.fromisoformat(t): kw for t, kw in payload["observations"]}
-    weather = {}
-    for valid, issued, irradiance, temperature, cloud in payload["weather"]:
-        weather.setdefault(datetime.fromisoformat(valid), []).append(
-            (datetime.fromisoformat(issued), irradiance, temperature, cloud)
-        )
-    return obs, weather, ZoneInfo(payload["timezone"]), datetime.fromisoformat(payload["now"])
+    weather = weather_arrays(
+        [(issued, valid, irradiance, temperature) for valid, issued, irradiance, temperature, *_ in payload["weather"]]
+    )
+    home = Home(
+        ZoneInfo(payload["timezone"]), payload.get("latitude"), payload.get("longitude"), payload.get("holidays")
+    )
+    now = datetime.fromisoformat(payload["now"])
+    known = [t for t, v in obs.items() if v is not None]
+    if not known:
+        return None, now
+    inputs = build_inputs(
+        home, {"target": obs}, weather, floor(min(known), HOUR), floor(now, HOUR) + 25 * HOUR, HOUR, 24
+    )
+    return inputs, now
 
 
 def search(payload, minutes=60, trials=None, seed=0):
     """Best hyperparameters on the server's validation days: (params, pinball, trials, pinball of the fixed ones)."""
     import optuna  # only on the PC: the home server never needs it
 
-    obs, weather, tz, now = unpack(payload)
-    data = split_data(obs, weather, tz, now)
+    inputs, now = unpack(payload)
+    data = None if inputs is None else split(inputs, payload["quantity"], "24h", now)
     if data is None:
         return None
-    x_train, y_train, x_valid, y_valid, _, _ = data
+    spec, _, train_rows, valid_rows = data
 
     def score(params, rounds):
-        return scores(y_valid, predict(fit(x_train, y_train, params, rounds), x_valid))["pinball"]
+        model = {"spec": spec, "parts": fit_parts(train_rows, spec, params, rounds), "band": None}
+        q = predict_parts(model, valid_rows)
+        ok = np.isfinite(q[:, 1])
+        return scores(valid_rows["y"][ok], q[ok])["pinball"]
 
     def objective(trial):
         proposed = {}
@@ -82,7 +107,7 @@ def search(payload, minutes=60, trials=None, seed=0):
             if name in ("max_depth", "rounds"):
                 proposed[name] = trial.suggest_int(name, int(low), int(high))
             else:
-                proposed[name] = trial.suggest_float(name, low, high, log=name == "learning_rate")
+                proposed[name] = trial.suggest_float(name, low, high, log=name in LOG_SCALE)
         return score(*clean_params(proposed))
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)

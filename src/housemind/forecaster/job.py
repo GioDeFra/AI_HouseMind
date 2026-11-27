@@ -12,7 +12,6 @@ every hour, so the first model comes as soon as the history is long enough.
 
 import logging
 from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from housemind.common import metrics
 from housemind.common.events import (
@@ -24,9 +23,9 @@ from housemind.common.events import (
 )
 from housemind.common.times import floor
 from housemind.forecaster.baseline import baseline_forecast
-from housemind.forecaster.data import has_data, observations, store_series, store_weather
+from housemind.forecaster.data import Home, has_data, observations, store_series, store_weather
 from housemind.forecaster.features import HOUR
-from housemind.forecaster.model import champion, ever_trained, model_forecast, train, usable
+from housemind.forecaster.model import champion, ever_trained, model_forecast, spec_for, train, usable
 from housemind.forecaster.monitor import (
     BASELINE,
     active_source,
@@ -67,21 +66,22 @@ class Forecaster:
 
     def __call__(self, service):
         now = self.clock()
-        tz = ZoneInfo(service.config.home.timezone)
+        home = Home.of(service.config)
         today, issue = floor(now, DAY), floor(now, HOUR)
         for quantity in self.quantities(service.config):
             if not has_data(service.db, quantity):
                 continue
+            expected = spec_for(quantity, "24h", home.sources())
             if self.last_day.get(quantity) != today:
-                self.daily(service, quantity, tz, now, today)
+                self.daily(service, quantity, home, now, today)
                 self.last_day[quantity], self.last_try[quantity] = today, issue
-            elif self.last_try.get(quantity) != issue and not ever_trained(service.db, quantity):
-                self.retrain(service, quantity, tz, now, "no model yet")
+            elif self.last_try.get(quantity) != issue and not ever_trained(service.db, quantity, expected):
+                self.retrain(service, quantity, home, now, "no model yet")
                 self.last_try[quantity] = issue
-            if self.last_issue.get(quantity) != issue and self.forecast(service, quantity, tz, issue):
+            if self.last_issue.get(quantity) != issue and self.forecast(service, quantity, home, issue):
                 self.last_issue[quantity] = issue
 
-    def daily(self, service, quantity, tz, now, today):
+    def daily(self, service, quantity, home, now, today):
         scored = evaluate_day(service.db, quantity, today - DAY)
         if scored:
             log.info("%s yesterday: %s", quantity, {s: round(v["pinball"], 3) for s, v in scored.items()})
@@ -89,10 +89,10 @@ class Forecaster:
             method = BASELINE if source == BASELINE else "model"
             metrics.FORECAST_PINBALL.labels(quantity, method).set(result["pinball"])
             metrics.FORECAST_COVERAGE.labels(quantity, method).set(result["coverage"])
-        drift = data_drift(service.db, quantity, tz, now)
+        drift = data_drift(service.db, quantity, home, now)
         for feature, value in drift.items():
             metrics.DRIFT_PSI.labels(quantity, feature).set(value)
-        ratio = level_change(service.db, quantity, tz, now)
+        ratio = level_change(service.db, quantity, home, now)
         if ratio is not None:
             metrics.LEVEL_RATIO.labels(quantity).set(ratio)
         if suspicious(ratio):
@@ -112,12 +112,12 @@ class Forecaster:
                 len(service.db.execute("SELECT id FROM training_requests WHERE status = 'pending'").fetchall())
             )
             return
-        reason = retraining_due(service.db, quantity, drift, now)
+        reason = retraining_due(service.db, quantity, drift, now, Home.of(home).sources())
         if reason:
-            self.retrain(service, quantity, tz, now, reason)
+            self.retrain(service, quantity, home, now, reason)
 
-    def retrain(self, service, quantity, tz, now, reason):
-        model_id, report = train(service.db, quantity, tz, now, self.model_dir)
+    def retrain(self, service, quantity, home, now, reason):
+        model_id, report = train(service.db, quantity, home, now, self.model_dir)
         log.info("training (%s): %s", reason, report)
         row = champion(service.db, quantity)
         if model_id is None:
@@ -135,17 +135,17 @@ class Forecaster:
         )
         if not decided or not event.approve:
             return
-        self.retrain(service, event.quantity, ZoneInfo(service.config.home.timezone), now, "approved by the admin")
+        self.retrain(service, event.quantity, Home.of(service.config), now, "approved by the admin")
         row = training_request(service.db, event.quantity, ["approved"])
         with service.db:
             service.db.execute("UPDATE training_requests SET status = 'done' WHERE id = ?", (row["id"],))
 
-    def forecast(self, service, quantity, tz, issue):
+    def forecast(self, service, quantity, home, issue):
         """Forecast from ``issue``; False if the recent data are not there yet, to try again at the next run."""
-        steps = {BASELINE: baseline_forecast(observations(service.db, quantity), issue, tz)}
+        steps = {BASELINE: baseline_forecast(observations(service.db, quantity), issue, home.tz)}
         row = champion(service.db, quantity)
-        if usable(row):
-            steps[model_source(row)] = model_forecast(service.db, quantity, issue, tz)
+        if usable(row, spec_for(quantity, "24h", home.sources())):
+            steps[model_source(row)] = model_forecast(service.db, quantity, issue, home, row=row)
         for source, values in steps.items():
             store_forecast(service.db, quantity, issue, source, values)
         source = active_source(service.db, quantity)
