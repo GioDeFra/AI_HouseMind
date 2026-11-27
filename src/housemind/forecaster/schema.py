@@ -128,4 +128,20 @@ MIGRATIONS = [
         model_id INTEGER
     );
     """,
+    # The 2-hour models and the heat pump (HOUSE-95, D-60): the 15-minute copy of the series, and the daily
+    # calibration of the heat pump's nearly-off hours, computed on the last 30 days.
+    """
+    CREATE TABLE observations_fine (
+        quantity TEXT NOT NULL,
+        start TEXT NOT NULL,
+        kw REAL,
+        PRIMARY KEY (quantity, start)
+    );
+    CREATE TABLE calibrations (
+        model_id INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (model_id, day)
+    );
+    """,
 ]

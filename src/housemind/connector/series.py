@@ -106,3 +106,40 @@ def non_controllable(db, config, resolution, since, until):
         else:
             points.append(Point(point.start, point.kw - sum(parts), point.complete))
     return points
+
+
+def heat_pump_sensors(config):
+    """The power sensors of the heat pump, if the home declares them (D-60)."""
+    declared = {sensor.source: sensor for _, sensor in config.sensors.all()}
+    found = []
+    for device in config.devices:
+        if device.kind == "heat_pump":
+            power = [device.power] if isinstance(device.power, str) else device.power or []
+            found += [declared[p] for p in power]
+    return found
+
+
+def heat_pump(db, config, resolution, since, until):
+    """Power of the heat pump in kW, all its sensors needed. Empty without a sensor of its own."""
+    sensors = heat_pump_sensors(config)
+    if not sensors:
+        return []
+    starts = grid(db, resolution, since, until)
+    return total([sensor_kw(db, s, resolution, since, until) for s in sensors], starts, require_all=True)
+
+
+def indoor(role):
+    """Indoor temperature (°C) or humidity (%), as the mean over each interval; empty without the sensor."""
+
+    def build(db, config, resolution, since, until):
+        sensor = getattr(config.sensors, role)
+        if sensor is None:
+            return []
+        rows = db.execute(
+            "SELECT start, value FROM intervals WHERE sensor = ? AND resolution = ? AND start >= ? AND start < ?"
+            " ORDER BY start",
+            (sensor.source, resolution, since, until),
+        ).fetchall()
+        return [Point(r["start"], r["value"], r["value"] is not None) for r in rows]
+
+    return build

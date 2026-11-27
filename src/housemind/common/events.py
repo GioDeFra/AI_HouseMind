@@ -68,9 +68,10 @@ class SeriesPoint(BaseModel):
 
 
 class SeriesUpdated(Event):
-    """Hourly series of one quantity (consumption, pv), in kW, as the connector rebuilt it."""
+    """Series of one quantity, hourly or every 15 minutes, as the connector rebuilt it: kW for consumption,
+    production and heat pump; °C and % for the indoor temperature and humidity the heat pump model reads."""
 
-    quantity: Literal["consumption", "non_controllable", "pv"]
+    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump", "indoor_temperature", "indoor_humidity"]
     resolution: Literal["15min", "1h"]
     points: list[SeriesPoint]
 
@@ -102,11 +103,16 @@ class ForecastStep(BaseModel):
 
 
 class ForecastsUpdated(Event):
-    """The forecast the planner should use: from the model when it beats the baseline rule, else the rule (D-03)."""
+    """The forecast the planner should use: from the model when it beats the baseline rule, else the rule (D-03).
+
+    Every hour for the next 24 hours; every 15 minutes for the next 2 hours (D-60), from the 2-hour model once
+    there is enough 15-minute history, before that from the 24-hour forecast in use.
+    """
 
     issued_at: datetime
-    quantity: Literal["consumption", "non_controllable", "pv"]
-    method: str  # "baseline" or the model version, e.g. "model-v3"
+    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump"]
+    horizon: Literal["24h", "2h"] = "24h"
+    method: str  # "baseline", "24h" (2 hours taken from the 24-hour forecast) or the model version, e.g. "model-v3"
     steps: list[ForecastStep]
 
 
@@ -126,7 +132,7 @@ class Notification(Event):
 class TrainingDecision(Event):
     """The administrator's answer when a sudden drift held back a training (D-51)."""
 
-    quantity: Literal["consumption", "non_controllable", "pv"]
+    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump"]
     approve: bool
 
 

@@ -1,7 +1,7 @@
 """The forecaster's copy of the data, received with the connector's events (D-29)."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -13,9 +13,11 @@ from housemind.forecaster.features import Inputs
 
 
 def store_series(db, event):
+    """Hourly series in ``observations``, 15-minute ones in ``observations_fine`` (HOUSE-95)."""
+    table_name = "observations" if event.resolution == "1h" else "observations_fine"
     with db:
         db.executemany(
-            "INSERT OR REPLACE INTO observations (quantity, start, kw) VALUES (?, ?, ?)",
+            f"INSERT OR REPLACE INTO {table_name} (quantity, start, kw) VALUES (?, ?, ?)",  # noqa: S608 - one of two names
             [(event.quantity, utc_text(p.start), p.kw) for p in event.points],
         )
 
@@ -49,8 +51,12 @@ def has_data(db, quantity):
 
 
 def observations(db, quantity, step=None):
-    """{start: kW} of every hour received, missing hours included as None."""
-    rows = db.execute("SELECT start, kw FROM observations WHERE quantity = ?", (quantity,)).fetchall()
+    """{start: kW} of every interval received, missing ones included as None: hours, or quarters with a
+    15-minute ``step``."""
+    if step is not None and step < timedelta(hours=1):
+        rows = db.execute("SELECT start, kw FROM observations_fine WHERE quantity = ?", (quantity,)).fetchall()
+    else:
+        rows = db.execute("SELECT start, kw FROM observations WHERE quantity = ?", (quantity,)).fetchall()
     return {datetime.fromisoformat(r["start"]): r["kw"] for r in rows}
 
 
@@ -62,6 +68,7 @@ class Home:
     latitude: float | None = None
     longitude: float | None = None
     country: str | None = None
+    indoor: tuple = ()  # the indoor sensors the home declares, read by the heat pump model
 
     @classmethod
     def of(cls, config_or_tz):
@@ -73,11 +80,13 @@ class Home:
         home = getattr(config_or_tz, "home", None)
         if home is None:
             return cls(config_or_tz)
-        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays)
+        sensors = config_or_tz.sensors
+        indoor = tuple(role for role in EXTRA_SERIES if getattr(sensors, role, None) is not None)
+        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor)
 
     def sources(self, extra=()):
         """The feature sources a forecast of this home has: the same set ``build_inputs`` produces."""
-        found = {"target", "calendar", "weather", "irradiance", "outdoor_temperature", *extra}
+        found = {"target", "calendar", "weather", "irradiance", "outdoor_temperature", *self.indoor, *extra}
         if self.latitude is not None and self.longitude is not None:
             found.add("site")
         if known_country(self.country):

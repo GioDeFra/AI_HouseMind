@@ -39,7 +39,14 @@ def connect(path):
     return db
 
 
-def handler_for(db_path, home, clock, model_dir=None, extra=lambda quantity: {}):
+def series(db, quantity, horizon):
+    """[[start, value], ...] of a quantity: hourly, or every 15 minutes for the 2-hour models."""
+    name = "observations" if horizon == "24h" else "observations_fine"
+    query = f"SELECT start, kw FROM {name} WHERE quantity = ? ORDER BY start"  # noqa: S608 - one of two names
+    return [[r["start"], r["kw"]] for r in db.execute(query, (quantity,))]
+
+
+def handler_for(db_path, home, clock, model_dir=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "HouseMind"
         sys_version = ""
@@ -89,8 +96,7 @@ def handler_for(db_path, home, clock, model_dir=None, extra=lambda quantity: {})
 
         def study(self, db, body):
             try:
-                sources = (extra(body.get("quantity")).get("extra") or {}).keys()
-                model_id = accept(db, body, home, model_dir, clock(), sources)
+                model_id = accept(db, body, home, model_dir, clock())
             except (KeyError, TypeError, ValueError) as e:
                 log.warning("a study was refused: %s", e)
                 return self.reply(400, {"error": str(e)})
@@ -141,12 +147,7 @@ def handler_for(db_path, home, clock, model_dir=None, extra=lambda quantity: {})
                 horizon = query.get("horizon", ["24h"])[0]
                 if quantity not in QUANTITIES or horizon not in HORIZONS:
                     return self.reply(400, {"error": "unknown quantity"})
-                observations = [
-                    [r["start"], r["kw"]]
-                    for r in db.execute(
-                        "SELECT start, kw FROM observations WHERE quantity = ? ORDER BY start", (quantity,)
-                    )
-                ]
+                observations = series(db, quantity, horizon)
                 weather = [
                     [
                         r["valid_at"],
@@ -170,7 +171,7 @@ def handler_for(db_path, home, clock, model_dir=None, extra=lambda quantity: {})
                         "now": utc_text(clock()),
                         "observations": observations,
                         "weather": weather,
-                        **extra(quantity),
+                        "extra": {role: series(db, role, horizon) for role in home.indoor},
                     },
                 )
             finally:

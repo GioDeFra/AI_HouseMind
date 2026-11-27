@@ -129,7 +129,7 @@ def spec_for(quantity, horizon, sources):
         horizon,
         features,
         LEAD_GROUPS[horizon],
-        anchors(kind, sources),
+        anchors(kind, sources, horizon),
         two_stage=kind == "heat_pump",
         daylight=kind == "pv",
     )
@@ -291,6 +291,81 @@ def mixture_quantiles(on_probability, on_quantiles, off_level):
     return result
 
 
+# --- heat pump: the nearly-off hours, calibrated every day on the last 30 days (notebooks/heat_pump, 9b) -------------
+CAL_DAYS, OFF_DAYS, MIN_CAL_ROWS, GUARD_DAYS = 30, 14, 500, 14
+SHIFTS = np.linspace(-0.2, 0.2, 9)
+
+
+def logit(p):
+    p = np.clip(p, 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p))
+
+
+def log_loss(x, outcome, beta, prior):
+    z = np.clip(x.dot(beta), -30, 30)
+    return float(np.sum(np.logaddexp(0, z) - outcome * z) + 0.5 * np.sum((beta - prior) ** 2))
+
+
+def platt(p, outcome):
+    """Logistic regression of the outcome on logit(p), slightly pulled towards no change. Each Newton step is
+    halved until the loss falls, so it cannot diverge; the slope stays positive."""
+    x = np.column_stack([np.ones(len(p)), logit(p)])
+    prior = np.array([0.0, 1.0])
+    beta, loss = prior.copy(), log_loss(x, outcome, prior, prior)
+    for _ in range(50):
+        fitted = 1 / (1 + np.exp(-np.clip(x.dot(beta), -30, 30)))
+        gradient = x.T.dot(fitted - outcome) + (beta - prior)
+        hessian = (x * (fitted * (1 - fitted))[:, None]).T.dot(x) + np.eye(2)
+        step, rate = np.linalg.solve(hessian, gradient), 1.0
+        while rate > 1e-4 and log_loss(x, outcome, beta - rate * step, prior) > loss:
+            rate /= 2
+        if rate <= 1e-4:
+            break
+        beta = beta - rate * step
+        loss = log_loss(x, outcome, beta, prior)
+        if np.abs(rate * step).max() < 1e-6:
+            break
+    return np.clip(beta, [-5.0, 0.2], [5.0, 5.0])
+
+
+def apply_platt(p, beta):
+    return 1 / (1 + np.exp(-np.clip(beta[0] + beta[1] * logit(p), -30, 30)))
+
+
+def calibration(model, rows, recent_off, guard_from):
+    """Per group of leads: Platt coefficients, the shift of the decision and the recent off level (D-60).
+
+    ``rows`` are the forecasts of the last 30 days whose target has ended; ``recent_off`` is the mean of the
+    nearly-off values of the last 14 days (None with too few); a group is calibrated only if that did better
+    than the plain forecast on those days, and also on the days from ``guard_from`` (the guard of the notebook).
+    """
+    plain_model = {**model, "calibration": None}
+    q, extra = predict_parts(plain_model, rows, details=True)
+    found = {}
+    for part in model["parts"]:
+        if part["on_model"] is None:
+            continue
+        past = (rows["lead"] >= part["first"]) & (rows["lead"] <= part["last"]) & np.isfinite(extra["p_on"])
+        outcome = (rows["y"][past] >= ON_KW).astype(float)
+        if past.sum() < MIN_CAL_ROWS or outcome.min() == outcome.max():
+            continue
+        p, on_q, y = extra["p_on"][past], extra["on"][past], rows["y"][past]
+        off = recent_off if recent_off is not None else part["off_level"]
+        beta = platt(p, outcome)
+        calibrated = apply_platt(p, beta)
+        errors = [np.abs(y - mixture_quantiles(np.clip(calibrated + s, 0, 1), on_q, off)[:, 1]).mean() for s in SHIFTS]
+        plain = np.abs(y - q[past, 1]).mean()
+        best = int(np.argmin(errors))
+        if errors[best] >= plain:
+            continue
+        guard = rows["issue"][past] >= guard_from
+        median = mixture_quantiles(np.clip(calibrated + SHIFTS[best], 0, 1), on_q, off)[:, 1]
+        if guard.any() and np.abs(y - median)[guard].mean() >= np.abs(y - q[past, 1])[guard].mean():
+            continue
+        found[str(part["first"])] = {"beta": beta.tolist(), "shift": float(SHIFTS[best]), "off_level": float(off)}
+    return found
+
+
 def predict_parts(model, rows, details=False):
     """P10, P50, P90 in kW for every row (NaN where the model cannot forecast), never crossing, never negative.
 
@@ -322,7 +397,15 @@ def predict_parts(model, rows, details=False):
         if part["on_model"] is not None:
             p = np.asarray(stage_predict(part["on_model"], x), dtype=float)
             extra["p_on"][chosen], extra["on"][chosen], extra["off_level"][chosen] = p, values, part["off_level"]
-            values = np.sort(mixture_quantiles(p, values, part["off_level"]), axis=1)
+            fix = (model.get("calibration") or {}).get(str(part["first"]))
+            if fix:  # the calibrated probability, the recent off level, and the shifted decision for the median
+                calibrated = apply_platt(p, np.array(fix["beta"]))
+                on = values
+                values = np.sort(mixture_quantiles(calibrated, on, fix["off_level"]), axis=1)
+                median = mixture_quantiles(np.clip(calibrated + fix["shift"], 0, 1), on, fix["off_level"])[:, 1]
+                values[:, 1] = np.clip(median, values[:, 0], values[:, 2])
+            else:
+                values = np.sort(mixture_quantiles(p, values, part["off_level"]), axis=1)
         q[chosen] = values
     q = apply_band(model.get("band"), rows, q, spec)
     return (q, extra) if details else q
@@ -493,6 +576,7 @@ def home_inputs(db, quantity, home, start, end, horizon="24h", extra=None):
     """Inputs of ``quantity`` on [start, end): its observations, the weather and what else the home sends."""
     step = timedelta(hours=1) / HORIZONS[horizon]
     series = {"target": observations(db, quantity, step)}
+    series |= {role: observations(db, role, step) for role in home.indoor}
     series |= extra or {}
     leads = 24 * HORIZONS[horizon]
     return build_inputs(home, series, weather_table(db), start, end, step, leads)
@@ -500,7 +584,7 @@ def home_inputs(db, quantity, home, start, end, horizon="24h", extra=None):
 
 def training_data(db, quantity, home, now, horizon="24h", since=None):
     """Training and validation tables, the same on the server and on a PC; None if the data are too few."""
-    obs = observations(db, quantity)
+    obs = observations(db, quantity, timedelta(hours=1) / HORIZONS[horizon])
     seen = sorted(t for t, v in obs.items() if v is not None and t + HOUR <= now)
     if since is not None:
         seen = [t for t in seen if t >= since]
@@ -514,7 +598,7 @@ def split(inputs, quantity, horizon, now):
     spec = spec_for(quantity, horizon, inputs.sources())
     end = floor(now, HOUR)
     cut = end - VALIDATION - 24 * HOUR
-    every = ISSUE_EVERY // inputs.step
+    every = (ISSUE_EVERY if horizon == "24h" else HOUR) // inputs.step  # 2 hours: a forecast every hour
     first = int(timedelta(days=7) / inputs.step)  # a week of history for the routine
     issues = np.arange(first, inputs.position(end - 24 * HOUR), every)
     rows = table(spec.kind, horizon, inputs, issues)
@@ -525,6 +609,27 @@ def split(inputs, quantity, horizon, now):
     if len(train_rows["y"]) < 200 or len(valid_rows["y"]) < 24:
         return None
     return spec, inputs, train_rows, valid_rows
+
+
+def baseline_grid(inputs, rows, spec, days=14, min_values=3):
+    """The baseline rule on any grid: the same time of the last two weeks, read only if ended by the issue."""
+    day = int(timedelta(days=1) / inputs.step)
+    length = HORIZONS[spec.horizon] if spec.kind == "consumption" else 1
+    y = inputs.series["target"]
+    found = []
+    for d in range(1, days + 1):
+        start = rows["target"] - d * day
+        values = np.stack(
+            [np.where(start + k >= 0, y[np.clip(start + k, 0, len(y) - 1)], np.nan) for k in range(length)]
+        )
+        ended = start + length <= rows["issue"]
+        found.append(np.where(ended, values.mean(axis=0), np.nan))
+    found = np.stack(found)
+    enough = np.isfinite(found).sum(axis=0) >= min_values
+    with np.errstate(invalid="ignore"):
+        q = np.nanpercentile(np.where(enough, found, 0.0), [10, 50, 90], axis=0).T
+    q[~enough] = np.nan
+    return q
 
 
 def baseline_on(inputs, rows, tz):
@@ -603,7 +708,7 @@ def train(
     if data is None:
         return None, "not enough data yet"
     spec, inputs, train_rows, valid_rows = data
-    q_base = baseline_on(inputs, valid_rows, home.tz)
+    q_base = baseline_on(inputs, valid_rows, home.tz) if horizon == "24h" else baseline_grid(inputs, valid_rows, spec)
     keep = np.isfinite(q_base[:, 1])
     candidates = [("study" if params else "fixed", params or PARAMS, rounds or ROUNDS)]
     received = latest_received(db, quantity) if params is None else None
@@ -657,11 +762,40 @@ def model_forecast(db, quantity, issue, home, horizon="24h", row=None):
     spec, inputs, rows = forecast_rows(db, quantity, home, issue, horizon)
     if not usable(row, spec):
         return []
-    q = predict_parts(load(row["file"]), rows)
+    model = load(row["file"])
+    found = db.execute("SELECT data FROM calibrations WHERE model_id = ? ORDER BY day DESC LIMIT 1", (row["id"],))
+    calibrated = found.fetchone()
+    if calibrated is not None:
+        model["calibration"] = json.loads(calibrated["data"])
+    q = predict_parts(model, rows)
     if np.isnan(q).any():  # the inputs it needs are missing (a gap in the last days): the rule forecasts instead
         return []
     starts = [inputs.time(t) for t in rows["target"]]
     return [(t, *map(float, values)) for t, values in zip(starts, q, strict=True)]
+
+
+def calibrate(db, quantity, home, now, horizon="24h"):
+    """Today's calibration of the heat pump champion from its last 30 days, stored with the day (D-60)."""
+    row = champion(db, quantity, horizon)
+    home = Home.of(home)
+    end = floor(now, HOUR)
+    inputs = home_inputs(db, quantity, home, end - timedelta(days=CAL_DAYS) - HISTORY, end + 25 * HOUR, horizon)
+    spec = spec_for(quantity, horizon, inputs.sources())
+    if not usable(row, spec) or not spec.two_stage:
+        return None
+    issues = np.arange(inputs.position(end - timedelta(days=CAL_DAYS)), inputs.position(end), int(HOUR / inputs.step))
+    rows = table(spec.kind, horizon, inputs, issues)
+    rows = subset(rows, rows["target"] + 1 <= inputs.position(end))
+    y = inputs.series["target"][inputs.position(end - timedelta(days=OFF_DAYS)) : inputs.position(end)]
+    off = y[np.isfinite(y) & (y < ON_KW)]
+    recent_off = float(off.mean()) if len(off) >= int(timedelta(days=1) / inputs.step) else None
+    found = calibration(load(row["file"]), rows, recent_off, inputs.position(end - timedelta(days=GUARD_DAYS)))
+    with db:
+        db.execute(
+            "INSERT OR REPLACE INTO calibrations (model_id, day, data) VALUES (?, ?, ?)",
+            (row["id"], utc_text(floor(now, timedelta(days=1))), json.dumps(found)),
+        )
+    return found
 
 
 def log_to_mlflow(quantity, version, model_scores, base_scores, path):

@@ -29,7 +29,17 @@ from housemind.common.times import floor
 from housemind.forecaster.baseline import baseline_forecast
 from housemind.forecaster.data import Home, has_data, observations, store_series, store_weather
 from housemind.forecaster.features import HOUR
-from housemind.forecaster.model import PARAMS, champion, ever_trained, load, model_forecast, spec_for, train, usable
+from housemind.forecaster.model import (
+    PARAMS,
+    calibrate,
+    champion,
+    ever_trained,
+    load,
+    model_forecast,
+    spec_for,
+    train,
+    usable,
+)
 from housemind.forecaster.monitor import (
     BASELINE,
     active_source,
@@ -50,6 +60,8 @@ from housemind.forecaster.studies import due_reason, request, settings_of
 
 log = logging.getLogger(__name__)
 DAY = timedelta(days=1)
+QUARTER = timedelta(minutes=15)
+RETRAIN_2H_EVERY = timedelta(days=7)
 
 
 def on_series(service, event):
@@ -67,9 +79,14 @@ class Forecaster:
         self.last_issue = {}
         self.last_day = {}
         self.last_try = {}
+        self.last_quarter = {}
 
     def quantities(self, config):
-        return ["consumption", "pv"] if config.sensors.pv else ["consumption"]
+        """Consumption always, PV with solar panels, the heat pump with a power sensor of its own (D-60)."""
+        found = ["consumption", "pv"] if config.sensors.pv else ["consumption"]
+        if any(d.kind == "heat_pump" and d.power for d in config.devices):
+            found.append("heat_pump")
+        return found
 
     def __call__(self, service):
         now = self.clock()
@@ -87,14 +104,24 @@ class Forecaster:
                 self.last_try[quantity] = issue
             if self.last_issue.get(quantity) != issue and self.forecast(service, quantity, home, issue):
                 self.last_issue[quantity] = issue
+            quarter = floor(now, QUARTER)
+            if self.last_quarter.get(quantity) != quarter and self.forecast_2h(service, quantity, home, quarter):
+                self.last_quarter[quantity] = quarter
 
     def daily(self, service, quantity, home, now, today):
+        home = Home.of(home)
         scored = evaluate_day(service.db, quantity, today - DAY)
         if scored:
             log.info("%s yesterday: %s", quantity, {s: round(v["pinball"], 3) for s, v in scored.items()})
         verdict = judge_challenger(service.db, quantity)
         if verdict:
             log.info("%s: the version from the study is %s", quantity, verdict)
+        self.daily_2h(service, quantity, home, now)
+        if quantity == "heat_pump":
+            for horizon in ("24h", "2h"):
+                found = calibrate(service.db, quantity, home, now, horizon)
+                if found is not None:
+                    log.info("heat pump %s: nearly-off hours calibrated in %d groups of leads", horizon, len(found))
         for source, result in scored.items():
             method = BASELINE if source == BASELINE else "model"
             metrics.FORECAST_PINBALL.labels(quantity, method).set(result["pinball"])
@@ -154,6 +181,56 @@ class Forecaster:
         else:
             outcome = "champion" if row is not None and row["id"] == model_id else "kept_aside"
         metrics.TRAININGS.labels(quantity, outcome).inc()
+
+    def daily_2h(self, service, quantity, home, now):
+        """The 2-hour model: trained once there are four weeks of 15-minute data, then every week (D-60)."""
+        row = champion(service.db, quantity, "2h")
+        expected = spec_for(quantity, "2h", home.sources())
+        last = service.db.execute(
+            "SELECT MAX(trained_at) FROM models WHERE quantity = ? AND horizon = '2h'", (quantity,)
+        ).fetchone()[0]
+        if usable(row, expected) and last and now - datetime.fromisoformat(last) < RETRAIN_2H_EVERY:
+            return
+        model_id, report = train(service.db, quantity, home, now, self.model_dir, horizon="2h")
+        log.info("2-hour training: %s", report)
+        if model_id is not None:
+            metrics.TRAININGS.labels(f"{quantity}-2h", "trained").inc()
+
+    def forecast_2h(self, service, quantity, home, issue):
+        """Every 15 minutes, the next 2 hours: the 2-hour model, or the 24-hour forecast in use until it exists."""
+        row = champion(service.db, quantity, "2h")
+        steps, method = [], "24h"
+        if usable(row, spec_for(quantity, "2h", home.sources())):
+            steps, method = model_forecast(service.db, quantity, issue, home, "2h", row=row), model_source(row)
+        if not steps:
+            method = "24h"
+            found = service.db.execute(
+                "SELECT valid_at, p10, p50, p90 FROM forecasts WHERE quantity = ? AND horizon = '24h' AND source = ?"
+                " AND issued_at = (SELECT MAX(issued_at) FROM forecasts WHERE quantity = ? AND horizon = '24h'"
+                " AND issued_at <= ?) AND valid_at >= ? AND valid_at < ? ORDER BY valid_at",
+                (
+                    quantity,
+                    f"{quantity}:{active_source(service.db, quantity)}",
+                    quantity,
+                    issue.isoformat(),
+                    floor(issue, HOUR).isoformat(),
+                    (issue + 2 * HOUR).isoformat(),
+                ),
+            ).fetchall()
+            steps = [(datetime.fromisoformat(r["valid_at"]), r["p10"], r["p50"], r["p90"]) for r in found]
+        if not steps:
+            return False
+        store_forecast(service.db, quantity, issue, method, steps, horizon="2h")
+        event = ForecastsUpdated(
+            source=service.name,
+            issued_at=issue,
+            quantity=quantity,
+            horizon="2h",
+            method=method,
+            steps=[ForecastStep(valid_at=t, p10=p10, p50=p50, p90=p90) for t, p10, p50, p90 in steps],
+        )
+        service.bus.publish(FORECASTS_UPDATED, event)
+        return True
 
     def on_decision(self, service, event):
         """The administrator approved or refused a training held back by a sudden drift."""

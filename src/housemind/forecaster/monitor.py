@@ -38,13 +38,13 @@ def model_source(row):
     return f"model-v{row['version']}"
 
 
-def store_forecast(db, quantity, issue, source, steps):
+def store_forecast(db, quantity, issue, source, steps, horizon="24h"):
     with db:
         db.executemany(
             "INSERT OR REPLACE INTO forecasts (issued_at, valid_at, quantity, horizon, p10, p50, p90, source)"
-            " VALUES (?, ?, ?, '24h', ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (utc_text(issue), utc_text(t), quantity, p10, p50, p90, f"{quantity}:{source}")
+                (utc_text(issue), utc_text(t), quantity, horizon, p10, p50, p90, f"{quantity}:{source}")
                 for t, p10, p50, p90 in steps
             ],
         )
@@ -54,7 +54,8 @@ def evaluate_day(db, quantity, day_start):
     """Score every source that forecast the 24 hours from ``day_start`` (UTC); return {source: scores}."""
     obs = observations(db, quantity)
     rows = db.execute(
-        "SELECT valid_at, p10, p50, p90, source FROM forecasts WHERE quantity = ? AND valid_at >= ? AND valid_at < ?",
+        "SELECT valid_at, p10, p50, p90, source FROM forecasts WHERE quantity = ? AND horizon = '24h'"
+        " AND valid_at >= ? AND valid_at < ?",
         (quantity, utc_text(day_start), utc_text(day_start + timedelta(days=1))),
     ).fetchall()
     by_source = {}

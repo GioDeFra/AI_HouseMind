@@ -209,10 +209,10 @@ def present(kind, horizon, sources):
     return names
 
 
-def anchors(kind, sources):
-    """Starting points of the residual a home with ``sources`` can use."""
+def anchors(kind, sources, horizon="24h"):
+    """Starting points of the residual a home with ``sources`` can use; the last interval only at 15 minutes."""
     found = {"pv": PV_ANCHORS, "heat_pump": HEAT_PUMP_ANCHORS}.get(kind, {})
-    return [name for name, needs in found.items() if needs <= set(sources)]
+    return [n for n, needs in found.items() if needs <= set(sources) and (n != "last" or horizon == "2h")]
 
 
 def signature(kind, horizon, names):

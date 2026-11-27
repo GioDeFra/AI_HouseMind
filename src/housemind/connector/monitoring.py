@@ -50,7 +50,8 @@ class Monitor:
         self.health[event.source] = event
 
     def on_forecast(self, service, event):
-        self.methods[event.quantity] = event.method
+        if event.horizon == "24h":  # the sensor shows what the day's plan uses
+            self.methods[event.quantity] = event.method
 
     def on_plan(self, service, event):
         self.plan = event
