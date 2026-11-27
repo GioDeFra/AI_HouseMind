@@ -1,0 +1,34 @@
+# The trainer on a PC of the home (HOUSE-94, docs/trainer.md). From the repository root, on the PC:
+#   HOUSEMIND_SERVER=http://<home server>:8765 HOUSEMIND_CODE=<six digits> \
+#     docker compose -f deploy/trainer.compose.yaml up -d --build
+#   docker compose -f deploy/trainer.compose.yaml logs -f trainer
+# The code is needed only the first time: the token it gives is kept in the "trainer" volume.
+services:
+  trainer:
+    build:
+      context: ..
+      dockerfile: deploy/trainer/Dockerfile
+    image: housemind-trainer
+    environment:
+      HOUSEMIND_SERVER: ${HOUSEMIND_SERVER:?address of the home server, e.g. http://192.168.1.20:8765}
+      HOUSEMIND_CODE: ${HOUSEMIND_CODE:-}
+      HOUSEMIND_TRAINER_AT: ${HOUSEMIND_TRAINER_AT:-01:30}  # the nightly check, in the PC's time zone
+      HOUSEMIND_TRAINER_HOURS: ${HOUSEMIND_TRAINER_HOURS:-5}  # most hours of work in one night
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - trainer:/state
+    # starts again with the PC and after a crash, but not if the user stopped it
+    restart: unless-stopped
+    # low priority and bounded: the PC stays usable while a study runs
+    cpu_shares: 256
+    cpus: ${HOUSEMIND_TRAINER_CPUS:-2}
+    mem_limit: ${HOUSEMIND_TRAINER_MEMORY:-4g}
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  trainer:
