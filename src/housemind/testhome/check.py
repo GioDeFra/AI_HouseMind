@@ -21,14 +21,13 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from housemind.common.times import floor, utc_text
 from housemind.connector.series import consumption, production
-from housemind.forecaster.data import observations, weather_forecasts
-from housemind.forecaster.features import FEATURES, HOUR, rows_for
+from housemind.forecaster.data import KIND, Home, build_inputs, observations, weather_table
+from housemind.forecaster.features import HOUR, present, table
 
 log = logging.getLogger(__name__)
 
@@ -84,20 +83,30 @@ def connector_series(db, config, quantity, start, end):
     return {datetime.fromisoformat(p.start): p.kw for p in points}
 
 
-def compare_features(obs_found, obs_expected, weather, tz, issues):
-    """{feature: largest difference} between the inputs computed on the two series (NaN equals NaN)."""
-    largest = dict.fromkeys(FEATURES, 0.0)
-    for issue in issues:
-        a, _ = rows_for(issue, obs_found, weather, tz)
-        b, _ = rows_for(issue, obs_expected, weather, tz)
-        for k, name in enumerate(FEATURES):
-            x, y = a[:, k], b[:, k]
-            if not np.array_equal(np.isnan(x), np.isnan(y)):
-                largest[name] = math.inf
-                continue
-            both = ~np.isnan(x)
-            if both.any():
-                largest[name] = max(largest[name], float(np.max(np.abs(x[both] - y[both]))))
+def feature_table(obs, weather, home, quantity, issues):
+    start, end = min(issues) - timedelta(days=35), max(issues) + 25 * HOUR
+    inputs = build_inputs(home, {"target": obs}, weather, start, end, HOUR, 24)
+    return table(KIND[quantity], "24h", inputs, np.array([inputs.position(t) for t in issues]), training=False)
+
+
+def compare_features(obs_found, obs_expected, weather, home, quantity, issues):
+    """{feature: largest difference} between the inputs computed on the two series (NaN equals NaN).
+
+    The features are compared by name, whatever the module computes for this home (D-55).
+    """
+    home = Home.of(home)
+    names = present(KIND[quantity], "24h", home.sources())
+    largest = dict.fromkeys(names, 0.0)
+    a = feature_table(obs_found, weather, home, quantity, issues)
+    b = feature_table(obs_expected, weather, home, quantity, issues)
+    for name in names:
+        x, y = a[name], b[name]
+        if not np.array_equal(np.isnan(x), np.isnan(y)):
+            largest[name] = math.inf
+            continue
+        both = ~np.isnan(x)
+        if both.any():
+            largest[name] = max(largest[name], float(np.max(np.abs(x[both] - y[both]))))
     return largest
 
 
@@ -140,7 +149,6 @@ def recent_result(name, latest, now):
 
 def check_once(settings, config, dataset, replay_state, states, now):
     """Every check, once; ``dataset`` is {quantity: {start: kW}} in the dataset's own time."""
-    tz = ZoneInfo(config.home.timezone)
     shift = timedelta(hours=replay_state["shift_hours"])
     history_until = datetime.fromisoformat(replay_state["history_until"])
     since = max(floor(now - timedelta(days=settings.history_days), HOUR), min(dataset["consumption"]) + shift)
@@ -151,7 +159,7 @@ def check_once(settings, config, dataset, replay_state, states, now):
     live = connector.execute("SELECT MAX(ts) FROM readings WHERE source = 'ha_statistics_5min'").fetchone()[0]
     results.append(Result("live readings", live is not None, f"latest 5-minute statistic {live}"))
     quantities = ["consumption", "pv"] if config.sensors.pv else ["consumption"]
-    weather = weather_forecasts(forecaster)
+    weather = weather_table(forecaster)
     issues = [history_until - k * 6 * HOUR for k in range(FEATURE_DAYS * 4)]
     for quantity in quantities:
         expected = shifted(dataset[quantity], shift)
@@ -159,10 +167,10 @@ def check_once(settings, config, dataset, replay_state, states, now):
         results.append(series_result(f"{quantity}: connector series", found, expected, since, history_until))
         copy = observations(forecaster, quantity)
         results.append(series_result(f"{quantity}: forecaster copy", copy, expected, since, history_until))
-        largest = compare_features(copy, expected, weather, tz, issues)
+        largest = compare_features(copy, expected, weather, config, quantity, issues)
         worst = max(largest, key=largest.get)
         ok = largest[worst] <= FEATURE_TOLERANCE
-        detail = f"{len(FEATURES)} features at {len(issues)} issue times, largest difference {largest[worst]:.1e}"
+        detail = f"{len(largest)} features at {len(issues)} issue times, largest difference {largest[worst]:.1e}"
         results.append(Result(f"{quantity}: model inputs", ok, detail if ok else f"{detail} ({worst})"))
         latest = forecaster.execute("SELECT MAX(issued_at) FROM forecasts WHERE quantity = ?", (quantity,))
         results.append(recent_result(f"{quantity}: forecasts", latest.fetchone()[0], now))

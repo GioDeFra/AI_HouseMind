@@ -115,6 +115,8 @@ class Planner:
             self.plan(service, self.issued_at, reason="rules")
 
     def on_forecast(self, service, event):
+        if event.horizon != "24h" or event.quantity not in ("consumption", "pv"):
+            return  # the 2-hour and heat pump forecasts are for the full optimizer (M6)
         self.forecasts[event.quantity] = event
         needed = ["consumption", "pv"] if service.config.sensors.pv else ["consumption"]
         issues = {self.forecasts[q].issued_at for q in needed if q in self.forecasts}

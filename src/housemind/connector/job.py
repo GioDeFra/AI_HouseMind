@@ -4,7 +4,8 @@
 2. Rebuild the intervals that may have changed and that have ended (T3).
 3. Announce on MQTT up to when the readings are ready, so the forecaster can start.
 4. Rebuild and send again the periods a change from the pages touched (a CSV import, D-31, D-40).
-5. Once an hour, store a new weather forecast.
+5. Once an hour, store a new weather forecast; for the history from before the installation, ask the archive
+   of past forecasts, a month at a time (D-62).
 
 Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
 reported in the service health.
@@ -15,42 +16,67 @@ from datetime import UTC, datetime, timedelta
 
 from housemind.common import metrics
 from housemind.common.events import (
+    PERIODS_CHANGED,
     READINGS_READY,
     SERIES_UPDATED,
     WEATHER_UPDATED,
+    Period,
+    PeriodsChanged,
     ReadingsReady,
     SeriesPoint,
     SeriesUpdated,
     WeatherHour,
     WeatherUpdated,
 )
+from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
-from housemind.connector.privacy import apply_retention
-from housemind.connector.series import consumption, production
+from housemind.connector.privacy import RETENTION, apply_retention
+from housemind.connector.series import consumption, heat_pump, indoor, production
 from housemind.connector.sync import sync_readings
-from housemind.connector.weather import fetch_forecast, forecast_rows, last_issued, store_forecast
+from housemind.connector.weather import (
+    ARCHIVE_DAYS,
+    archive_days_missing,
+    archive_rows,
+    fetch_archive,
+    fetch_forecast,
+    forecast_rows,
+    last_issued,
+    store_archive,
+    store_forecast,
+)
 
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 CHUNK = timedelta(days=7)  # keeps each message small, even when a year of history is sent the first time
-SERIES = {"consumption": consumption, "pv": production}
+# What the forecaster keeps a copy of: the quantities it forecasts and the indoor data the heat pump reads (D-60)
+SERIES = {
+    "consumption": consumption,
+    "pv": production,
+    "heat_pump": heat_pump,
+    "indoor_temperature": indoor("indoor_temperature"),
+    "indoor_humidity": indoor("indoor_humidity"),
+}
+FINE = timedelta(minutes=15)
 
 
 class Connector:
-    def __init__(self, settings, home_assistant=None, weather=fetch_forecast, clock=None):
+    def __init__(self, settings, home_assistant=None, weather=fetch_forecast, clock=None, archive=fetch_archive):
         self.settings = settings
         self.home_assistant = home_assistant or (lambda: HomeAssistant(settings.ha_url, settings.ha_token))
         self.weather = weather
+        self.archive = archive
         self.clock = clock or (lambda: datetime.now(UTC))
         self.retention_day = None
         self.monitor = Monitor(settings)
+        self.sent_periods = None
 
     def __call__(self, service):
         now = self.clock()
         errors = []
-        for step in (self.readings, self.rebuilds, self.forecast, self.retention, self.monitoring):
+        steps = (self.readings, self.rebuilds, self.forecast, self.past_weather, self.periods, self.retention)
+        for step in (*steps, self.monitoring):
             try:
                 step(service, now)
             except Exception as e:
@@ -92,22 +118,36 @@ class Connector:
                 service.db.execute("DELETE FROM rebuilds WHERE id = ?", (row["id"],))
             log.info("rebuilt %s … %s after %s", row["start"], row["end"], row["reason"])
 
-    def publish_series(self, service, since, until):
-        """Send the hourly series by role to whoever needs them (the forecaster keeps its own copy)."""
+    def publish_series(self, service, since, until, now=None):
+        """Send the series by role to whoever needs them (the forecaster keeps its own copy): hourly, and every
+        15 minutes for the 2-hour models (D-60), as far as the 15-minute intervals are kept (90 days)."""
+        now = now or self.clock()
         start = since
         while start < until:
             end = min(start + CHUNK, until)
-            for quantity, build in SERIES.items():
-                points = build(service.db, service.config, "1h", start.isoformat(), end.isoformat())
-                if points:
-                    event = SeriesUpdated(
-                        source=service.name,
-                        quantity=quantity,
-                        resolution="1h",
-                        points=[SeriesPoint(start=p.start, kw=p.kw) for p in points],
-                    )
-                    service.bus.publish(SERIES_UPDATED, event)
+            for resolution, last in (("1h", end), ("15min", min(floor(now, FINE), end + HOUR))):
+                if resolution == "15min" and start < now - RETENTION:
+                    continue
+                for quantity, build in SERIES.items():
+                    points = build(service.db, service.config, resolution, start.isoformat(), last.isoformat())
+                    if points:
+                        event = SeriesUpdated(
+                            source=service.name,
+                            quantity=quantity,
+                            resolution=resolution,
+                            points=[SeriesPoint(start=p.start, kw=p.kw) for p in points],
+                        )
+                        service.bus.publish(SERIES_UPDATED, event)
             start = end
+
+    def periods(self, service, now):
+        """Tell the forecaster the exceptional days and the changes in the home, when they change (D-61)."""
+        found = periods(service.db)
+        if found == self.sent_periods:
+            return
+        event = PeriodsChanged(source=service.name, periods=[Period(**p) for p in found])
+        service.bus.publish(PERIODS_CHANGED, event, retain=True)
+        self.sent_periods = found
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""
@@ -136,3 +176,26 @@ class Connector:
             for _, valid, irr, temp, cloud, hum in rows
         ]
         service.bus.publish(WEATHER_UPDATED, WeatherUpdated(source=service.name, issued_at=issued_at, hours=hours))
+
+    def past_weather(self, service, now):
+        """Past forecasts for the days of history before the first live forecast, one month per run (D-62)."""
+        days = archive_days_missing(service.db, now)[:ARCHIVE_DAYS]
+        if not days:
+            return
+        home = service.config.home
+        rows = archive_rows(self.archive(home.latitude, home.longitude, days[0], days[-1]))
+        log.info("weather archive %s … %s: %d forecasts", days[0], days[-1], store_archive(service.db, rows, days, now))
+        hours = [
+            WeatherHour(
+                valid_at=valid,
+                issued_at=issued,
+                irradiance_w_m2=irr,
+                temperature_c=temp,
+                cloud_cover=cloud,
+                humidity=hum,
+            )
+            for issued, valid, irr, temp, cloud, hum in rows
+        ]
+        if hours:
+            event = WeatherUpdated(source=service.name, issued_at=now, hours=hours, archive=True)
+            service.bus.publish(WEATHER_UPDATED, event)

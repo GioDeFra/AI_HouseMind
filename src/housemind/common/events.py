@@ -21,6 +21,7 @@ NOTIFICATIONS_SEND = f"{PREFIX}/notifications/send"
 SERIES_UPDATED = f"{PREFIX}/series/updated"
 WEATHER_UPDATED = f"{PREFIX}/weather/updated"
 TRAINING_DECISION = f"{PREFIX}/training/decision"
+PERIODS_CHANGED = f"{PREFIX}/periods/changed"
 
 
 def health_topic(service):
@@ -68,9 +69,10 @@ class SeriesPoint(BaseModel):
 
 
 class SeriesUpdated(Event):
-    """Hourly series of one quantity (consumption, pv), in kW, as the connector rebuilt it."""
+    """Series of one quantity, hourly or every 15 minutes, as the connector rebuilt it: kW for consumption,
+    production and heat pump; °C and % for the indoor temperature and humidity the heat pump model reads."""
 
-    quantity: Literal["consumption", "non_controllable", "pv"]
+    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump", "indoor_temperature", "indoor_humidity"]
     resolution: Literal["15min", "1h"]
     points: list[SeriesPoint]
 
@@ -79,6 +81,7 @@ class WeatherHour(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     valid_at: datetime
+    issued_at: datetime | None = None  # only for the archive, where every hour has its own issue time
     irradiance_w_m2: float | None = None
     temperature_c: float | None = None
     cloud_cover: float | None = None
@@ -88,6 +91,7 @@ class WeatherHour(BaseModel):
 class WeatherUpdated(Event):
     issued_at: datetime
     hours: list[WeatherHour]
+    archive: bool = False  # past forecasts from the Open-Meteo archive, for the history before HouseMind (D-62)
 
 
 class ForecastStep(BaseModel):
@@ -100,11 +104,16 @@ class ForecastStep(BaseModel):
 
 
 class ForecastsUpdated(Event):
-    """The forecast the planner should use: from the model when it beats the baseline rule, else the rule (D-03)."""
+    """The forecast the planner should use: from the model when it beats the baseline rule, else the rule (D-03).
+
+    Every hour for the next 24 hours; every 15 minutes for the next 2 hours (D-60), from the 2-hour model once
+    there is enough 15-minute history, before that from the 24-hour forecast in use.
+    """
 
     issued_at: datetime
-    quantity: Literal["consumption", "non_controllable", "pv"]
-    method: str  # "baseline" or the model version, e.g. "model-v3"
+    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump"]
+    horizon: Literal["24h", "2h"] = "24h"
+    method: str  # "baseline", "24h" (2 hours taken from the 24-hour forecast) or the model version, e.g. "model-v3"
     steps: list[ForecastStep]
 
 
@@ -122,10 +131,27 @@ class Notification(Event):
 
 
 class TrainingDecision(Event):
-    """The administrator's answer when a sudden drift held back a training (D-51)."""
+    """The administrator's answer when a sudden drift held back a training (D-51), or to the question "has
+    something changed at home since day X?" (``kind`` "change", D-61): yes is ``approve``."""
 
-    quantity: Literal["consumption", "non_controllable", "pv"]
+    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump"]
     approve: bool
+    kind: Literal["level", "change"] = "level"
+
+
+class Period(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["exceptional", "change"]
+    quantity: str | None = None
+    start: datetime
+    end: datetime
+
+
+class PeriodsChanged(Event):
+    """Every exceptional period and change in the home, from the annotations (D-61). Published retained."""
+
+    periods: list[Period]
 
 
 class RulesChanged(Event):

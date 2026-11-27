@@ -17,6 +17,12 @@ from housemind.connector.schema import MIGRATIONS
 from housemind.connector.weather import forecast_rows, forecast_url
 
 T0 = datetime(2026, 3, 1, 10, tzinfo=UTC)
+
+
+def no_archive(latitude, longitude, first_day, last_day):
+    return {"hourly": {"time": []}}  # the tests never ask the real archive of past forecasts
+
+
 NOW = datetime(2026, 3, 11, 10, 2, tzinfo=UTC)
 
 
@@ -153,7 +159,9 @@ def test_a_run_reads_builds_announces_and_stores_the_weather(db, config, tmp_pat
         weather_calls.append((lat, lon))
         return weather_payload(datetime(2026, 3, 11, 10, tzinfo=UTC))
 
-    job = Connector(svc.settings, home_assistant=FakeHomeAssistant, weather=weather, clock=lambda: NOW)
+    job = Connector(
+        svc.settings, home_assistant=FakeHomeAssistant, weather=weather, clock=lambda: NOW, archive=no_archive
+    )
     job.monitor.opener = RecordingHttp()
     job(svc)
 
@@ -167,10 +175,11 @@ def test_a_run_reads_builds_announces_and_stores_the_weather(db, config, tmp_pat
     assert weather_calls == [(41.9, 12.5)]
     # the series travel to the forecaster inside the events, a week at a time
     series = [p for topic, p in svc.bus.sent if topic == "housemind/series/updated"]
-    assert {p["quantity"] for p in series} == {"consumption", "pv"}
+    # what the forecasts read: consumption, production and the indoor temperature the heat pump model reads
+    assert {p["quantity"] for p in series} == {"consumption", "pv", "indoor_temperature"}
     # no inverter readings in this fake home: the solar series is sent as missing, never as zero (Q1)
     assert all(pt["kw"] is None for p in series if p["quantity"] == "pv" for pt in p["points"])
-    last = [p for p in series if p["quantity"] == "consumption"][-1]["points"][-1]
+    last = [p for p in series if p["quantity"] == "consumption" and p["resolution"] == "1h"][-1]["points"][-1]
     assert (last["start"], last["kw"]) == ("2026-03-11T09:00:00Z", 0.75)
     weather = [p for topic, p in svc.bus.sent if topic == "housemind/weather/updated"]
     assert len(weather) == 1 and len(weather[0]["hours"]) == 3
@@ -183,7 +192,7 @@ def test_a_run_reads_builds_announces_and_stores_the_weather(db, config, tmp_pat
 @pytest.mark.requirement("RNF-04")
 def test_without_home_assistant_the_weather_still_runs(db, config, tmp_path):
     svc = service(db, config, tmp_path)
-    job = Connector(svc.settings, weather=lambda lat, lon: weather_payload(NOW), clock=lambda: NOW)
+    job = Connector(svc.settings, weather=lambda lat, lon: weather_payload(NOW), clock=lambda: NOW, archive=no_archive)
     with pytest.raises(RuntimeError, match="Home Assistant is not configured"):
         job(svc)
     assert db.execute("SELECT COUNT(*) FROM weather").fetchone()[0] == 3
@@ -196,7 +205,9 @@ def test_without_internet_the_readings_still_arrive(db, config, tmp_path):
     def offline(lat, lon):
         raise OSError("network is unreachable")
 
-    job = Connector(svc.settings, home_assistant=FakeHomeAssistant, weather=offline, clock=lambda: NOW)
+    job = Connector(
+        svc.settings, home_assistant=FakeHomeAssistant, weather=offline, clock=lambda: NOW, archive=no_archive
+    )
     job.monitor.opener = RecordingHttp()
     with pytest.raises(RuntimeError, match="forecast"):
         job(svc)

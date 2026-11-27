@@ -8,10 +8,15 @@ from datetime import timedelta
 
 import numpy as np
 
-from housemind.forecaster.features import HOUR, LEADS, known
-
+HOUR = timedelta(hours=1)
+LEADS = 24
 DAYS = 14
 MIN_VALUES = 3
+
+
+def known(obs, start, issue):
+    """Value of the hour starting at ``start`` if it had ended by ``issue``, else None (T3)."""
+    return obs.get(start) if start + HOUR <= issue else None
 
 
 def baseline_forecast(obs, issue, tz):

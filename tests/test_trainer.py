@@ -2,20 +2,25 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from urllib.error import HTTPError
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 import pytest
+import yaml
+from conftest import ROOT
 from synthetic import START, home
 from test_forecaster import receive
+
+from housemind.forecaster.status_api import StatusApi
 
 from housemind.common.store import open_store
 from housemind.forecaster.model import ROUNDS, SEARCH_SPACE, clean_params, train
 from housemind.forecaster.pairing import MAX_ATTEMPTS, digest, new_code, pair
 from housemind.forecaster.schema import MIGRATIONS
 from housemind.forecaster.trainer_api import serve
-from housemind.trainer.__main__ import Server, search
+from housemind.trainer.__main__ import Server, daemon, next_night, run_due
 
 TZ = ZoneInfo("Europe/Rome")
 NOW = START + timedelta(days=70)
@@ -89,12 +94,11 @@ def test_the_api_answers_only_to_a_paired_pc(db, api):
     assert bad.value.code == 400
 
 
-def test_the_pc_search_is_used_only_if_it_does_better(db, api, tmp_path):
+def test_hyperparameters_from_a_pc_are_used_only_if_they_do_better(db, api, tmp_path):
     server = Server(api)
     server.pair(new_code(db, NOW), "studio")
-    params, pinball, trials, fixed = search(server.data("consumption"), trials=4)
-    assert trials == 4 and pinball > 0 and fixed > 0
-    server.send("consumption", params, pinball, trials)
+    params = {"max_depth": 4, "learning_rate": 0.1, "min_child_weight": 20, "rounds": 150}
+    server.send("consumption", params, 0.1, 12)
     stored = db.execute("SELECT params FROM hyperparameters").fetchone()
     assert set(json.loads(stored["params"])) <= set(SEARCH_SPACE)
     train(db, "consumption", TZ, NOW, tmp_path / "models")
@@ -119,3 +123,104 @@ def test_datetime_round_trip_of_the_data(db, api):
     server.pair(new_code(db, NOW), "studio")
     data = server.data("consumption")
     assert datetime.fromisoformat(data["now"]) == NOW.astimezone(UTC)
+
+
+# --- the trainer in the background on a PC (HOUSE-94) ------------------------------------------------------------
+
+
+class FakeServer:
+    """The home server as the PC sees it: due studies, their data, what was sent."""
+
+    def __init__(self, studies, payload):
+        self.studies, self.payload, self.downloads, self.sent = studies, payload, 0, []
+
+    def due(self):
+        return self.studies
+
+    def data(self, quantity, horizon="24h"):
+        self.downloads += 1
+        return self.payload
+
+    def send_study(self, study_id, result):
+        self.sent.append(study_id)
+        self.studies = [s for s in self.studies if s["id"] != study_id]
+
+
+def test_the_next_night_is_today_or_tomorrow():
+    assert next_night(datetime(2026, 3, 1, 0, 10), "01:30") == datetime(2026, 3, 1, 1, 30)
+    assert next_night(datetime(2026, 3, 1, 1, 30), "01:30") == datetime(2026, 3, 2, 1, 30)
+    assert next_night(datetime(2026, 3, 1, 23, 0), "01:30") == datetime(2026, 3, 2, 1, 30)
+
+
+def test_an_interrupted_study_starts_again_from_the_same_data_and_then_forgets_them(tmp_path, monkeypatch):
+    calls = []
+
+    def stopped(payload, folder, minutes, trials, seed):
+        calls.append(payload)
+        if len(calls) == 1:
+            raise KeyboardInterrupt  # the PC is switched off in the middle of the study
+        (folder / "report-consumption-24h.json").write_text("{}")
+        return {
+            "model": {},
+            "report": {
+                "cv": {"model": {"pinball": 0.1}, "baseline": None},
+                "window": "all",
+                "tuning": {"chosen": "fixed"},
+            },
+            "reference": {},
+            "settings": {},
+        }
+
+    monkeypatch.setattr("housemind.trainer.__main__.run_study", stopped)
+    server = FakeServer([{"id": 7, "quantity": "consumption", "horizon": "24h", "reason": "first study"}], {"n": 1})
+    with pytest.raises(KeyboardInterrupt):
+        run_due(server, tmp_path, minutes=1)
+    assert json.loads((tmp_path / "studies" / "7" / "data.json").read_text()) == {"n": 1}
+    server.payload = {"n": 2}  # the next night the server has one more day: the study goes on with its own data
+    assert run_due(server, tmp_path, minutes=1) == 1
+    assert server.downloads == 1 and calls[1] == {"n": 1} and server.sent == [7]
+    assert not (tmp_path / "studies" / "7").exists()  # data and trials deleted once sent
+    assert (tmp_path / "reports" / "7-report-consumption-24h.json").exists()
+
+
+def test_the_data_of_a_study_the_server_dropped_are_deleted(tmp_path):
+    (tmp_path / "studies" / "3").mkdir(parents=True)
+    (tmp_path / "studies" / "3" / "data.json").write_text("{}")
+    assert run_due(FakeServer([], {}), tmp_path, minutes=1) == 0
+    assert not (tmp_path / "studies" / "3").exists()
+
+
+def test_the_daemon_asks_every_night_and_survives_a_server_that_is_off(tmp_path):
+    class Off(FakeServer):
+        def due(self):
+            if not self.sent and self.downloads == 0 and not hasattr(self, "tried"):
+                self.tried = True
+                raise URLError("connection refused")
+            return []
+
+    slept = []
+    now = datetime(2026, 3, 1, 22, 0)
+    args = SimpleNamespace(minutes=1, trials=1, hours=5, at="01:30")
+    daemon(Off([], {}), tmp_path, args, clock=lambda: now, sleep=slept.append, nights=2)
+    assert slept == [3.5 * 3600]  # one night failed, the next one asked again
+
+
+def test_the_trainer_runs_in_the_background_with_limits():
+    compose = yaml.safe_load((ROOT / "deploy" / "trainer.compose.yaml").read_text())
+    trainer = compose["services"]["trainer"]
+    assert trainer["restart"] == "unless-stopped" and trainer["cpu_shares"] < 1024
+    assert "mem_limit" in trainer and "cpus" in trainer and trainer["read_only"]
+    dockerfile = (ROOT / "deploy" / "trainer" / "Dockerfile").read_text()
+    assert '".[trainer]"' in dockerfile and "USER housemind" in dockerfile and "--daemon" in dockerfile
+
+
+def test_the_control_page_says_when_no_pc_is_studying(db, tmp_path):
+    settings = SimpleNamespace(database=lambda name: str(tmp_path / "forecaster.sqlite"))
+    with db:
+        db.execute(
+            "INSERT INTO studies (quantity, reason, requested_at) VALUES ('consumption', 'first study', ?)",
+            ((NOW - timedelta(days=20)).isoformat(),),
+        )
+    status = StatusApi(settings, ["consumption"], clock=lambda: NOW).status(None)
+    assert status["studies"]["waiting_for_pc"] and status["studies"]["pcs"] == []
+    assert status["studies"]["due"][0]["reason"] == "first study"

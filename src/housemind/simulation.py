@@ -14,15 +14,16 @@ import csv
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from housemind.common.config import load_config
-from housemind.forecaster.baseline import baseline_forecast
-from housemind.forecaster.features import HOUR, LEADS, dataset, rows_for
+from housemind.common.times import floor
+from housemind.forecaster.baseline import LEADS, baseline_forecast
+from housemind.forecaster.data import Home, build_inputs, weather_from_dict
+from housemind.forecaster.features import HOUR, table
 from housemind.forecaster.metrics import pinball
-from housemind.forecaster.model import fit, predict
+from housemind.forecaster.model import ISSUE_EVERY, fit_parts, predict_parts, spec_for
 from housemind.planner.battery import EFFICIENCY, RESERVE, plan_battery
 from housemind.planner.job import battery_of
 from housemind.planner.tariff import buy_price
@@ -47,19 +48,27 @@ class Result:
 
 
 class Forecasts:
-    """The 24-hour forecasts of one quantity at each hour, by method, from the data known so far."""
+    """The 24-hour forecasts of one quantity at each hour, by method, from the data known so far.
 
-    def __init__(self, method, obs, tz, train_until, weather=None):
-        self.method, self.obs, self.tz, self.weather = method, obs, tz, weather or {}
+    The model is the one the forecaster trains (same features, same parts), trained once on the data before
+    ``train_until``. The inputs of every hour are computed on the whole series: they read only what has ended
+    by their issue time (T3, checked in the tests).
+    """
+
+    def __init__(self, method, quantity, obs, home, train_until, weather=None):
+        self.method, self.obs, self.home = method, obs, home
         self.model = None
         if method == "model":
-            first = min(obs) + timedelta(days=7)
-            issues = [first + k * 3 * HOUR for k in range(int((train_until - first) / (3 * HOUR)))]
-            x, y, _ = dataset(self.known(train_until), self.weather, tz, issues)
-            self.model = fit(x, y)
-
-    def known(self, now):
-        return {t: v for t, v in self.obs.items() if t + HOUR <= now}
+            first = floor(min(obs), HOUR)
+            self.inputs = build_inputs(
+                home, {"target": obs}, weather_from_dict(weather or {}), first, max(obs) + 25 * HOUR, HOUR, 24
+            )
+            spec = spec_for(quantity, "24h", self.inputs.sources())
+            every = ISSUE_EVERY // HOUR
+            issues = np.arange(7 * 24, self.inputs.position(train_until) - 24, every)
+            rows = table(spec.kind, "24h", self.inputs, issues)
+            known = {c: v[rows["target"] + 1 <= self.inputs.position(train_until)] for c, v in rows.items()}
+            self.model = {"spec": spec, "parts": fit_parts(known, spec), "band": None}
 
     def __call__(self, issue):
         """(p10, p50, p90) per hour from ``issue``; None where there is no forecast."""
@@ -67,20 +76,23 @@ class Forecasts:
         if self.method == "perfect":
             return [(v, v, v) if (v := self.obs.get(t)) is not None else None for t in starts]
         if self.method == "baseline":
-            found = {t: (p10, p50, p90) for t, p10, p50, p90 in baseline_forecast(self.obs, issue, self.tz)}
+            found = {t: (p10, p50, p90) for t, p10, p50, p90 in baseline_forecast(self.obs, issue, self.home.tz)}
             return [found.get(t) for t in starts]
-        rows, _ = rows_for(issue, self.obs, self.weather, self.tz)
-        return [tuple(q) for q in predict(self.model, rows)]
+        spec = self.model["spec"]
+        rows = table(spec.kind, "24h", self.inputs, np.array([self.inputs.position(issue)]), training=False)
+        q = predict_parts(self.model, rows)
+        return [None if np.isnan(values).any() else tuple(values) for values in q]
 
 
 def simulate(config, load, pv, start, end, method, weather=None):
     """Closed loop from ``start`` to ``end`` (UTC hours); ``load`` and ``pv`` are {start: kW}."""
-    tz = ZoneInfo(config.home.timezone)
+    home = Home.of(config)
+    tz = home.tz
     battery = battery_of(config)
     contracted = config.tariff.contracted_kw
     sell = config.tariff.sell_eur_kwh
-    load_fc = Forecasts(method, load, tz, start, weather)
-    pv_fc = Forecasts(method, pv, tz, start, weather) if pv else None
+    load_fc = Forecasts(method, "consumption", load, home, start, weather)
+    pv_fc = Forecasts(method, "pv", pv, home, start, weather) if pv else None
     soc = battery.capacity_kwh / 2 if battery else 0.0
     soc_min = RESERVE * battery.capacity_kwh if battery else 0.0
     cost = cost_without = 0.0

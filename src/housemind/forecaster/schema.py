@@ -110,4 +110,56 @@ MIGRATIONS = [
     """
     ALTER TABLE models ADD COLUMN features TEXT;
     """,
+    # The study on a PC of the home (HOUSE-93, D-54, D-58): when one is due and what it found, the past weather
+    # from the archive (D-62), and the version a study sends, which enters as challenger.
+    """
+    ALTER TABLE weather ADD COLUMN archive INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE studies (
+        id INTEGER PRIMARY KEY,
+        quantity TEXT NOT NULL,
+        horizon TEXT NOT NULL DEFAULT '24h',
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'due' CHECK (status IN ('due', 'done', 'failed')),
+        requested_at TEXT NOT NULL,
+        finished_at TEXT,
+        data_days REAL,
+        settings TEXT,
+        report TEXT,
+        model_id INTEGER
+    );
+    """,
+    # The 2-hour models and the heat pump (HOUSE-95, D-60): the 15-minute copy of the series, and the daily
+    # calibration of the heat pump's nearly-off hours, computed on the last 30 days.
+    """
+    CREATE TABLE observations_fine (
+        quantity TEXT NOT NULL,
+        start TEXT NOT NULL,
+        kw REAL,
+        PRIMARY KEY (quantity, start)
+    );
+    CREATE TABLE calibrations (
+        model_id INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (model_id, day)
+    );
+    """,
+    # Changes in the home (HOUSE-96, D-61): the exceptional periods and the dated changes the connector sends,
+    # the changes already acted on, and the question to the administrator when the data say something changed.
+    """
+    CREATE TABLE periods (
+        kind TEXT NOT NULL CHECK (kind IN ('exceptional', 'change')),
+        quantity TEXT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL
+    );
+    CREATE TABLE changes (
+        quantity TEXT NOT NULL,
+        since TEXT NOT NULL,
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (quantity, since)
+    );
+    ALTER TABLE training_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'level' CHECK (kind IN ('level', 'change'));
+    ALTER TABLE training_requests ADD COLUMN since TEXT;
+    """,
 ]

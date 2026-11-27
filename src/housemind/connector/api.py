@@ -111,7 +111,16 @@ class ConnectorApi:
         try:
             note = str(body.get("note") or "")[:200]
             annotation_id = add_annotation(
-                db, config, body["kind"], start, end, body.get("sensor") or None, note, "user", self.clock()
+                db,
+                config,
+                body["kind"],
+                start,
+                end,
+                body.get("sensor") or None,
+                note,
+                "user",
+                self.clock(),
+                body.get("quantity") if body["kind"] == "change" else None,
             )
             self.request_rebuild(db, utc_text(start), utc_text(end), f"annotation {annotation_id}")
         finally:

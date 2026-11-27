@@ -1,15 +1,17 @@
 """Start the forecaster service: python -m housemind.forecaster"""
 
 from housemind.common.events import (
+    PERIODS_CHANGED,
     SERIES_UPDATED,
     TRAINING_DECISION,
     WEATHER_UPDATED,
+    PeriodsChanged,
     SeriesUpdated,
     TrainingDecision,
     WeatherUpdated,
 )
 from housemind.common.service import Service
-from housemind.forecaster.job import Forecaster, on_series, on_weather
+from housemind.forecaster.job import Forecaster, on_periods, on_series, on_weather
 from housemind.forecaster.schema import MIGRATIONS
 from housemind.forecaster.status_api import StatusApi
 from housemind.forecaster.trainer_api import serve
@@ -21,9 +23,15 @@ def main():
     service = Service("forecaster", MIGRATIONS)
     service.on(SERIES_UPDATED, SeriesUpdated, on_series)
     service.on(WEATHER_UPDATED, WeatherUpdated, on_weather)
+    service.on(PERIODS_CHANGED, PeriodsChanged, on_periods)
     forecaster = Forecaster(service.settings.data_dir / "models")
     if service.settings.trainer_port:
-        serve(service.settings.trainer_port, service.settings.database("forecaster"), service.config.home.timezone)
+        serve(
+            service.settings.trainer_port,
+            service.settings.database("forecaster"),
+            service.config,
+            model_dir=str(service.settings.data_dir / "models"),
+        )
     service.on(TRAINING_DECISION, TrainingDecision, forecaster.on_decision)
     status = StatusApi(service.settings, forecaster.quantities(service.config))
     service.serve_api(status.build(service.settings.api_key()))

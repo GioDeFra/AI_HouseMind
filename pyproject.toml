@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "housemind"
-version = "0.7.0"
+version = "0.8.0"
 description = "Home Assistant add-on that plans when a home uses energy"
 requires-python = ">=3.12"
 dependencies = [
@@ -19,9 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov>=6", "optuna>=4"]
-# only on the PC that trains (D-54), never on the home server
-trainer = ["optuna>=4"]
+dev = ["pytest>=8", "pytest-cov>=6", "optuna>=4", "pandas>=2.2,<3", "evidently>=0.7.23,<0.8"]
+# only on the PC that studies (D-54, D-56), never on the home server; Evidently 0.7 does not run with pandas 3
+trainer = ["optuna>=4", "pandas>=2.2,<3", "evidently>=0.7.23,<0.8"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -14,7 +14,7 @@ from housemind.common.times import utc_text
 
 RETENTION = timedelta(days=90)
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
-TABLES = ["readings", "intervals", "imports", "annotations", "history_fetched", "weather", "prices"]
+TABLES = ["readings", "intervals", "imports", "annotations", "history_fetched", "weather", "weather_archive", "prices"]
 
 
 def safe(value):

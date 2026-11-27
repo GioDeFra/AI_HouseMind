@@ -158,8 +158,60 @@ def warnings_of(draft, home):
     return found
 
 
-def check(draft):
-    """{"home": the file, "errors": [...], "warnings": [...]}: the summary step of the page."""
+def built_from(home):
+    """For each quantity HouseMind forecasts, what it is built from: sensors, and for consumption the devices."""
+    sensors = home.get("sensors") or {}
+
+    def sources(*roles):
+        found = set()
+        for role in roles:
+            for entry in [sensors.get(role)] if isinstance(sensors.get(role), dict) else sensors.get(role) or []:
+                found.add(entry.get("source") or f"from {entry.get('from')}")
+        return found
+
+    devices = home.get("devices") or []
+    heat_pump = set()
+    for d in devices:
+        if d.get("kind") == "heat_pump":
+            heat_pump.update([d["power"]] if isinstance(d.get("power"), str) else d.get("power") or [])
+    return {
+        "consumption": {
+            "sensors": sources("consumption", "grid_import", "grid_export", "submeters"),
+            "devices": {(d.get("id"), d.get("kind")) for d in devices},
+        },
+        "pv": {"sensors": sources("pv"), "devices": set()},
+        "heat_pump": {"sensors": heat_pump | sources("indoor_temperature", "indoor_humidity"), "devices": set()},
+    }
+
+
+def touched(old, new):
+    """The changes in the home a new home file makes, one per quantity it touches (D-61).
+
+    ``replaced`` is true when only sensors were swapped, one for one: the new ones may continue the old series.
+    """
+    if not old:
+        return []
+    before, after = built_from(old), built_from(new)
+    found = []
+    for quantity, now in after.items():
+        was = before[quantity]
+        added, removed = now["sensors"] - was["sensors"], was["sensors"] - now["sensors"]
+        new_devices, old_devices = now["devices"] - was["devices"], was["devices"] - now["devices"]
+        if not (added or removed or new_devices or old_devices):
+            continue
+        reasons = [f"sensore nuovo {s}" for s in sorted(added)] + [f"sensore tolto {s}" for s in sorted(removed)]
+        reasons += [f"dispositivo nuovo {d}" for d, _ in sorted(new_devices)]
+        reasons += [f"dispositivo tolto {d}" for d, _ in sorted(old_devices)]
+        replaced = len(added) == len(removed) > 0 and not new_devices and not old_devices
+        found.append({"quantity": quantity, "reasons": reasons, "replaced": replaced})
+    return found
+
+
+def check(draft, current=None):
+    """{"home": the file, "errors": [...], "warnings": [...], "changes": [...]}: the summary step of the page.
+
+    ``changes`` are the changes in the home against the saved file ``current`` (D-61).
+    """
     home = home_file(draft)
     errors = box_problems(draft)
     if home["sensors"]["consumption"].get("from") == "submeters" and not home["sensors"].get("submeters"):
@@ -177,7 +229,12 @@ def check(draft):
             HouseConfig.model_validate(home)
         except ValidationError as e:
             errors += [f"{'.'.join(map(str, err['loc'])) or 'file'}: {err['msg']}" for err in e.errors()]
-    return {"home": home, "errors": errors, "warnings": warnings_of(draft, home) if not errors else []}
+    return {
+        "home": home,
+        "errors": errors,
+        "warnings": warnings_of(draft, home) if not errors else [],
+        "changes": touched(current, home) if not errors else [],
+    }
 
 
 def yaml_text(home):

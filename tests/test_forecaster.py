@@ -12,11 +12,21 @@ from housemind.common.config import load_config
 from housemind.common.events import SeriesPoint, SeriesUpdated, TrainingDecision, WeatherHour, WeatherUpdated
 from housemind.common.store import open_store
 from housemind.forecaster.baseline import baseline_forecast
-from housemind.forecaster.data import store_series, store_weather
-from housemind.forecaster.features import FEATURES, SIGNATURE, rows_for
+from housemind.forecaster.data import Home, build_inputs, store_series, store_weather, weather_from_dict
+from housemind.forecaster.features import table
 from housemind.forecaster.job import Forecaster
 from housemind.forecaster.metrics import coverage, pinball, psi, reference
-from housemind.forecaster.model import champion, load, model_forecast, predict, promote, rollback, train
+from housemind.forecaster.model import (
+    champion,
+    forecast_rows,
+    load,
+    model_forecast,
+    predict_parts,
+    promote,
+    rollback,
+    spec_for,
+    train,
+)
 from housemind.forecaster.monitor import (
     active_source,
     ask_before_training,
@@ -30,6 +40,7 @@ from housemind.forecaster.monitor import (
 from housemind.forecaster.schema import MIGRATIONS
 
 TZ = ZoneInfo("Europe/Rome")
+SIGNATURE = spec_for("consumption", "24h", Home(TZ).sources()).signature
 
 
 @pytest.fixture
@@ -67,9 +78,17 @@ def test_no_value_from_the_future_enters_a_forecast():
     load, _, weather = home(30)
     issue = START + 25 * 24 * HOUR
     future = {t: (v if t + HOUR <= issue else v * 10 + 5) for t, v in load.items()}
-    rows, _ = rows_for(issue, load, weather, TZ)
-    rows_future, _ = rows_for(issue, future, weather, TZ)
-    np.testing.assert_array_equal(rows, rows_future)
+
+    def rows(series):
+        inputs = build_inputs(
+            Home(TZ), {"target": series}, weather_from_dict(weather), START, issue + 25 * HOUR, HOUR, 24
+        )
+        found = table("consumption", "24h", inputs, np.array([inputs.position(issue)]), training=False)
+        return {k: v for k, v in found.items() if k not in ("y", "y_norm")}
+
+    now, later = rows(load), rows(future)
+    for name, values in now.items():
+        np.testing.assert_array_equal(values, later[name], err_msg=name)
     assert baseline_forecast(load, issue, TZ) == baseline_forecast(future, issue, TZ)
 
 
@@ -83,10 +102,10 @@ def test_consumption_model_beats_the_baseline_and_is_calibrated(db, tmp_path):
     assert row is not None and row["id"] == model_id, report
     # the versioned model is loaded back from the registry, as in production
     assert row["error"] < 0.85 * row["baseline_error"]
-    assert 0.6 <= row["coverage"] <= 0.95
-    model = load(row["file"])
-    rows, starts = rows_for(now - 24 * HOUR, load_kw, weather, TZ)
-    q = predict(model, rows)
+    assert 0.5 <= row["coverage"] <= 0.95  # raw quantiles; the study calibrates the band (HOUSE-93)
+    steps = model_forecast(db, "consumption", now - 24 * HOUR, TZ)
+    assert [t for t, *_ in steps] == [now - 24 * HOUR + k * HOUR for k in range(24)]
+    q = np.array([s[1:] for s in steps])
     assert np.all(q[:, 0] <= q[:, 1]) and np.all(q[:, 1] <= q[:, 2]) and np.all(q >= 0)
 
 
@@ -99,11 +118,13 @@ def test_solar_model_follows_the_weather_forecast(db, tmp_path):
     row = champion(db, "pv")
     assert row is not None and row["error"] < 0.7 * row["baseline_error"]
     model = load(row["file"])
-    rows, _ = rows_for(now, pv_kw, weather, TZ)
-    sunny = rows.copy()
-    sunny[:, FEATURES.index("irradiance")] += 300
+    _, _, rows = forecast_rows(db, "pv", TZ, now - 24 * HOUR)
+    sunny = dict(rows)
+    for name in ("sun_target_forecast", "sun_window_forecast", "sun_horizon_mean_forecast"):
+        sunny[name] = rows[name] + 0.3
+    sunny["physical"] = rows["physical"] + 0.3 * rows["ratio_3d"]
     # metamorphic: more sun forecast never means less production forecast
-    assert np.all(predict(model, sunny)[:, 1] >= predict(model, rows)[:, 1] - 0.05)
+    assert np.all(predict_parts(model, sunny)[:, 1] >= predict_parts(model, rows)[:, 1] - 0.05)
 
 
 def test_too_little_data_means_baseline_only(db, tmp_path):
@@ -209,7 +230,7 @@ def test_forecaster_sends_the_baseline_first(db, tmp_path):
     service = SimpleNamespace(name="forecaster", db=db, config=config, bus=FakeBus())
     now = START + 20 * 24 * HOUR + timedelta(minutes=7)
     Forecaster(tmp_path / "models", clock=lambda: now)(service)
-    sent = {event.quantity: event for topic, event in service.bus.sent}
+    sent = {event.quantity: event for topic, event in service.bus.sent if event.horizon == "24h"}
     assert set(sent) == {"consumption", "pv"}
     assert sent["consumption"].method == "baseline" and len(sent["consumption"].steps) == 24
     stored = db.execute("SELECT COUNT(*) FROM forecasts WHERE source = 'consumption:baseline'").fetchone()[0]
@@ -228,7 +249,7 @@ def drifted_home(db, tmp_path, factor):
 def test_a_moderate_change_is_drift_and_triggers_training(db, tmp_path):
     now = drifted_home(db, tmp_path, 1.3)
     drift = data_drift(db, "consumption", TZ, now)
-    assert drift["lag_24"] > 0.25 and drift["irradiance"] < 0.25
+    assert drift["scale"] > 0.25 and drift["yesterday"] < 0.25  # the level moved, the daily shape did not
     assert not suspicious(level_change(db, "consumption", TZ, now))
     assert retraining_due(db, "consumption", drift, now).startswith("data drift")
     stored = db.execute("SELECT COUNT(*) FROM drift WHERE quantity = 'consumption'").fetchone()[0]
@@ -274,7 +295,8 @@ def test_a_model_trained_with_other_inputs_is_not_used(db, tmp_path):
     with db:
         db.execute("UPDATE models SET features = ? WHERE id = ?", (json.dumps(older), model_id))
     assert model_forecast(db, "consumption", now, TZ) == []
-    assert retraining_due(db, "consumption", {}, now) == "the model was trained with other inputs"
+    reason = retraining_due(db, "consumption", {}, now, Home(TZ).sources())
+    assert reason == "the model was trained with other inputs"
     new_id, _ = train(db, "consumption", TZ, now, tmp_path / "models")  # no comparison with the old columns
     assert champion(db, "consumption")["id"] == new_id
 
@@ -293,7 +315,7 @@ def test_the_forecaster_starts_when_the_first_data_arrive(db, tmp_path):
     assert service.bus.sent == [] and db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0
     receive(db, "consumption", load_kw)
     forecaster(service)  # same hour: the forecast goes out as soon as the recent days are there
-    assert [e.quantity for _, e in service.bus.sent] == ["consumption"]
+    assert [(e.quantity, e.horizon) for _, e in service.bus.sent] == [("consumption", "24h"), ("consumption", "2h")]
     assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0  # tried with the first week: next try next hour
     now += HOUR
     forecaster(service)  # the next hour trains, without waiting for tomorrow
