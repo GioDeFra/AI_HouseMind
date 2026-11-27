@@ -28,28 +28,43 @@ def scores(y, q):
     return {"pinball": pinball(y, q), "mae": mae(y, q[:, 1]), "coverage": coverage(y, q[:, 0], q[:, 2])}
 
 
-def reference(values, bins=10):
-    """Bin edges of a feature on the training data, kept with the model to measure drift later."""
+def reference(values, bins=10, edges=None):
+    """Bin edges of a feature on the training data, kept with the model to measure drift later.
+
+    The bins are the deciles of the training data; ``edges`` gives them instead (as Evidently does, D-56).
+    """
     values = np.asarray(values, dtype=float)
     values = values[~np.isnan(values)]
     if values.size < bins:
         return None
-    edges = np.unique(np.quantile(values, np.linspace(0, 1, bins + 1)))
+    if edges is None:
+        edges = np.unique(np.quantile(values, np.linspace(0, 1, bins + 1)))
+    edges = np.asarray(edges, dtype=float)
     expected = np.histogram(np.clip(values, edges[0], edges[-1]), edges)[0] / values.size
     return {"edges": edges.tolist(), "expected": expected.tolist()}
 
 
-def psi(ref, values, eps=1e-4):
+def without_zeros(shares):
+    """Empty bins get a tiny share, so the logarithm exists: the rule of Evidently, so both give the same PSI."""
+    shares = np.asarray(shares, dtype=float)
+    found = shares[shares > 0]
+    if not found.size:
+        return shares
+    tiny = found.min() / 10**6 if found.min() <= 1e-4 else 1e-4
+    return np.where(shares == 0, tiny, shares)
+
+
+def psi(ref, values):
     """Population stability index of recent values against the training reference.
 
-    Usual reading: below 0.1 stable, 0.1-0.25 moderate change, above 0.25 the data have drifted.
+    Usual reading: below 0.1 stable, 0.1-0.25 moderate change, above 0.25 the data have drifted. On the same
+    bins it equals Evidently's PSI (checked in the tests, D-56).
     """
     values = np.asarray(values, dtype=float)
     values = values[~np.isnan(values)]
     if ref is None or values.size == 0:
         return None
     edges = np.asarray(ref["edges"])
-    actual = np.histogram(np.clip(values, edges[0], edges[-1]), edges)[0] / values.size
-    expected = np.asarray(ref["expected"])
-    actual, expected = np.maximum(actual, eps), np.maximum(expected, eps)
-    return float(np.sum((actual - expected) * np.log(actual / expected)))
+    actual = without_zeros(np.histogram(np.clip(values, edges[0], edges[-1]), edges)[0] / values.size)
+    expected = without_zeros(ref["expected"])
+    return float(np.sum((expected - actual) * np.log(expected / actual)))
