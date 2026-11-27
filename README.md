@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.7.0): five services read a home through Home Assistant, check and store its data, forecast consumption and solar production, plan the battery and give advice, with tests, security checks and monitoring. A guided setup page writes the configuration of the home, with its devices, rules and past readings, and a control page lets the administrator follow and correct HouseMind. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.8.0): five services read a home through Home Assistant, check and store its data, forecast consumption, solar production and the heat pump 24 hours and 2 hours ahead, plan the battery and give advice, with tests, security checks and monitoring. The forecasts use the same inputs as the study, and the study itself (cross-validation, tuning, calibrated band) runs on each home from a paired PC of the family. A guided setup page writes the configuration of the home, with its devices, rules and past readings, and a control page lets the administrator follow and correct HouseMind. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
@@ -19,6 +19,16 @@ Replay of March 2015 – January 2016 with out-of-sample forecasts, an example t
 | HouseMind optimizer, perfect forecasts | 87.1 € | 73.2 % |
 
 On the test months (November – January) the saving is 15 %. The heat pump starts less often, while the time outside the comfort band rises; both are discussed in the notebook.
+
+The study that the trainer repeats on each home gives the same scores as the notebooks on the NIST year, with the notebooks' folds and parameters (`python -m housemind.trainer.nist`; nMAE, study / notebook):
+
+| | 24 h | 2 h |
+|---|---|---|
+| Consumption | 7.64 / 7.64 % | 6.20 / 6.20 % |
+| Solar production | 25.42 / 25.41 % | 21.62 / 21.58 % |
+| Heat pump | 33.60 / 31.95 % | 32.71 / 32.08 % |
+
+The P10–P90 coverage is within 3 points everywhere. The heat pump at 24 h is 5 % above the notebook, which also reads the simulated alarm; that input does not reach the forecaster yet.
 
 ## Demo
 
@@ -80,7 +90,7 @@ flowchart LR
 | **M2** · Foundations | Home Assistant connection, local database and a first complete chain | Done: connector, forecaster (baseline rule, model, nightly comparison, drift), battery planner, closed-loop simulation, security, monitoring (v0.5.0) |
 | **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | Done: test home replayed in Home Assistant, end-to-end check against the replayed data, feature list kept with each model, read-only probe (v0.6.0) |
 | **M4** · Setup | Guided setup, preferences and roles | Done: setup page for home, contract and sensors, devices with limits proposed from brand and model, CSV history, rules with three profiles, presence and night sources, control page for administrators (v0.7.0) |
-| **M5** · Forecasts | The study of the notebooks run on each home (cross-validation, tuning, calibration) on a paired PC or the user's own cloud; the same features in study and production; 2-hour models; heat pump | To do |
+| **M5** · Forecasts | The study of the notebooks run on each home (cross-validation, tuning, calibration) on a paired PC or the user's own cloud; the same features in study and production; 2-hour models; heat pump | Done: one feature module shared by notebooks and services, the study on a paired PC in Docker (time folds, window chosen by the folds, Optuna, calibrated band, MLflow and Evidently reports, past weather from the Open-Meteo archive), 2-hour models every 15 minutes, heat pump forecast, changes in the home declared or found, quality checks in CI (v0.8.0) |
 | **M6** · Advice | Full optimizer (heat pump, water heater, appliances), dashboard, assistant | To do |
 | **M7** · Automatic | Device control, one device at a time | To do |
 | **M8** · Release | Installable add-on; dress rehearsal on a real home and server | To do |
@@ -93,10 +103,15 @@ database, and they talk through MQTT events (a Mosquitto broker inside the add-o
 | Service | Responsibility |
 |---|---|
 | `connector` | The only contact with Home Assistant: readings, history, commands, notifications; weather and prices |
-| `forecaster` | Baseline rules and quantile XGBoost for solar, consumption and heat pump; nightly comparison, retraining |
+| `forecaster` | Baseline rules and quantile XGBoost for solar, consumption and heat pump, 24 h and 2 h; nightly comparison, weekly retraining, drift, changes in the home |
 | `planner` | 24-hour plan every hour and on events; advice, device modes, commands in automatic mode, notifications |
 | `assistant` | Chat with the LLM via API; the only service holding the API key; read-only |
 | `web` | Dashboard, setup, rules and chat through Ingress |
+
+The heavy study of each home runs outside the add-on, on a PC of the family paired with a six-digit code (the
+`trainer`, in Docker, at night and at low priority, or on the user's own cloud machine through Tailscale): see
+[`docs/trainer.md`](docs/trainer.md). Its model only enters as a challenger, and the data are deleted from the PC
+once the study is sent.
 
 In development each service runs in its own container with Docker Compose, next to Home Assistant and the simulator.
 Details are on Confluence, page *03 · Architettura*.
@@ -105,6 +120,8 @@ Details are on Confluence, page *03 · Architettura*.
 
 - Readings and history **stay on the home network**.
 - Only the **location** (for weather) and the **minimum context** the assistant needs leave the home.
+- The **study** of the forecasts runs on a PC of the family, or on the user's own machine reached through
+  Tailscale, never on a shared server; the data it needs are deleted from that machine once the study is sent.
 - **No account** to create: Home Assistant users are used.
 - Without internet, forecasts, plan and commands keep working. Only the assistant stops.
 - Raw readings are kept **90 days**; the user can **export or delete** all the data.
