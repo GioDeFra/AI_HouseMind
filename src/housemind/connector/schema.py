@@ -93,4 +93,24 @@ MIGRATIONS = [
         fetched_at TEXT NOT NULL
     );
     """,
+    # A change in the home (D-61): a device or a sensor added, removed or replaced, dated, with the quantity it
+    # touches. SQLite cannot change a CHECK constraint in place, so the table is copied.
+    """
+    CREATE TABLE annotations_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('fault', 'away', 'exceptional', 'change')),
+        sensor TEXT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL CHECK (end > start),
+        note TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user', 'assistant', 'system')),
+        created_at TEXT NOT NULL,
+        quantity TEXT
+    );
+    INSERT INTO annotations_new (id, kind, sensor, start, end, note, source, created_at)
+        SELECT id, kind, sensor, start, end, note, source, created_at FROM annotations;
+    DROP TABLE annotations;
+    ALTER TABLE annotations_new RENAME TO annotations;
+    CREATE INDEX annotations_by_time ON annotations (start, end);
+    """,
 ]

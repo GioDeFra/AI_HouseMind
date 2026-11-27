@@ -44,6 +44,42 @@ def store_weather(db, event):
         )
 
 
+def store_periods(db, event):
+    """Every exceptional period and change in the home, as the connector sent them (D-61); return the changes
+    not seen before, as (quantity, since)."""
+    rows = [(p.kind, p.quantity, utc_text(p.start), utc_text(p.end)) for p in event.periods]
+    with db:
+        db.execute("DELETE FROM periods")
+        db.executemany("INSERT INTO periods (kind, quantity, start, end) VALUES (?, ?, ?, ?)", rows)
+    new = []
+    for kind, quantity, start, _ in rows:
+        if kind != "change" or quantity is None:
+            continue
+        with db:
+            added = db.execute(
+                "INSERT OR IGNORE INTO changes (quantity, since, seen_at) VALUES (?, ?, ?)",
+                (quantity, start, utc_text(event.sent_at)),
+            ).rowcount
+        if added:
+            new.append((quantity, datetime.fromisoformat(start)))
+    return new
+
+
+def exceptional(db):
+    """[(start, end)] of the periods left out of training."""
+    rows = db.execute("SELECT start, end FROM periods WHERE kind = 'exceptional'").fetchall()
+    return [(datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"])) for r in rows]
+
+
+def since_change(db, quantity):
+    """Start of the latest change in the home that touched ``quantity``, or None."""
+    row = db.execute(
+        "SELECT MAX(start) FROM periods WHERE kind = 'change' AND quantity = ?",
+        (KIND_OF_CHANGE.get(quantity, quantity),),
+    ).fetchone()
+    return datetime.fromisoformat(row[0]) if row[0] else None
+
+
 def has_data(db, quantity):
     return db.execute(
         "SELECT 1 FROM observations WHERE quantity = ? AND kw IS NOT NULL LIMIT 1", (quantity,)
@@ -95,6 +131,7 @@ class Home:
 
 
 KIND = {"consumption": "consumption", "non_controllable": "consumption", "pv": "pv", "heat_pump": "heat_pump"}
+KIND_OF_CHANGE = {"non_controllable": "consumption"}  # a change of the consumption touches its part too
 # series the forecaster keeps besides the quantities it forecasts, and the feature source each one is
 EXTRA_SERIES = {"indoor_temperature": "indoor_temperature", "indoor_humidity": "indoor_humidity"}
 

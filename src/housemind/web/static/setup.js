@@ -240,13 +240,39 @@ async function showSummary() {
     list('Da sapere', result.warnings, 'warning') || '',
     list('Sensori che HouseMind leggerà', read, '') || '',
     list('Dispositivi', home.devices.map((d) => `${d.id} (${d.kind})`), '') || '',
+    changeQuestion(result.changes || []) || '',
   );
   $('save').disabled = result.errors.length > 0;
 }
 
+function changeQuestion(changes) {
+  // a change in the home (D-61): from that day only the quantity touched goes back to the baseline rule
+  if (!changes.length) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  const replaced = changes.some((c) => c.replaced);
+  return HM.el('fieldset', { class: 'warning' },
+    HM.el('legend', {}, 'Cambio in casa'),
+    HM.el('ul', {}, changes.map((c) => HM.el('li', {}, `${c.quantity}: ${c.reasons.join(', ')}`))),
+    HM.el('label', {}, 'Da quando: ', HM.el('input', { id: 'change-date', type: 'date', value: today })),
+    replaced ? HM.el('label', {}, HM.el('input', { id: 'change-continues', type: 'checkbox' }),
+      ' I sensori nuovi sostituiscono quelli vecchi e ne continuano la serie') : null,
+    HM.el('p', { class: 'hint' }, 'Le previsioni di queste grandezze ripartono dalla regola di base e imparano solo dai giorni dopo il cambio.'));
+}
+
+function changeAnswer() {
+  const date = $('change-date');
+  if (!date) return undefined;
+  const local = new Date(`${date.value}T00:00:00`);
+  const offset = -local.getTimezoneOffset();
+  const sign = offset >= 0 ? '+' : '-';
+  const pad = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
+  const continues = $('change-continues');
+  return { date: `${date.value}T00:00:00${sign}${pad(offset / 60)}:${pad(offset % 60)}`, continues: Boolean(continues && continues.checked) };
+}
+
 async function save() {
   try {
-    const result = await HM.api('POST', 'api/setup/save', HM.draft());
+    const result = await HM.api('POST', 'api/setup/save', { ...HM.draft(), change: changeAnswer() });
     const link = $('download');
     link.href = URL.createObjectURL(new Blob([result.yaml], { type: 'text/yaml' }));
     link.hidden = false;

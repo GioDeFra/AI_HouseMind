@@ -226,7 +226,7 @@ def training_request(db, quantity, statuses):
     ).fetchone()
 
 
-def ask_before_training(db, quantity, reason, now):
+def ask_before_training(db, quantity, reason, now, kind="level", since=None):
     """Record a request for the administrator; return it if it is new, None if one is already open or recent."""
     if training_request(db, quantity, ["pending"]):
         return None
@@ -235,20 +235,67 @@ def ask_before_training(db, quantity, reason, now):
         return None
     with db:
         db.execute(
-            "INSERT INTO training_requests (quantity, reason, created_at) VALUES (?, ?, ?)",
-            (quantity, reason, utc_text(now)),
+            "INSERT INTO training_requests (quantity, reason, created_at, kind, since) VALUES (?, ?, ?, ?, ?)",
+            (quantity, reason, utc_text(now), kind, utc_text(since) if since else None),
         )
     return reason
 
 
-def decide(db, quantity, approve, now):
-    """The administrator's answer to the open request; True if there was one."""
+# A change nobody declared (a new fridge, one more person, D-61): the error of the model stays high and some input
+# drifted, night after night. One strange day comes back on its own and asks nothing.
+CHANGE_NIGHTS = 5
+ERROR_FACTOR = 1.5  # the daily error above its training error by this factor counts as high
+
+
+def high_error_days(db, quantity, row):
+    """Days scored for the champion, newest first, with True where its error was high."""
+    rows = db.execute(
+        "SELECT e.day, e.pinball, b.pinball AS baseline FROM evaluations e LEFT JOIN evaluations b"
+        " ON b.day = e.day AND b.quantity = e.quantity AND b.source = ? WHERE e.quantity = ? AND e.source = ?"
+        " ORDER BY e.day DESC LIMIT 60",
+        (BASELINE, quantity, model_source(row)),
+    ).fetchall()
+    limit = ERROR_FACTOR * (row["error"] or 0)
+    return [
+        (r["day"], r["pinball"] > limit or (r["baseline"] is not None and r["pinball"] > r["baseline"])) for r in rows
+    ]
+
+
+def undeclared_change(db, quantity):
+    """The day an undeclared change seems to have started, or None (D-61).
+
+    Due when, on each of the last nights, the daily error of the champion was high and some input drifted;
+    the day given is the first of the run of high-error days that leads to today.
+    """
+    row = champion(db, quantity)
+    if row is None or not row["error"]:
+        return None
+    days = high_error_days(db, quantity, row)
+    if len(days) < CHANGE_NIGHTS or not all(high for _, high in days[:CHANGE_NIGHTS]):
+        return None
+    checks = db.execute(
+        "SELECT checked_at, MAX(psi) AS worst FROM drift WHERE quantity = ? GROUP BY checked_at"
+        " ORDER BY checked_at DESC LIMIT ?",
+        (quantity, CHANGE_NIGHTS),
+    ).fetchall()
+    if len(checks) < CHANGE_NIGHTS or not all(r["worst"] > PSI_LIMIT for r in checks):
+        return None
+    start = days[0][0]
+    for day, high in days:
+        if not high:
+            break
+        start = day
+    return datetime.fromisoformat(start)
+
+
+def decide(db, quantity, approve, now, kind=None):
+    """The administrator's answer to the open request (of ``kind``, if given); the request, or None."""
     row = training_request(db, quantity, ["pending"])
-    if row is None:
-        return False
+    if row is None or (kind is not None and row["kind"] != kind):
+        return None
     with db:
         db.execute(
             "UPDATE training_requests SET status = ?, decided_at = ? WHERE id = ?",
             ("approved" if approve else "rejected", utc_text(now), row["id"]),
         )
-    return True
+    return row

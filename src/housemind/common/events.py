@@ -21,6 +21,7 @@ NOTIFICATIONS_SEND = f"{PREFIX}/notifications/send"
 SERIES_UPDATED = f"{PREFIX}/series/updated"
 WEATHER_UPDATED = f"{PREFIX}/weather/updated"
 TRAINING_DECISION = f"{PREFIX}/training/decision"
+PERIODS_CHANGED = f"{PREFIX}/periods/changed"
 
 
 def health_topic(service):
@@ -130,10 +131,27 @@ class Notification(Event):
 
 
 class TrainingDecision(Event):
-    """The administrator's answer when a sudden drift held back a training (D-51)."""
+    """The administrator's answer when a sudden drift held back a training (D-51), or to the question "has
+    something changed at home since day X?" (``kind`` "change", D-61): yes is ``approve``."""
 
     quantity: Literal["consumption", "non_controllable", "pv", "heat_pump"]
     approve: bool
+    kind: Literal["level", "change"] = "level"
+
+
+class Period(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["exceptional", "change"]
+    quantity: str | None = None
+    start: datetime
+    end: datetime
+
+
+class PeriodsChanged(Event):
+    """Every exceptional period and change in the home, from the annotations (D-61). Published retained."""
+
+    periods: list[Period]
 
 
 class RulesChanged(Event):

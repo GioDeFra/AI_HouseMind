@@ -16,15 +16,19 @@ from datetime import UTC, datetime, timedelta
 
 from housemind.common import metrics
 from housemind.common.events import (
+    PERIODS_CHANGED,
     READINGS_READY,
     SERIES_UPDATED,
     WEATHER_UPDATED,
+    Period,
+    PeriodsChanged,
     ReadingsReady,
     SeriesPoint,
     SeriesUpdated,
     WeatherHour,
     WeatherUpdated,
 )
+from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
@@ -66,11 +70,13 @@ class Connector:
         self.clock = clock or (lambda: datetime.now(UTC))
         self.retention_day = None
         self.monitor = Monitor(settings)
+        self.sent_periods = None
 
     def __call__(self, service):
         now = self.clock()
         errors = []
-        for step in (self.readings, self.rebuilds, self.forecast, self.past_weather, self.retention, self.monitoring):
+        steps = (self.readings, self.rebuilds, self.forecast, self.past_weather, self.periods, self.retention)
+        for step in (*steps, self.monitoring):
             try:
                 step(service, now)
             except Exception as e:
@@ -133,6 +139,15 @@ class Connector:
                         )
                         service.bus.publish(SERIES_UPDATED, event)
             start = end
+
+    def periods(self, service, now):
+        """Tell the forecaster the exceptional days and the changes in the home, when they change (D-61)."""
+        found = periods(service.db)
+        if found == self.sent_periods:
+            return
+        event = PeriodsChanged(source=service.name, periods=[Period(**p) for p in found])
+        service.bus.publish(PERIODS_CHANGED, event, retain=True)
+        self.sent_periods = found
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""

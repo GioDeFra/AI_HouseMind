@@ -81,7 +81,8 @@ class StatusApi:
             pending = [
                 dict(r)
                 for r in db.execute(
-                    "SELECT id, quantity, reason, created_at FROM training_requests WHERE status = 'pending' ORDER BY id"
+                    "SELECT id, quantity, reason, created_at, kind, since FROM training_requests WHERE status = 'pending'"
+                    " ORDER BY id"
                 )
             ]
             return {
