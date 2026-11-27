@@ -28,8 +28,8 @@ from housemind.common.events import (
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
-from housemind.connector.privacy import apply_retention
-from housemind.connector.series import consumption, production
+from housemind.connector.privacy import RETENTION, apply_retention
+from housemind.connector.series import consumption, heat_pump, indoor, production
 from housemind.connector.sync import sync_readings
 from housemind.connector.weather import (
     ARCHIVE_DAYS,
@@ -46,7 +46,15 @@ from housemind.connector.weather import (
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 CHUNK = timedelta(days=7)  # keeps each message small, even when a year of history is sent the first time
-SERIES = {"consumption": consumption, "pv": production}
+# What the forecaster keeps a copy of: the quantities it forecasts and the indoor data the heat pump reads (D-60)
+SERIES = {
+    "consumption": consumption,
+    "pv": production,
+    "heat_pump": heat_pump,
+    "indoor_temperature": indoor("indoor_temperature"),
+    "indoor_humidity": indoor("indoor_humidity"),
+}
+FINE = timedelta(minutes=15)
 
 
 class Connector:
@@ -104,21 +112,26 @@ class Connector:
                 service.db.execute("DELETE FROM rebuilds WHERE id = ?", (row["id"],))
             log.info("rebuilt %s … %s after %s", row["start"], row["end"], row["reason"])
 
-    def publish_series(self, service, since, until):
-        """Send the hourly series by role to whoever needs them (the forecaster keeps its own copy)."""
+    def publish_series(self, service, since, until, now=None):
+        """Send the series by role to whoever needs them (the forecaster keeps its own copy): hourly, and every
+        15 minutes for the 2-hour models (D-60), as far as the 15-minute intervals are kept (90 days)."""
+        now = now or self.clock()
         start = since
         while start < until:
             end = min(start + CHUNK, until)
-            for quantity, build in SERIES.items():
-                points = build(service.db, service.config, "1h", start.isoformat(), end.isoformat())
-                if points:
-                    event = SeriesUpdated(
-                        source=service.name,
-                        quantity=quantity,
-                        resolution="1h",
-                        points=[SeriesPoint(start=p.start, kw=p.kw) for p in points],
-                    )
-                    service.bus.publish(SERIES_UPDATED, event)
+            for resolution, last in (("1h", end), ("15min", min(floor(now, FINE), end + HOUR))):
+                if resolution == "15min" and start < now - RETENTION:
+                    continue
+                for quantity, build in SERIES.items():
+                    points = build(service.db, service.config, resolution, start.isoformat(), last.isoformat())
+                    if points:
+                        event = SeriesUpdated(
+                            source=service.name,
+                            quantity=quantity,
+                            resolution=resolution,
+                            points=[SeriesPoint(start=p.start, kw=p.kw) for p in points],
+                        )
+                        service.bus.publish(SERIES_UPDATED, event)
             start = end
 
     def monitoring(self, service, now):

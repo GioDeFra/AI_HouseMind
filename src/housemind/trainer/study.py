@@ -42,6 +42,7 @@ from housemind.forecaster.metrics import reference, scores
 from housemind.forecaster.model import (
     PARAMS,
     ROUNDS,
+    baseline_grid,
     baseline_on,
     calibrated_band,
     fit_parts,
@@ -397,12 +398,15 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
     # every fold again with the chosen hyperparameters: the model's error and the band of the report
     q, fold_of = cross_validate(rows, spec, folds, inputs, window, since_change, params, ROUNDS, trees)
     tested = fold_of >= 0
-    q_base = baseline_on(inputs, subset(rows, tested), home.tz) if spec.horizon == "24h" else None
-    both = np.isfinite(q[tested, 1]) & (np.isfinite(q_base[:, 1]) if q_base is not None else True)
+    tested_rows = subset(rows, tested)
+    q_base = (
+        baseline_on(inputs, tested_rows, home.tz) if spec.horizon == "24h" else baseline_grid(inputs, tested_rows, spec)
+    )
+    both = np.isfinite(q[tested, 1]) & np.isfinite(q_base[:, 1])
     model_cv = scores(rows["y"][tested][both], q[tested][both])
     y_tested = rows["y"][tested][both]
     model_cv["nmae"] = float(np.abs(y_tested - q[tested][both][:, 1]).sum() / max(y_tested.sum(), 1e-9))
-    base_cv = scores(rows["y"][tested][both], q_base[both]) if q_base is not None else None
+    base_cv = scores(rows["y"][tested][both], q_base[both])
     per_fold = []
     for k, (cut, end) in enumerate(folds):
         mask = (fold_of[tested] == k) & both
@@ -413,8 +417,7 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
                 "rows": int(mask.sum()),
             }
             entry["model"] = scores(rows["y"][tested][mask], q[tested][mask])
-            if q_base is not None:
-                entry["baseline"] = scores(rows["y"][tested][mask], q_base[mask])
+            entry["baseline"] = scores(rows["y"][tested][mask], q_base[mask])
             per_fold.append(entry)
     raw_coverage, calibrated_coverage = band_coverage(rows, q, fold_of, spec)
     band = calibrated_band(subset(rows, tested), q[tested], spec)
