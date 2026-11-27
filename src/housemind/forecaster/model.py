@@ -26,7 +26,15 @@ import xgboost as xgb
 
 from housemind.common.times import floor, utc_text
 from housemind.forecaster.baseline import baseline_forecast
-from housemind.forecaster.data import KIND, Home, build_inputs, observations, weather_table
+from housemind.forecaster.data import (
+    KIND,
+    Home,
+    build_inputs,
+    exceptional,
+    observations,
+    since_change,
+    weather_table,
+)
 from housemind.forecaster.features import (
     DRIFT_FEATURES,
     HORIZONS,
@@ -536,6 +544,15 @@ def ever_trained(db, quantity, expected):
     return found is not None
 
 
+def reset(db, quantity):
+    """Back to the baseline rule for ``quantity``, every horizon: its models were trained on another home."""
+    with db:
+        return db.execute(
+            "UPDATE models SET status = 'retired', active = 0 WHERE quantity = ? AND status IN ('champion', 'challenger')",
+            (quantity,),
+        ).rowcount
+
+
 def promote(db, model_id):
     row = db.execute("SELECT quantity, horizon FROM models WHERE id = ?", (model_id,)).fetchone()
     with db:
@@ -579,13 +596,15 @@ def home_inputs(db, quantity, home, start, end, horizon="24h", extra=None):
     series |= {role: observations(db, role, step) for role in home.indoor}
     series |= extra or {}
     leads = 24 * HORIZONS[horizon]
-    return build_inputs(home, series, weather_table(db), start, end, step, leads)
+    return build_inputs(home, series, weather_table(db), start, end, step, leads, exceptional(db))
 
 
 def training_data(db, quantity, home, now, horizon="24h", since=None):
     """Training and validation tables, the same on the server and on a PC; None if the data are too few."""
     obs = observations(db, quantity, timedelta(hours=1) / HORIZONS[horizon])
     seen = sorted(t for t, v in obs.items() if v is not None and t + HOUR <= now)
+    change = since_change(db, quantity)  # after a change in the home only the new home is learned (D-61)
+    since = max(d for d in (since, change) if d is not None) if since or change else None
     if since is not None:
         seen = [t for t in seen if t >= since]
     if not seen or seen[-1] - seen[0] < timedelta(days=MIN_DAYS):

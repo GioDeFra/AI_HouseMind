@@ -96,12 +96,22 @@ function showForecasts(status) {
     table(['Giorno', 'Fonte', 'Pinball', 'Errore della mediana', 'Copertura P10–P90'],
       q.evaluations.map((e) => [e.day.slice(0, 10), e.source, number(e.pinball), number(e.mae), percent(e.coverage)])),
     q.drift.length ? el('p', {}, `Drift (PSI) del ${when(q.drift[0].checked_at)}: ${q.drift.map((d) => `${d.feature} ${number(d.psi, 2)}`).join(', ')}`) : null));
-  const pending = status.pending.map((p) => el('div', { class: 'card proposed' },
+  const pending = status.pending.map((p) => p.kind === 'change' ? askChange(p) : el('div', { class: 'card proposed' },
     el('p', {}, `Addestramento di ${p.quantity} in attesa dal ${when(p.created_at)}: ${p.reason}`),
     el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'primary', onclick: () => act(api('POST', `api/training/${p.quantity}`, { approve: true }), 'Addestramento approvato') }, 'Approva'),
       el('button', { type: 'button', onclick: () => act(api('POST', `api/training/${p.quantity}`, { approve: false }), 'Addestramento rifiutato per 7 giorni') }, 'Rifiuta'))));
   $('forecasts').replaceChildren(...pending, ...parts, ...showStudies(status.studies));
+}
+
+function askChange(p) {
+  // an undeclared change (D-61): yes becomes a dated change, no marks the days as exceptional
+  const answer = (approve, done) => act(api('POST', `api/training/${p.quantity}`, { approve, kind: 'change', since: p.since }), done);
+  return el('div', { class: 'card proposed' },
+    el('p', {}, `Le previsioni di ${p.quantity} sbagliano più del solito: è cambiato qualcosa in casa dal ${when(p.since)}?`),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'primary', onclick: () => answer(true, 'Cambio in casa annotato: si riparte dalla regola di base') }, 'Sì, è cambiato'),
+      el('button', { type: 'button', onclick: () => answer(false, 'Periodo annotato come eccezionale: non entra negli addestramenti') }, 'No, periodo eccezionale')));
 }
 
 function showStudies(studies) {

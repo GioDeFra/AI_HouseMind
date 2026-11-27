@@ -21,7 +21,8 @@ from urllib.parse import parse_qs, urlparse
 
 from housemind.common import metrics
 from housemind.common.times import utc_text
-from housemind.forecaster.data import Home
+from housemind.common.times import utc_text as text
+from housemind.forecaster.data import Home, exceptional, since_change
 from housemind.forecaster.model import clean_params
 from housemind.forecaster.pairing import known_token, pair
 from housemind.forecaster.studies import accept, due
@@ -172,6 +173,8 @@ def handler_for(db_path, home, clock, model_dir=None):
                         "observations": observations,
                         "weather": weather,
                         "extra": {role: series(db, role, horizon) for role in home.indoor},
+                        "since_change": text(changed) if (changed := since_change(db, quantity)) else None,
+                        "excluded": [[text(a), text(b)] for a, b in exceptional(db)],
                     },
                 )
             finally:

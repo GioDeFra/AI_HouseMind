@@ -5,6 +5,7 @@ user connector
 topic write housemind/readings/ready
 topic write housemind/series/updated
 topic write housemind/weather/updated
+topic write housemind/periods/changed
 topic write housemind/commands/result
 topic write housemind/health/connector
 topic read housemind/commands/request
@@ -18,6 +19,7 @@ topic read housemind/series/updated
 topic read housemind/weather/updated
 topic read housemind/readings/ready
 topic read housemind/training/decision
+topic read housemind/periods/changed
 topic write housemind/forecasts/updated
 topic write housemind/notifications/send
 topic write housemind/health/forecaster

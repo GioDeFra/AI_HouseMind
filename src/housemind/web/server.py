@@ -130,10 +130,11 @@ class Web(Api):
         }
 
     def check(self, request):
-        return setup.check(request.body or {})
+        return setup.check(request.body or {}, setup.current(self.settings.house_config))
 
     def save(self, request):
-        result = setup.check(request.body or {})
+        body = request.body or {}
+        result = setup.check(body, setup.current(self.settings.house_config))
         if result["errors"]:
             raise ApiError(422, "; ".join(result["errors"]))
         try:
@@ -143,7 +144,31 @@ class Web(Api):
             log.warning("home file not written: %s", e)
             return {**result, "saved": False, "yaml": setup.yaml_text(result["home"])}
         log.info("home file written by %s", request.user["name"])
-        return {**result, "saved": True, "yaml": text}
+        noted = self.note_changes(result["changes"], body.get("change") or {})
+        return {**result, "saved": True, "yaml": text, "noted": noted}
+
+    def note_changes(self, changes, answer):
+        """A dated "change in the home" for each quantity the new file touches (D-61), unless the new sensors
+        only continue the old ones."""
+        when = datetime.fromisoformat(answer["date"]) if answer.get("date") else self.now()
+        if when.tzinfo is None:
+            raise ValueError("the date of the change needs its time zone")
+        noted = []
+        for change in changes:
+            if change["replaced"] and answer.get("continues"):
+                continue
+            self.client("connector").post(
+                "/annotations",
+                {
+                    "kind": "change",
+                    "quantity": change["quantity"],
+                    "start": when.isoformat(),
+                    "end": (when + timedelta(hours=1)).isoformat(),
+                    "note": "; ".join(change["reasons"])[:200],
+                },
+            )
+            noted.append(change["quantity"])
+        return noted
 
     # devices and past readings (HOUSE-87) -------------------------------------------------------------------
     def limits(self, request):
@@ -274,14 +299,25 @@ class Web(Api):
         return self.client("planner").post("/modes/advice", {"user": request.user["name"]})
 
     def training_decision(self, request):
-        """The administrator's answer to a training held back by a sudden change of the data (D-51)."""
+        """The administrator's answer to a training held back by a sudden change of the data (D-51), or to "has
+        something changed at home since day X?" (D-61): yes is a dated change, no an exceptional period."""
         quantity = request.params["quantity"]
-        if quantity not in ("consumption", "non_controllable", "pv"):
+        if quantity not in ("consumption", "non_controllable", "pv", "heat_pump"):
             raise ValueError(f"unknown quantity {quantity!r}")
         if self.bus is None:
             raise ApiError(503, "the web service is not connected to the bus")
-        approve = bool((request.body or {}).get("approve"))
-        self.bus.publish(TRAINING_DECISION, TrainingDecision(source="web", quantity=quantity, approve=approve))
+        body = request.body or {}
+        approve, kind = bool(body.get("approve")), body.get("kind", "level")
+        if kind == "change":
+            since = datetime.fromisoformat(body["since"])
+            note = f"risposta dell'amministratore ({request.user['name']})"
+            if approve:
+                period = {"kind": "change", "quantity": quantity, "end": (since + timedelta(hours=1)).isoformat()}
+            else:
+                period = {"kind": "exceptional", "end": self.now().isoformat()}
+            self.client("connector").post("/annotations", {**period, "start": since.isoformat(), "note": note})
+        event = TrainingDecision(source="web", quantity=quantity, approve=approve, kind=kind)
+        self.bus.publish(TRAINING_DECISION, event)
         log.info("training of %s %s by %s", quantity, "approved" if approve else "refused", request.user["name"])
         return {"published": True}
 

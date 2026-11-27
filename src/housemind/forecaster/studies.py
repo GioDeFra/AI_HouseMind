@@ -7,7 +7,9 @@ night whether one is due. A study is due:
 - the first time, once four weeks of data exist;
 - when the data have doubled since the last study;
 - every three months;
-- when the drift lasts: on most of the last week's nightly checks some input drifted.
+- when the drift lasts: on most of the last week's nightly checks some input drifted;
+- after a change in the home, once four weeks follow it (D-61);
+- when a source of data appeared or disappeared: the inputs of the home are no longer those of the champion.
 
 What a study sends enters as challenger (D-49): it forecasts in shadow and becomes champion only after it beat
 the champion (or, without one, the baseline rule) over the shadow days. Without a PC nothing is due for long:
@@ -57,8 +59,8 @@ def lasting_drift(db, quantity):
     return sum(r["worst"] > PSI_LIMIT for r in checks) >= DRIFT_DAYS
 
 
-def due_reason(db, quantity, now, horizon="24h", since_change=None):
-    """Why a study is due for ``quantity``, or None."""
+def due_reason(db, quantity, now, horizon="24h", since_change=None, expected=None):
+    """Why a study is due for ``quantity``, or None. ``expected`` is the model the home's data allow now."""
     days = data_days(db, quantity)
     if days < MIN_DAYS:
         return None
@@ -75,6 +77,9 @@ def due_reason(db, quantity, now, horizon="24h", since_change=None):
         return "three months since the last study"
     if lasting_drift(db, quantity):
         return "the drift lasts"
+    current = champion(db, quantity, horizon)
+    if expected is not None and current is not None and not usable(current, expected):
+        return "a source of data appeared or disappeared"
     return None
 
 

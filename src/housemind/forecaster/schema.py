@@ -144,4 +144,22 @@ MIGRATIONS = [
         PRIMARY KEY (model_id, day)
     );
     """,
+    # Changes in the home (HOUSE-96, D-61): the exceptional periods and the dated changes the connector sends,
+    # the changes already acted on, and the question to the administrator when the data say something changed.
+    """
+    CREATE TABLE periods (
+        kind TEXT NOT NULL CHECK (kind IN ('exceptional', 'change')),
+        quantity TEXT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL
+    );
+    CREATE TABLE changes (
+        quantity TEXT NOT NULL,
+        since TEXT NOT NULL,
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (quantity, since)
+    );
+    ALTER TABLE training_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'level' CHECK (kind IN ('level', 'change'));
+    ALTER TABLE training_requests ADD COLUMN since TEXT;
+    """,
 ]

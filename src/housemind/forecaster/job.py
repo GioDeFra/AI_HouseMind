@@ -12,6 +12,11 @@ every hour, so the first model comes as soon as the history is long enough.
 The heavy study runs on a paired PC (HOUSE-93): each night the forecaster marks a study as due when it is, and
 the weekly retraining uses the hyperparameters and the window of the last study. A version a study sent runs
 in shadow as challenger until it beats the champion.
+
+A change in the home (D-61), declared from the setup page or confirmed by the administrator, puts only the
+quantity it touches back on the baseline rule; its model and studies then use only the days since the change.
+When nobody declared it but the error stays high and the inputs drift for several nights, the administrator
+is asked whether something changed since the day the error rose.
 """
 
 import logging
@@ -27,7 +32,15 @@ from housemind.common.events import (
 )
 from housemind.common.times import floor
 from housemind.forecaster.baseline import baseline_forecast
-from housemind.forecaster.data import Home, has_data, observations, store_series, store_weather
+from housemind.forecaster.data import (
+    Home,
+    has_data,
+    observations,
+    since_change,
+    store_periods,
+    store_series,
+    store_weather,
+)
 from housemind.forecaster.features import HOUR
 from housemind.forecaster.model import (
     PARAMS,
@@ -36,6 +49,7 @@ from housemind.forecaster.model import (
     ever_trained,
     load,
     model_forecast,
+    reset,
     spec_for,
     train,
     usable,
@@ -55,6 +69,7 @@ from housemind.forecaster.monitor import (
     store_forecast,
     suspicious,
     training_request,
+    undeclared_change,
 )
 from housemind.forecaster.studies import due_reason, request, settings_of
 
@@ -70,6 +85,13 @@ def on_series(service, event):
 
 def on_weather(service, event):
     store_weather(service.db, event)
+
+
+def on_periods(service, event):
+    """Exceptional periods and changes in the home (D-61): a new change puts its quantity on the baseline rule."""
+    for quantity, since in store_periods(service.db, event):
+        retired = reset(service.db, quantity)
+        log.info("%s changed at home on %s: %d models retired, back to the baseline rule", quantity, since, retired)
 
 
 class Forecaster:
@@ -149,7 +171,13 @@ class Forecaster:
                 len(service.db.execute("SELECT id FROM training_requests WHERE status = 'pending'").fetchall())
             )
             return
-        study = due_reason(service.db, quantity, now)
+        changed_on = undeclared_change(service.db, quantity)
+        if changed_on is not None:
+            self.ask_about_change(service, quantity, changed_on, now)
+        expected = spec_for(quantity, "24h", Home.of(home).sources())
+        study = due_reason(
+            service.db, quantity, now, since_change=since_change(service.db, quantity), expected=expected
+        )
         if study and request(service.db, quantity, study, now):
             log.info("%s: a study is due on the paired PC (%s)", quantity, study)
         reason = retraining_due(service.db, quantity, drift, now, Home.of(home).sources())
@@ -232,14 +260,29 @@ class Forecaster:
         service.bus.publish(FORECASTS_UPDATED, event)
         return True
 
+    def ask_about_change(self, service, quantity, since, now):
+        """Has something changed at home since ``since``? Asked once; a "no" is not asked again for a week."""
+        day = since.astimezone(Home.of(service.config).tz).strftime("%d/%m")
+        reason = ask_before_training(service.db, quantity, f"error high since {since.date()}", now, "change", since)
+        if not reason:
+            return
+        message = (
+            f"Le previsioni di {quantity} sbagliano più del solito da qualche giorno. È cambiato qualcosa in casa "
+            f"dal {day} (un elettrodomestico nuovo, una persona in più)? Rispondi dalla pagina di controllo."
+        )
+        service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message))
+        metrics.NOTIFICATIONS.labels(service.name).inc()
+
     def on_decision(self, service, event):
-        """The administrator approved or refused a training held back by a sudden drift."""
+        """The administrator approved or refused a training held back by a sudden drift, or answered whether
+        something changed at home. A "yes" to the change arrives as a dated change from the connector; a "no"
+        as an exceptional period, left out of training."""
         now = self.clock()
-        decided = decide(service.db, event.quantity, event.approve, now)
+        decided = decide(service.db, event.quantity, event.approve, now, event.kind)
         metrics.PENDING_REQUESTS.set(
             len(service.db.execute("SELECT id FROM training_requests WHERE status = 'pending'").fetchall())
         )
-        if not decided or not event.approve:
+        if not decided or not event.approve or event.kind == "change":
             return
         self.retrain(service, event.quantity, Home.of(service.config), now, "approved by the admin")
         row = training_request(service.db, event.quantity, ["approved"])
