@@ -20,7 +20,7 @@ from housemind.common.times import floor, utc_text
 from housemind.forecaster.data import KIND, Home, observations
 from housemind.forecaster.features import DRIFT_FEATURES, HOUR, LEVEL_FEATURE, table
 from housemind.forecaster.metrics import psi, scores
-from housemind.forecaster.model import champion, home_inputs, spec_for, usable
+from housemind.forecaster.model import champion, home_inputs, promote, spec_for, usable
 
 SHADOW_DAYS = 3
 WORSE_DAYS = 3
@@ -84,15 +84,46 @@ def evaluate_day(db, quantity, day_start):
     return results
 
 
-def paired_days(db, quantity, source, days):
-    """(model pinball, baseline pinball) of the last ``days`` days scored for both, newest first."""
+def paired_days(db, quantity, source, days, against=BASELINE):
+    """(pinball of ``source``, pinball of ``against``) of the last ``days`` days scored for both, newest first."""
     rows = db.execute(
         "SELECT m.pinball AS model, b.pinball AS baseline FROM evaluations m JOIN evaluations b"
         " ON m.day = b.day AND m.quantity = b.quantity AND b.source = ?"
         " WHERE m.quantity = ? AND m.source = ? ORDER BY m.day DESC LIMIT ?",
-        (BASELINE, quantity, source, days),
+        (against, quantity, source, days),
     ).fetchall()
     return [(r["model"], r["baseline"]) for r in rows]
+
+
+def challenger(db, quantity, horizon="24h"):
+    return db.execute(
+        "SELECT * FROM models WHERE quantity = ? AND horizon = ? AND status = 'challenger' ORDER BY version DESC LIMIT 1",
+        (quantity, horizon),
+    ).fetchone()
+
+
+CHALLENGE_DAYS = 7
+
+
+def judge_challenger(db, quantity, horizon="24h"):
+    """A version from a study becomes champion once it beat the champion over the shadow days (D-49);
+    after a week without doing so it is retired. Return "champion", "retired" or None (still in shadow)."""
+    row = challenger(db, quantity, horizon)
+    if row is None:
+        return None
+    current = champion(db, quantity, horizon)
+    rival = model_source(current) if current is not None else BASELINE
+    days = paired_days(db, quantity, model_source(row), CHALLENGE_DAYS, rival)
+    if len(days) >= SHADOW_DAYS:
+        mine, theirs = (sum(values) for values in zip(*days[:SHADOW_DAYS], strict=True))
+        if mine < theirs:
+            promote(db, row["id"])
+            return "champion"
+    if len(days) >= CHALLENGE_DAYS:
+        with db:
+            db.execute("UPDATE models SET status = 'retired' WHERE id = ?", (row["id"],))
+        return "retired"
+    return None
 
 
 def active_source(db, quantity):

@@ -15,7 +15,7 @@ from housemind.forecaster.model import ROUNDS, SEARCH_SPACE, clean_params, train
 from housemind.forecaster.pairing import MAX_ATTEMPTS, digest, new_code, pair
 from housemind.forecaster.schema import MIGRATIONS
 from housemind.forecaster.trainer_api import serve
-from housemind.trainer.__main__ import Server, search
+from housemind.trainer.__main__ import Server
 
 TZ = ZoneInfo("Europe/Rome")
 NOW = START + timedelta(days=70)
@@ -89,12 +89,11 @@ def test_the_api_answers_only_to_a_paired_pc(db, api):
     assert bad.value.code == 400
 
 
-def test_the_pc_search_is_used_only_if_it_does_better(db, api, tmp_path):
+def test_hyperparameters_from_a_pc_are_used_only_if_they_do_better(db, api, tmp_path):
     server = Server(api)
     server.pair(new_code(db, NOW), "studio")
-    params, pinball, trials, fixed = search(server.data("consumption"), trials=4)
-    assert trials == 4 and pinball > 0 and fixed > 0
-    server.send("consumption", params, pinball, trials)
+    params = {"max_depth": 4, "learning_rate": 0.1, "min_child_weight": 20, "rounds": 150}
+    server.send("consumption", params, 0.1, 12)
     stored = db.execute("SELECT params FROM hyperparameters").fetchone()
     assert set(json.loads(stored["params"])) <= set(SEARCH_SPACE)
     train(db, "consumption", TZ, NOW, tmp_path / "models")

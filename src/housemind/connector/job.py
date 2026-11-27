@@ -4,7 +4,8 @@
 2. Rebuild the intervals that may have changed and that have ended (T3).
 3. Announce on MQTT up to when the readings are ready, so the forecaster can start.
 4. Rebuild and send again the periods a change from the pages touched (a CSV import, D-31, D-40).
-5. Once an hour, store a new weather forecast.
+5. Once an hour, store a new weather forecast; for the history from before the installation, ask the archive
+   of past forecasts, a month at a time (D-62).
 
 Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
 reported in the service health.
@@ -30,7 +31,17 @@ from housemind.connector.monitoring import Monitor, newest_reading
 from housemind.connector.privacy import apply_retention
 from housemind.connector.series import consumption, production
 from housemind.connector.sync import sync_readings
-from housemind.connector.weather import fetch_forecast, forecast_rows, last_issued, store_forecast
+from housemind.connector.weather import (
+    ARCHIVE_DAYS,
+    archive_days_missing,
+    archive_rows,
+    fetch_archive,
+    fetch_forecast,
+    forecast_rows,
+    last_issued,
+    store_archive,
+    store_forecast,
+)
 
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
@@ -39,10 +50,11 @@ SERIES = {"consumption": consumption, "pv": production}
 
 
 class Connector:
-    def __init__(self, settings, home_assistant=None, weather=fetch_forecast, clock=None):
+    def __init__(self, settings, home_assistant=None, weather=fetch_forecast, clock=None, archive=fetch_archive):
         self.settings = settings
         self.home_assistant = home_assistant or (lambda: HomeAssistant(settings.ha_url, settings.ha_token))
         self.weather = weather
+        self.archive = archive
         self.clock = clock or (lambda: datetime.now(UTC))
         self.retention_day = None
         self.monitor = Monitor(settings)
@@ -50,7 +62,7 @@ class Connector:
     def __call__(self, service):
         now = self.clock()
         errors = []
-        for step in (self.readings, self.rebuilds, self.forecast, self.retention, self.monitoring):
+        for step in (self.readings, self.rebuilds, self.forecast, self.past_weather, self.retention, self.monitoring):
             try:
                 step(service, now)
             except Exception as e:
@@ -136,3 +148,26 @@ class Connector:
             for _, valid, irr, temp, cloud, hum in rows
         ]
         service.bus.publish(WEATHER_UPDATED, WeatherUpdated(source=service.name, issued_at=issued_at, hours=hours))
+
+    def past_weather(self, service, now):
+        """Past forecasts for the days of history before the first live forecast, one month per run (D-62)."""
+        days = archive_days_missing(service.db, now)[:ARCHIVE_DAYS]
+        if not days:
+            return
+        home = service.config.home
+        rows = archive_rows(self.archive(home.latitude, home.longitude, days[0], days[-1]))
+        log.info("weather archive %s … %s: %d forecasts", days[0], days[-1], store_archive(service.db, rows, days, now))
+        hours = [
+            WeatherHour(
+                valid_at=valid,
+                issued_at=issued,
+                irradiance_w_m2=irr,
+                temperature_c=temp,
+                cloud_cover=cloud,
+                humidity=hum,
+            )
+            for issued, valid, irr, temp, cloud, hum in rows
+        ]
+        if hours:
+            event = WeatherUpdated(source=service.name, issued_at=now, hours=hours, archive=True)
+            service.bus.publish(WEATHER_UPDATED, event)

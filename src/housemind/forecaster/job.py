@@ -8,6 +8,10 @@ new version is trained.
 The work on a quantity starts when its first data arrive, not at the next hour or day: a new home gets its
 first forecast within minutes of the history, and until a first version is trained a training is tried
 every hour, so the first model comes as soon as the history is long enough.
+
+The heavy study runs on a paired PC (HOUSE-93): each night the forecaster marks a study as due when it is, and
+the weekly retraining uses the hyperparameters and the window of the last study. A version a study sent runs
+in shadow as challenger until it beats the champion.
 """
 
 import logging
@@ -25,14 +29,16 @@ from housemind.common.times import floor
 from housemind.forecaster.baseline import baseline_forecast
 from housemind.forecaster.data import Home, has_data, observations, store_series, store_weather
 from housemind.forecaster.features import HOUR
-from housemind.forecaster.model import champion, ever_trained, model_forecast, spec_for, train, usable
+from housemind.forecaster.model import PARAMS, champion, ever_trained, load, model_forecast, spec_for, train, usable
 from housemind.forecaster.monitor import (
     BASELINE,
     active_source,
     ask_before_training,
+    challenger,
     data_drift,
     decide,
     evaluate_day,
+    judge_challenger,
     level_change,
     model_source,
     retraining_due,
@@ -40,6 +46,7 @@ from housemind.forecaster.monitor import (
     suspicious,
     training_request,
 )
+from housemind.forecaster.studies import due_reason, request, settings_of
 
 log = logging.getLogger(__name__)
 DAY = timedelta(days=1)
@@ -85,6 +92,9 @@ class Forecaster:
         scored = evaluate_day(service.db, quantity, today - DAY)
         if scored:
             log.info("%s yesterday: %s", quantity, {s: round(v["pinball"], 3) for s, v in scored.items()})
+        verdict = judge_challenger(service.db, quantity)
+        if verdict:
+            log.info("%s: the version from the study is %s", quantity, verdict)
         for source, result in scored.items():
             method = BASELINE if source == BASELINE else "model"
             metrics.FORECAST_PINBALL.labels(quantity, method).set(result["pinball"])
@@ -112,12 +122,31 @@ class Forecaster:
                 len(service.db.execute("SELECT id FROM training_requests WHERE status = 'pending'").fetchall())
             )
             return
+        study = due_reason(service.db, quantity, now)
+        if study and request(service.db, quantity, study, now):
+            log.info("%s: a study is due on the paired PC (%s)", quantity, study)
         reason = retraining_due(service.db, quantity, drift, now, Home.of(home).sources())
         if reason:
             self.retrain(service, quantity, home, now, reason)
 
     def retrain(self, service, quantity, home, now, reason):
-        model_id, report = train(service.db, quantity, home, now, self.model_dir)
+        """A light training on the server, with the hyperparameters, trees, window and band of the last study."""
+        found = settings_of(service.db, quantity)
+        kwargs = {}
+        if found:
+            since = found.get("since")
+            days = found.get("window_days")
+            kwargs["since"] = datetime.fromisoformat(since) if since else now - timedelta(days=days) if days else None
+            kwargs["params"] = {**PARAMS, **found["params"]}
+            kwargs["trees"] = found.get("trees")
+            study_model = service.db.execute(
+                "SELECT m.file FROM studies s JOIN models m ON m.id = s.model_id WHERE s.quantity = ?"
+                " AND s.status = 'done' ORDER BY s.id DESC LIMIT 1",
+                (quantity,),
+            ).fetchone()
+            if study_model is not None:
+                kwargs["band"] = load(study_model["file"]).get("band")
+        model_id, report = train(service.db, quantity, home, now, self.model_dir, **kwargs)
         log.info("training (%s): %s", reason, report)
         row = champion(service.db, quantity)
         if model_id is None:
@@ -144,8 +173,18 @@ class Forecaster:
         """Forecast from ``issue``; False if the recent data are not there yet, to try again at the next run."""
         steps = {BASELINE: baseline_forecast(observations(service.db, quantity), issue, home.tz)}
         row = champion(service.db, quantity)
-        if usable(row, spec_for(quantity, "24h", home.sources())):
+        expected = spec_for(quantity, "24h", home.sources())
+        if usable(row, expected):
             steps[model_source(row)] = model_forecast(service.db, quantity, issue, home, row=row)
+        study = challenger(service.db, quantity)
+        if usable(study, expected):  # in shadow: stored and scored, never sent
+            store_forecast(
+                service.db,
+                quantity,
+                issue,
+                model_source(study),
+                model_forecast(service.db, quantity, issue, home, row=study),
+            )
         for source, values in steps.items():
             store_forecast(service.db, quantity, issue, source, values)
         source = active_source(service.db, quantity)

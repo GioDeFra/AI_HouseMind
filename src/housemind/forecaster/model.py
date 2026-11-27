@@ -77,7 +77,6 @@ SEARCH_SPACE = {
     "rounds": (20, 1500),
 }
 INTEGER = {"max_depth", "rounds"}
-LOG_SCALE = {"learning_rate", "min_child_weight", "reg_lambda"}
 ON_KW = 0.1  # heat pump: at or above this it counts as running
 MIN_CLASS_ROWS = 50  # with fewer running or stopped rows, a group does not fit that stage
 MIN_YEARS_FOR_SEASON = 2
@@ -591,7 +590,9 @@ def register(db, quantity, model, model_dir, now, scored, status, params_from, r
     return model_id, version, path
 
 
-def train(db, quantity, home, now, model_dir, horizon="24h", since=None, params=None, rounds=None, band=None):
+def train(
+    db, quantity, home, now, model_dir, horizon="24h", since=None, params=None, rounds=None, band=None, trees=None
+):
     """Train a new version if there is enough data; return (model id or None, a short report).
 
     The fixed hyperparameters and, if a PC of the home sent some, its own are both tried; the version keeps
@@ -604,13 +605,14 @@ def train(db, quantity, home, now, model_dir, horizon="24h", since=None, params=
     spec, inputs, train_rows, valid_rows = data
     q_base = baseline_on(inputs, valid_rows, home.tz)
     keep = np.isfinite(q_base[:, 1])
-    candidates = [("fixed", params or PARAMS, rounds or ROUNDS)]
+    candidates = [("study" if params else "fixed", params or PARAMS, rounds or ROUNDS)]
     received = latest_received(db, quantity) if params is None else None
     if received is not None:
         candidates.append(("home PC", *received))
     tried = []
     for source, candidate_params, candidate_rounds in candidates:
-        parts = fit_parts(train_rows, spec, candidate_params, candidate_rounds, inputs.step)
+        found = trees if source == "study" and trees and len(trees) == len(spec.groups) else None
+        parts = fit_parts(train_rows, spec, candidate_params, candidate_rounds, inputs.step, trees=found)
         model = {"spec": spec, "parts": parts, "band": band}
         q = predict_parts(model, valid_rows)
         ok = keep & np.isfinite(q[:, 1])
