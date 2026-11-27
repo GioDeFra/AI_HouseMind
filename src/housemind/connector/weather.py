@@ -3,14 +3,25 @@
 Every forecast is stored with the hour it was issued, so the models train on forecasts as they were known at
 the time, not on the weather measured later (D-04, T3). Only the position leaves the home, rounded to about
 a kilometre.
+
+For the history from before HouseMind was installed (imported from Home Assistant or a CSV), the forecasts
+come from Open-Meteo's archive of previous runs (D-62): ``<variable>_previous_day1`` is the forecast issued one
+day before, the lead a 24-hour forecast of HouseMind has; the variable without suffix is the latest run for
+that hour, which stands for the weather of the hours that have ended. The archive of the first hours of
+each run (Historical Forecast API) is never used: it is almost the measured weather and would make the
+models too confident (D-04). Where the archive has no value, the hour is stored empty.
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
 URL = "https://api.open-meteo.com/v1/forecast"
+ARCHIVE_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
+ARCHIVE_LEADS = {0: "", 1: "_previous_day1"}  # days before the hour the forecast was issued
+ARCHIVE_SINCE = datetime(2021, 1, 1, tzinfo=UTC)  # nothing older is asked: the archive has little before
+ARCHIVE_DAYS = 31  # days asked at once; also the size of one event
 VARIABLES = {
     "shortwave_radiation": "irradiance_w_m2",  # mean of the hour before the time given
     "temperature_2m": "temperature_c",
@@ -60,3 +71,70 @@ def store_forecast(db, rows):
 def last_issued(db):
     row = db.execute("SELECT MAX(issued_at) FROM weather").fetchone()
     return datetime.fromisoformat(row[0]) if row[0] else None
+
+
+def archive_url(latitude, longitude, first_day, last_day):
+    hourly = [f"{name}{suffix}" for suffix in ARCHIVE_LEADS.values() for name in VARIABLES]
+    query = {
+        "latitude": round(latitude, 2),
+        "longitude": round(longitude, 2),
+        "hourly": ",".join(hourly),
+        "start_date": first_day.isoformat(),
+        "end_date": last_day.isoformat(),
+        "timeformat": "unixtime",
+    }
+    return f"{ARCHIVE_URL}?{urlencode(query)}"
+
+
+def fetch_archive(latitude, longitude, first_day, last_day, timeout_s=60, opener=urlopen):
+    with opener(archive_url(latitude, longitude, first_day, last_day), timeout=timeout_s) as response:
+        return json.loads(response.read())
+
+
+def archive_rows(payload):
+    """Rows for the weather table from the archive: one per hour and lead, each with its own issue time."""
+    hourly = payload["hourly"]
+    times = hourly["time"]
+    rows = []
+    for days, suffix in ARCHIVE_LEADS.items():
+        columns = [hourly.get(f"{name}{suffix}") or [None] * len(times) for name in VARIABLES]
+        for i, t in enumerate(times):
+            valid = datetime.fromtimestamp(t, UTC)
+            values = [column[i] for column in columns]
+            if all(v is None for v in values):
+                continue
+            issued = (valid - timedelta(days=days)).isoformat(timespec="seconds")
+            rows.append((issued, valid.isoformat(timespec="seconds"), *values))
+    return rows
+
+
+def store_archive(db, rows, days, fetched_at):
+    """Store archive rows, marked as such, and remember the days asked (found or not)."""
+    with db:
+        db.executemany(
+            "INSERT OR IGNORE INTO weather (issued_at, valid_at, irradiance_w_m2, temperature_c, cloud_cover,"
+            " humidity, archive) VALUES (?, ?, ?, ?, ?, ?, 1)",
+            rows,
+        )
+        db.executemany(
+            "INSERT OR REPLACE INTO weather_archive (day, fetched_at) VALUES (?, ?)",
+            [(d.isoformat(), fetched_at.isoformat(timespec="seconds")) for d in days],
+        )
+    return len(rows)
+
+
+def archive_days_missing(db, now):
+    """Days of history with data but no live forecast and not yet asked to the archive, oldest first."""
+    first_data = db.execute("SELECT MIN(start) FROM intervals WHERE resolution = '1h'").fetchone()[0]
+    if first_data is None:
+        return []
+    first_live = db.execute("SELECT MIN(issued_at) FROM weather WHERE archive = 0").fetchone()[0]
+    end = datetime.fromisoformat(first_live) if first_live else now
+    start = max(datetime.fromisoformat(first_data), ARCHIVE_SINCE)
+    asked = {r[0] for r in db.execute("SELECT day FROM weather_archive")}
+    days, day = [], start.date()
+    while day <= min(end, now - timedelta(days=1)).date():
+        if day.isoformat() not in asked:
+            days.append(day)
+        day += timedelta(days=1)
+    return days

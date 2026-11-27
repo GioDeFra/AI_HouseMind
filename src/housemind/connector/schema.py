@@ -84,4 +84,13 @@ MIGRATIONS = [
         requested_at TEXT NOT NULL
     );
     """,
+    # Past weather forecasts for the history imported from before HouseMind was installed (D-62): marked as
+    # archive in the same table, and the days already asked to the archive, found or not.
+    """
+    ALTER TABLE weather ADD COLUMN archive INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE weather_archive (
+        day TEXT PRIMARY KEY,
+        fetched_at TEXT NOT NULL
+    );
+    """,
 ]

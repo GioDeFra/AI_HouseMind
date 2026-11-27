@@ -17,6 +17,12 @@ from housemind.connector.schema import MIGRATIONS
 from housemind.connector.weather import forecast_rows, forecast_url
 
 T0 = datetime(2026, 3, 1, 10, tzinfo=UTC)
+
+
+def no_archive(latitude, longitude, first_day, last_day):
+    return {"hourly": {"time": []}}  # the tests never ask the real archive of past forecasts
+
+
 NOW = datetime(2026, 3, 11, 10, 2, tzinfo=UTC)
 
 
@@ -153,7 +159,9 @@ def test_a_run_reads_builds_announces_and_stores_the_weather(db, config, tmp_pat
         weather_calls.append((lat, lon))
         return weather_payload(datetime(2026, 3, 11, 10, tzinfo=UTC))
 
-    job = Connector(svc.settings, home_assistant=FakeHomeAssistant, weather=weather, clock=lambda: NOW)
+    job = Connector(
+        svc.settings, home_assistant=FakeHomeAssistant, weather=weather, clock=lambda: NOW, archive=no_archive
+    )
     job.monitor.opener = RecordingHttp()
     job(svc)
 
@@ -183,7 +191,7 @@ def test_a_run_reads_builds_announces_and_stores_the_weather(db, config, tmp_pat
 @pytest.mark.requirement("RNF-04")
 def test_without_home_assistant_the_weather_still_runs(db, config, tmp_path):
     svc = service(db, config, tmp_path)
-    job = Connector(svc.settings, weather=lambda lat, lon: weather_payload(NOW), clock=lambda: NOW)
+    job = Connector(svc.settings, weather=lambda lat, lon: weather_payload(NOW), clock=lambda: NOW, archive=no_archive)
     with pytest.raises(RuntimeError, match="Home Assistant is not configured"):
         job(svc)
     assert db.execute("SELECT COUNT(*) FROM weather").fetchone()[0] == 3
@@ -196,7 +204,9 @@ def test_without_internet_the_readings_still_arrive(db, config, tmp_path):
     def offline(lat, lon):
         raise OSError("network is unreachable")
 
-    job = Connector(svc.settings, home_assistant=FakeHomeAssistant, weather=offline, clock=lambda: NOW)
+    job = Connector(
+        svc.settings, home_assistant=FakeHomeAssistant, weather=offline, clock=lambda: NOW, archive=no_archive
+    )
     job.monitor.opener = RecordingHttp()
     with pytest.raises(RuntimeError, match="forecast"):
         job(svc)

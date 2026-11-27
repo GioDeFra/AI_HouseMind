@@ -23,7 +23,12 @@ def main():
     service.on(WEATHER_UPDATED, WeatherUpdated, on_weather)
     forecaster = Forecaster(service.settings.data_dir / "models")
     if service.settings.trainer_port:
-        serve(service.settings.trainer_port, service.settings.database("forecaster"), service.config.home.timezone)
+        serve(
+            service.settings.trainer_port,
+            service.settings.database("forecaster"),
+            service.config,
+            model_dir=str(service.settings.data_dir / "models"),
+        )
     service.on(TRAINING_DECISION, TrainingDecision, forecaster.on_decision)
     status = StatusApi(service.settings, forecaster.quantities(service.config))
     service.serve_api(status.build(service.settings.api_key()))

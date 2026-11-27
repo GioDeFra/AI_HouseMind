@@ -110,4 +110,22 @@ MIGRATIONS = [
     """
     ALTER TABLE models ADD COLUMN features TEXT;
     """,
+    # The study on a PC of the home (HOUSE-93, D-54, D-58): when one is due and what it found, the past weather
+    # from the archive (D-62), and the version a study sends, which enters as challenger.
+    """
+    ALTER TABLE weather ADD COLUMN archive INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE studies (
+        id INTEGER PRIMARY KEY,
+        quantity TEXT NOT NULL,
+        horizon TEXT NOT NULL DEFAULT '24h',
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'due' CHECK (status IN ('due', 'done', 'failed')),
+        requested_at TEXT NOT NULL,
+        finished_at TEXT,
+        data_days REAL,
+        settings TEXT,
+        report TEXT,
+        model_id INTEGER
+    );
+    """,
 ]

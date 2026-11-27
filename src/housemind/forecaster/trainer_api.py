@@ -1,12 +1,14 @@
 """The small HTTP API a paired PC uses to train (D-54). Only on the home network, only with a token.
 
     POST /pair              {"code", "name"}                       -> {"token"}
-    GET  /data?quantity=q                                          -> observations and weather forecasts
+    GET  /study                                                    -> the studies due (HOUSE-93)
+    GET  /data?quantity=q&horizon=h                                -> observations and weather forecasts
+    POST /study             {"id", "model", "report", "reference", "settings"}
     POST /hyperparameters   {"quantity", "params", "pinball", "trials"}
 
-The data never leave the home network: the PC is in the same home. What comes back is checked: only known
-hyperparameters, inside their bounds (model.clean_params), and they are only a candidate the next training
-tries against the fixed ones.
+The data never leave the home's machines: the PC is in the same home, or the user's own machine reached
+through Tailscale (D-54). What comes back is checked: a model must read exactly the inputs this home has, and
+enters only as challenger; hyperparameters are kept inside their bounds (model.clean_params).
 """
 
 import json
@@ -19,12 +21,16 @@ from urllib.parse import parse_qs, urlparse
 
 from housemind.common import metrics
 from housemind.common.times import utc_text
+from housemind.forecaster.data import Home
 from housemind.forecaster.model import clean_params
 from housemind.forecaster.pairing import known_token, pair
+from housemind.forecaster.studies import accept, due
 
 log = logging.getLogger(__name__)
-QUANTITIES = {"consumption", "pv", "non_controllable"}
+QUANTITIES = {"consumption", "pv", "non_controllable", "heat_pump"}
+HORIZONS = {"24h", "2h"}
 MAX_BODY = 64 * 1024
+MAX_STUDY_BODY = 64 * 1024 * 1024  # a model of a few hundred trees per group of leads
 
 
 def connect(path):
@@ -33,7 +39,7 @@ def connect(path):
     return db
 
 
-def handler_for(db_path, timezone, clock):
+def handler_for(db_path, home, clock, model_dir=None, extra=lambda quantity: {}):
     class Handler(BaseHTTPRequestHandler):
         server_version = "HouseMind"
         sys_version = ""
@@ -50,9 +56,9 @@ def handler_for(db_path, timezone, clock):
             self.wfile.write(data)
             metrics.TRAINER_REQUESTS.labels(urlparse(self.path).path, str(status)).inc()
 
-        def body(self):
+        def body(self, limit=MAX_BODY):
             length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
+            if length > limit:
                 raise ValueError("body too large")
             return json.loads(self.rfile.read(length) or b"{}")
 
@@ -64,20 +70,32 @@ def handler_for(db_path, timezone, clock):
             db = connect(db_path)
             try:
                 path = urlparse(self.path).path
+                if path != "/pair" and not self.token_ok(db):
+                    return self.reply(401, {"error": "not paired"})
                 try:
-                    body = self.body()
+                    body = self.body(MAX_STUDY_BODY if path == "/study" else MAX_BODY)
                 except (ValueError, json.JSONDecodeError):
                     return self.reply(400, {"error": "bad request"})
                 if path == "/pair":
                     token = pair(db, body.get("code", ""), body.get("name", "pc"), clock())
                     return self.reply(200, {"token": token}) if token else self.reply(403, {"error": "wrong code"})
-                if not self.token_ok(db):
-                    return self.reply(401, {"error": "not paired"})
                 if path == "/hyperparameters":
                     return self.hyperparameters(db, body)
+                if path == "/study":
+                    return self.study(db, body)
                 return self.reply(404)
             finally:
                 db.close()
+
+        def study(self, db, body):
+            try:
+                sources = (extra(body.get("quantity")).get("extra") or {}).keys()
+                model_id = accept(db, body, home, model_dir, clock(), sources)
+            except (KeyError, TypeError, ValueError) as e:
+                log.warning("a study was refused: %s", e)
+                return self.reply(400, {"error": str(e)})
+            log.info("study %s received from a home PC: version %s enters as challenger", body.get("id"), model_id)
+            return self.reply(202, {"accepted": True, "model": model_id})
 
         def hyperparameters(self, db, body):
             quantity = body.get("quantity")
@@ -112,12 +130,16 @@ def handler_for(db_path, timezone, clock):
             db = connect(db_path)
             try:
                 url = urlparse(self.path)
-                if url.path != "/data":
+                if url.path not in ("/data", "/study"):
                     return self.reply(404)
                 if not self.token_ok(db):
                     return self.reply(401, {"error": "not paired"})
-                quantity = parse_qs(url.query).get("quantity", [""])[0]
-                if quantity not in QUANTITIES:
+                if url.path == "/study":
+                    return self.reply(200, {"due": due(db)})
+                query = parse_qs(url.query)
+                quantity = query.get("quantity", [""])[0]
+                horizon = query.get("horizon", ["24h"])[0]
+                if quantity not in QUANTITIES or horizon not in HORIZONS:
                     return self.reply(400, {"error": "unknown quantity"})
                 observations = [
                     [r["start"], r["kw"]]
@@ -126,17 +148,29 @@ def handler_for(db_path, timezone, clock):
                     )
                 ]
                 weather = [
-                    [r["valid_at"], r["issued_at"], r["irradiance_w_m2"], r["temperature_c"], r["cloud_cover"]]
+                    [
+                        r["valid_at"],
+                        r["issued_at"],
+                        r["irradiance_w_m2"],
+                        r["temperature_c"],
+                        r["cloud_cover"],
+                        r["archive"],
+                    ]
                     for r in db.execute("SELECT * FROM weather ORDER BY issued_at")
                 ]
                 return self.reply(
                     200,
                     {
                         "quantity": quantity,
-                        "timezone": timezone,
+                        "horizon": horizon,
+                        "timezone": str(home.tz),
+                        "latitude": home.latitude,
+                        "longitude": home.longitude,
+                        "holidays": home.country,
                         "now": utc_text(clock()),
                         "observations": observations,
                         "weather": weather,
+                        **extra(quantity),
                     },
                 )
             finally:
@@ -145,8 +179,12 @@ def handler_for(db_path, timezone, clock):
     return Handler
 
 
-def serve(port, db_path, timezone, clock=lambda: datetime.now(UTC), host="0.0.0.0"):  # noqa: S104 - home network
-    """Start the API in a background thread; return the server (port 0 picks a free one, for tests)."""
-    server = ThreadingHTTPServer((host, port), handler_for(str(db_path), timezone, clock))
+def serve(port, db_path, home, clock=lambda: datetime.now(UTC), host="0.0.0.0", model_dir=None):  # noqa: S104 - home network
+    """Start the API in a background thread; return the server (port 0 picks a free one, for tests).
+
+    ``home`` is the home configuration (or a bare time zone): the study needs its clock, place and holidays.
+    """
+    handler = handler_for(str(db_path), Home.of(home), clock, model_dir or str(db_path) + "-models")
+    server = ThreadingHTTPServer((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

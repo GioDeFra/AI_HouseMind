@@ -79,6 +79,7 @@ class WeatherHour(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     valid_at: datetime
+    issued_at: datetime | None = None  # only for the archive, where every hour has its own issue time
     irradiance_w_m2: float | None = None
     temperature_c: float | None = None
     cloud_cover: float | None = None
@@ -88,6 +89,7 @@ class WeatherHour(BaseModel):
 class WeatherUpdated(Event):
     issued_at: datetime
     hours: list[WeatherHour]
+    archive: bool = False  # past forecasts from the Open-Meteo archive, for the history before HouseMind (D-62)
 
 
 class ForecastStep(BaseModel):

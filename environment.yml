@@ -8,7 +8,7 @@ channels:
 dependencies:
   - python=3.14
   # data
-  - pandas
+  - pandas<3  # Evidently 0.7 (drift reports of the study, D-56) does not run with pandas 3
   - pyarrow
   # models
   - scikit-learn

@@ -112,6 +112,7 @@ def test_from_home_assistant_to_advice(tmp_path):
         home_assistant=lambda: HomeAssistantWithHistory(load_kw, pv_kw),
         weather=lambda lat, lon: weather,
         clock=lambda: now,
+        archive=lambda *days: {"hourly": {"time": []}},  # never the real archive in a test
     )
     sensors = {}
 

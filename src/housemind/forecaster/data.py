@@ -21,18 +21,21 @@ def store_series(db, event):
 
 
 def store_weather(db, event):
+    """Weather forecasts as received; archive ones never replace a forecast stored live (D-62)."""
+    verb = "INSERT OR IGNORE" if event.archive else "INSERT OR REPLACE"
     with db:
         db.executemany(
-            "INSERT OR REPLACE INTO weather (issued_at, valid_at, irradiance_w_m2, temperature_c, cloud_cover, humidity)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            f"{verb} INTO weather (issued_at, valid_at, irradiance_w_m2, temperature_c, cloud_cover, humidity, archive)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 (
-                    utc_text(event.issued_at),
+                    utc_text(h.issued_at or event.issued_at),
                     utc_text(h.valid_at),
                     h.irradiance_w_m2,
                     h.temperature_c,
                     h.cloud_cover,
                     h.humidity,
+                    int(event.archive),
                 )
                 for h in event.hours
             ],
@@ -65,6 +68,8 @@ class Home:
         """From a home configuration, or a bare time zone (a home without place and holidays)."""
         if isinstance(config_or_tz, Home):
             return config_or_tz
+        if isinstance(config_or_tz, str):
+            return cls(ZoneInfo(config_or_tz))
         home = getattr(config_or_tz, "home", None)
         if home is None:
             return cls(config_or_tz)
