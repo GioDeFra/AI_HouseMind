@@ -101,7 +101,22 @@ function showForecasts(status) {
     el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'primary', onclick: () => act(api('POST', `api/training/${p.quantity}`, { approve: true }), 'Addestramento approvato') }, 'Approva'),
       el('button', { type: 'button', onclick: () => act(api('POST', `api/training/${p.quantity}`, { approve: false }), 'Addestramento rifiutato per 7 giorni') }, 'Rifiuta'))));
-  $('forecasts').replaceChildren(...pending, ...parts);
+  $('forecasts').replaceChildren(...pending, ...parts, ...showStudies(status.studies));
+}
+
+function showStudies(studies) {
+  if (!studies) return [];
+  const last = Object.entries(studies.last).map(([q, s]) => el('li', {},
+    `${q}: studio del ${when(s.finished_at)}, finestra ${s.window}, pinball ${number(s.pinball)} (regola di base ${number(s.baseline_pinball)}), copertura ${percent(s.coverage)}`));
+  const pcs = studies.pcs.length
+    ? `PC abbinati: ${studies.pcs.map((p) => `${p.name} (ultima richiesta ${p.last_seen_at ? when(p.last_seen_at) : 'mai'})`).join(', ')}.`
+    : 'Nessun PC abbinato.';
+  const due = studies.due.length ? `Studi da fare: ${studies.due.map((s) => `${s.quantity} (${s.reason})`).join(', ')}.` : 'Nessuno studio da fare.';
+  return [el('h3', {}, 'Studio sul PC di casa'), el('p', {}, `${pcs} ${due}`),
+    studies.waiting_for_pc || !studies.pcs.length
+      ? el('p', { class: 'hint' }, 'Nessun PC sta facendo lo studio: la casa resta sulla regola di base o sul modello attuale, riaddestrato ogni settimana.')
+      : null,
+    last.length ? el('ul', {}, last) : null];
 }
 
 function bars(days) {

@@ -1,23 +1,27 @@
 """The forecaster's internal API for the control page (D-38, D-49, D-51): what each forecast uses and how good
-it is, the drift, and the trainings that wait for the administrator.
+it is, the drift, the trainings that wait for the administrator, and the studies on a paired PC (D-59).
 
 The administrator's answer does not come through here: it is an event (housemind/training/decision), handled
 on the forecaster's own thread.
 """
 
+import json
 import sqlite3
+from datetime import UTC, datetime
 
 from housemind.common.api import Api
 from housemind.forecaster.model import champion
 from housemind.forecaster.monitor import BASELINE, active_source, model_source
+from housemind.forecaster.studies import due, last_study, waiting_for_pc
 
 DAYS = 7
 
 
 class StatusApi:
-    def __init__(self, settings, quantities):
+    def __init__(self, settings, quantities, clock=lambda: datetime.now(UTC)):
         self.settings = settings
         self.quantities = quantities
+        self.clock = clock
 
     def db(self):
         db = sqlite3.connect(self.settings.database("forecaster"))
@@ -53,6 +57,24 @@ class StatusApi:
             "drift": [dict(r) for r in drift],
         }
 
+    def studies(self, db):
+        """Studies due, the PCs paired and when they last asked, the last study of each quantity (D-59)."""
+        last = {}
+        for quantity in self.quantities:
+            row = last_study(db, quantity)
+            if row is not None:
+                report = json.loads(row["report"] or "{}")
+                cv = report.get("cv") or {}
+                last[quantity] = {
+                    "finished_at": row["finished_at"],
+                    "window": report.get("window"),
+                    "pinball": (cv.get("model") or {}).get("pinball"),
+                    "baseline_pinball": (cv.get("baseline") or {}).get("pinball"),
+                    "coverage": (report.get("coverage") or {}).get("calibrated"),
+                }
+        pcs = [dict(r) for r in db.execute("SELECT name, created_at, last_seen_at FROM trainer_tokens ORDER BY name")]
+        return {"due": due(db), "waiting_for_pc": bool(waiting_for_pc(db, self.clock())), "pcs": pcs, "last": last}
+
     def status(self, request):
         db = self.db()
         try:
@@ -66,6 +88,7 @@ class StatusApi:
                 "baseline": BASELINE,
                 "quantities": [self.quantity(db, q) for q in self.quantities],
                 "pending": pending,
+                "studies": self.studies(db),
             }
         finally:
             db.close()

@@ -149,10 +149,12 @@ def test_the_study_runs_on_the_pc_and_its_model_enters_as_challenger(db, api, tm
     assert report["window"] == "all" and report["tuning"]["trials"] == 3
     assert report["seed"] == 0 and len(report["data_hash"]) == 64 and report["features_version"] >= 2
     assert report["days_with_weather"] > 0 and len(report["folds"]) >= 2
-    assert (tmp_path / "pc" / "studies" / "report-consumption-24h.json").exists()
+    # once sent, the data and the trials leave the PC; the report stays (HOUSE-94)
+    assert not (tmp_path / "pc" / "studies" / str(row["id"])).exists()
+    assert (tmp_path / "pc" / "reports" / f"{row['id']}-report-consumption-24h.json").exists()
     if evidently_works():  # the drift report of every feature, as HTML next to the report (D-56)
         assert report["drift_report"] == "drift-consumption-24h.html"
-        assert (tmp_path / "pc" / "studies" / "drift-consumption-24h.html").stat().st_size > 10_000
+        assert (tmp_path / "pc" / "reports" / f"{row['id']}-drift-consumption-24h.html").stat().st_size > 10_000
     # nothing to beat but the rule: it becomes champion and the shadow days against the rule decide
     assert champion(db, "consumption")["id"] == row["model_id"]
     assert settings_of(db, "consumption")["window"] == "all"

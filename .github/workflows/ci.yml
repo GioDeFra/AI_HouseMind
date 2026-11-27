@@ -69,6 +69,11 @@ jobs:
       - run: docker compose --file deploy/compose.yaml config --quiet
       - run: docker compose --file deploy/compose.yaml --file deploy/test-home.yaml config --quiet
       - run: docker build --file deploy/Dockerfile --tag housemind-services .
+      - name: Trainer for a PC of the home (HOUSE-94)
+        run: |
+          HOUSEMIND_SERVER=http://home:8765 docker compose --file deploy/trainer.compose.yaml config --quiet
+          docker build --file deploy/trainer/Dockerfile --tag housemind-trainer .
+          docker run --rm housemind-trainer --help
       - name: Image vulnerabilities (Trivy)
         run: >-
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --quiet
