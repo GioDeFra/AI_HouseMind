@@ -154,4 +154,15 @@ MIGRATIONS = [
         state TEXT
     );
     """,
+    # Commands for the devices in automatic mode (HOUSE-118): each one sent, until it is read back and while it holds.
+    """
+    CREATE TABLE sent_commands (
+        command_id INTEGER PRIMARY KEY,
+        device TEXT NOT NULL,
+        entity TEXT NOT NULL,
+        expect TEXT NOT NULL,
+        sent_at TEXT NOT NULL,
+        status TEXT NOT NULL
+    );
+    """,
 ]

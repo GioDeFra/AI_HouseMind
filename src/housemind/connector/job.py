@@ -11,6 +11,7 @@
    (HOUSE-105).
 8. Send the battery's charge and power and the tank's temperature as last read, when the home has those sensors
    (HOUSE-108).
+9. Read back the commands of the devices in automatic mode, and notice the changes made by hand (HOUSE-119).
 
 Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
 reported in the service health.
@@ -35,6 +36,7 @@ from housemind.common.events import (
 )
 from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
+from housemind.connector.commands import Commander
 from housemind.connector.extras import binary_extras, read_binary
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
@@ -91,6 +93,7 @@ class Connector:
         self.monitor = Monitor(settings)
         self.sent_periods = None
         self.presence = Presence()
+        self.commander = Commander(settings, clock=self.clock)
 
     def __call__(self, service):
         now = self.clock()
@@ -103,6 +106,7 @@ class Connector:
             self.periods,
             self.home_empty,
             self.device_state,
+            self.read_back,
             self.retention,
         )
         for step in (*steps, self.monitoring):
@@ -203,6 +207,11 @@ class Connector:
     def device_state(self, service, now):
         """The battery's charge and power and the tank's temperature as read now, for the planner (HOUSE-108)."""
         send_state(service, now)
+
+    def read_back(self, service, now):
+        """Whether the devices followed the commands, and changes made by hand (HOUSE-119)."""
+        if self.settings.ha_url and self.settings.ha_token:
+            self.commander.check(service, now)
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""

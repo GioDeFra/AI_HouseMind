@@ -4,8 +4,10 @@ from housemind.common.events import (
     FORECASTS_UPDATED,
     NOTIFICATIONS_SEND,
     PLAN_UPDATED,
+    COMMANDS_REQUEST,
     PREFIX,
     RULES_CHANGED,
+    CommandRequest,
     ForecastsUpdated,
     Health,
     Notification,
@@ -31,6 +33,7 @@ def main():
     service.on(PLAN_UPDATED, PlanUpdated, monitor.on_plan)
     service.on(NOTIFICATIONS_SEND, Notification, monitor.on_notification)
     service.on(RULES_CHANGED, RulesChanged, on_rules)  # the sources of home empty and night (HOUSE-104)
+    service.on(COMMANDS_REQUEST, CommandRequest, connector.commander.on_command)  # automatic mode (HOUSE-118)
     api = ConnectorApi(service.settings, service.config, connector.home_assistant)
     service.serve_api(api.build(service.settings.api_key()))
     service.run(connector if service.config else None, every_s=EVERY_S)

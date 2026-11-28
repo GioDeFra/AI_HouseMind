@@ -21,13 +21,22 @@ from zoneinfo import ZoneInfo
 
 from housemind.common import metrics
 from housemind.common.config import DeviceKind
-from housemind.common.events import NOTIFICATIONS_SEND, PLAN_UPDATED, Notification, PlanUpdated
+from housemind.common.events import (
+    COMMANDS_REQUEST,
+    NOTIFICATIONS_SEND,
+    PLAN_UPDATED,
+    CommandRequest,
+    Notification,
+    PlanUpdated,
+)
 from housemind.common.presence import check_presence
 from housemind.common.rules import base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
+from housemind.planner.commands import REPEAT_AFTER, command_for
 from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
+from housemind.planner.modes import modes
 from housemind.planner.rule_savings import keep_inputs
 from housemind.planner.notify import THRESHOLD_EUR, quiet, to_send, triggers
 from housemind.planner.state import start_state
@@ -322,6 +331,7 @@ class Planner:
                 "UPDATE requests SET status = 'planned' WHERE status = 'open' AND device = ?",
                 [(device,) for device in plan.devices],
             )
+        self.send_commands(service, plan, plan_id, known)
         now = self.clock()
         found = triggers(known, plan, advice, tz, NOTIFY_FROM_EUR)
         for trigger in to_send(service.db, found, now, quiet(known, now, tz)):  # D-72
@@ -334,6 +344,69 @@ class Planner:
             service.bus.publish(NOTIFICATIONS_SEND, notification)
             metrics.NOTIFICATIONS.labels(service.name).inc()
         return plan
+
+    def send_commands(self, service, plan, plan_id, known):
+        """The first hour of the plan to every device in automatic mode, each command checked first (HOUSE-118)."""
+        if plan.fallback:
+            return []  # a safe plan leaves every device on its own controller
+        now = self.clock()
+        sent = []
+        for device_id, row in modes(service.db, service.config, now).items():
+            if row["mode"] != "automatic":
+                continue
+            device = service.config.device(device_id)
+            model = known.models.get(device_id)
+            command = command_for(device, plan, model)
+            if command is None or self.repeated(service.db, device_id, command, now):
+                continue
+            refused = []
+            call = {k: command[k] for k in ("domain", "service", "data", "expect")}
+            with service.db:
+                command_id = service.db.execute(
+                    "INSERT INTO commands (sent_at, device, value, reason, origin, result, plan_id, entity, call, detail)"
+                    " VALUES (?, ?, ?, ?, 'plan', ?, ?, ?, ?, ?)",
+                    (
+                        utc_text(now),
+                        device_id,
+                        command["value"],
+                        command["reason"],
+                        "refused" if refused else "pending",
+                        plan_id,
+                        device.control,
+                        json.dumps(call),
+                        "; ".join(refused) or None,
+                    ),
+                ).lastrowid
+            if refused:
+                log.warning("command to %s refused: %s", device_id, "; ".join(refused))
+                continue
+            event = CommandRequest(
+                source=service.name, command_id=command_id, device=device_id, entity=device.control, **call
+            )
+            service.bus.publish(COMMANDS_REQUEST, event)
+            sent.append(event)
+        return sent
+
+    def repeated(self, db, device_id, command, now):
+        """The same call was already sent to the device and followed, not long ago."""
+        last = db.execute(
+            "SELECT sent_at, call, result FROM commands WHERE device = ? AND result IN ('sent', 'confirmed', 'pending')"
+            " ORDER BY id DESC LIMIT 1",
+            (device_id,),
+        ).fetchone()
+        if last is None or now - datetime.fromisoformat(last["sent_at"]) >= REPEAT_AFTER:
+            return False
+        call = {k: command[k] for k in ("domain", "service", "data", "expect")}
+        return json.loads(last["call"] or "{}") == json.loads(json.dumps(call))
+
+    def on_result(self, service, event):
+        """What the connector read back: sent, failed, confirmed or not followed, kept with the command."""
+        now = self.clock()
+        with service.db:
+            service.db.execute(
+                "UPDATE commands SET result = ?, detail = COALESCE(?, detail), confirmed_at = ? WHERE id = ?",
+                (event.result, event.detail, utc_text(now), event.command_id),
+            )
 
     def advance(self, db, known, plan):
         """The state after the first hour of the plan: where the next plan starts from."""
