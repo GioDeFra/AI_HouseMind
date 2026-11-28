@@ -20,6 +20,10 @@ BOXES = {
     "ev_charger": {"kinds": POWER_KINDS, "many": True, "device": "ev_charger"},
     "non_controllable": {"kinds": POWER_KINDS, "many": True},
     "environment": {"kinds": {"temperature", "humidity"}, "many": True},
+    # the measured state of the devices (HOUSE-108): battery charge and power, tank temperature (top and bottom)
+    "battery_soc": {"kinds": {"state_of_charge"}, "many": False},
+    "battery_power": {"kinds": POWER_KINDS - {"counter", "energy"}, "many": False},
+    "tank_temperature": {"kinds": {"temperature"}, "many": True},
 }
 DEVICE_BOXES = [box for box, rule in BOXES.items() if "device" in rule]
 

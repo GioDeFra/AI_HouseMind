@@ -26,6 +26,7 @@ class Kind(StrEnum):
     ENERGY = "energy"
     TEMPERATURE = "temperature"
     HUMIDITY = "humidity"
+    STATE_OF_CHARGE = "state_of_charge"  # the charge of a battery, as a share or as energy (HOUSE-108)
 
 
 # Units accepted for each kind of sensor; anything else is a setup mistake.
@@ -35,6 +36,7 @@ UNITS = {
     Kind.ENERGY: {"Wh", "kWh"},
     Kind.TEMPERATURE: {"°C"},
     Kind.HUMIDITY: {"%"},
+    Kind.STATE_OF_CHARGE: {"%", "kWh"},
 }
 
 
@@ -69,6 +71,8 @@ class Sensors(Model):
     submeters: list[Sensor] = []
     indoor_temperature: Sensor | None = None
     indoor_humidity: Sensor | None = None
+    # the state of the devices the plan moves: battery charge and power, tank temperature (HOUSE-108)
+    states: list[Sensor] = []
 
     def all(self):
         """Every declared sensor with its role."""
@@ -81,6 +85,7 @@ class Sensors(Model):
         }
         found = [(role, s) for role, s in single.items() if isinstance(s, Sensor)]
         found += [("pv", s) for s in self.pv] + [("submeter", s) for s in self.submeters]
+        found += [("state", s) for s in self.states]
         return found
 
     @model_validator(mode="after")
@@ -126,6 +131,11 @@ class Device(Model):
     # shiftable cycle: the Home Assistant entity (an input_datetime) where the family sets the time by which a cycle
     # loaded "to start when convenient" must end (HOUSE-105)
     request: str | None = None
+    # battery: the sensor of its charge, % or kWh (HOUSE-108); its ``power`` is positive when charging
+    soc: str | None = None
+    # water heater: the temperature of its tank, one sensor or two (top and bottom, averaged) (HOUSE-108)
+    temperature: str | list[str] | None = None
+    setpoint_c: float | None = Field(default=None, ge=30, le=80)  # water heater: thermostat setpoint, if known
     # heat pump: forecast and left to its thermostat (the default), or managed by the plan (D-67)
     mode: Literal["forecast", "managed"] | None = None
 
@@ -138,6 +148,10 @@ class Device(Model):
             raise ValueError(f"{self.id}: min_kw is above max_kw")
         if self.mode is not None and self.kind != DeviceKind.HEAT_PUMP:
             raise ValueError(f"{self.id}: only a heat pump is forecast or managed")
+        if self.soc is not None and self.kind != DeviceKind.BATTERY:
+            raise ValueError(f"{self.id}: only a battery has a state of charge")
+        if self.temperature is not None and self.kind != DeviceKind.WATER_HEATER:
+            raise ValueError(f"{self.id}: only a water heater has a tank temperature")
         if self.request is not None and (
             self.kind != DeviceKind.SHIFTABLE_CYCLE or not self.request.startswith("input_datetime.")
         ):
@@ -187,6 +201,15 @@ class HouseConfig(Model):
             missing = [p for p in power if p not in sources]
             if missing:
                 raise ValueError(f"{device.id}: power sensor {', '.join(missing)} is not declared in sensors")
+            kinds = {sensor.source: sensor.kind for _, sensor in self.sensors.all()}
+            temperature = [device.temperature] if isinstance(device.temperature, str) else device.temperature or []
+            for source, kind in [(device.soc, Kind.STATE_OF_CHARGE)] * bool(device.soc) + [
+                (t, Kind.TEMPERATURE) for t in temperature
+            ]:
+                if kinds.get(source) != kind:
+                    raise ValueError(f"{device.id}: {source} is not a declared {kind} sensor")
+            if len(temperature) > 2:
+                raise ValueError(f"{device.id}: a tank has one temperature sensor, or two (top and bottom)")
         return self
 
     def device(self, device_id):

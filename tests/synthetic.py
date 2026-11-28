@@ -109,7 +109,9 @@ def device_home(days, seed=0, start=START, rome_offset=1, humid=70.0):
     heat_per_c = TANK_LITRES * 4.186 / 3600
     e_set, e_low = 5 * heat_per_c, 3.5 * heat_per_c
     heat, on, water = e_set, False, np.zeros(quarters)
+    stored = np.zeros(quarters)  # heat in the tank at the start of each step
     for k in range(quarters):
+        stored[k] = heat
         on = heat < e_low or (on and heat < e_set)
         water[k] = TANK_KW if on else 0.0
         heat += TANK_COP * water[k] * 0.25 - draw[k] - TANK_LOSS_KWH_DAY / 96
@@ -133,5 +135,6 @@ def device_home(days, seed=0, start=START, rome_offset=1, humid=70.0):
         "quarter_hour": q_hour % 24,
         "water_heater": water,
         "hot_water_heat": draw,
+        "tank_heat": stored,
         "washer": washer,
     }

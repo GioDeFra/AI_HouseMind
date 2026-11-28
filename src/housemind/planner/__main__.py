@@ -2,6 +2,7 @@
 
 from housemind.common.events import (
     CYCLE_REQUESTED,
+    STATE_UPDATED,
     DEVICES_UPDATED,
     FORECASTS_UPDATED,
     PRESENCE_UPDATED,
@@ -14,6 +15,7 @@ from housemind.common.events import (
     PresenceUpdated,
     RulesChanged,
     SeriesUpdated,
+    StateUpdated,
     WeatherUpdated,
 )
 from housemind.common.service import Service
@@ -33,6 +35,7 @@ def main():
     service.on(WEATHER_UPDATED, WeatherUpdated, planner.on_weather)
     service.on(PRESENCE_UPDATED, PresenceUpdated, planner.on_presence)
     service.on(CYCLE_REQUESTED, CycleRequested, planner.on_request)
+    service.on(STATE_UPDATED, StateUpdated, planner.on_state)
     service.serve_api(PlannerApi(service.settings, service.config, planner).build(service.settings.api_key()))
     service.run()
 

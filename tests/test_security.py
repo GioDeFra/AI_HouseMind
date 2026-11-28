@@ -30,6 +30,7 @@ PUBLISHES = {
         events.WEATHER_UPDATED,
         events.PRESENCE_UPDATED,
         events.CYCLE_REQUESTED,
+        events.STATE_UPDATED,
     ],
     "forecaster": [events.FORECASTS_UPDATED, events.NOTIFICATIONS_SEND, events.DEVICES_UPDATED],
     "planner": [events.PLAN_UPDATED, events.NOTIFICATIONS_SEND, events.COMMANDS_REQUEST],
@@ -50,6 +51,7 @@ LISTENS = {
         events.WEATHER_UPDATED,
         events.PRESENCE_UPDATED,
         events.CYCLE_REQUESTED,
+        events.STATE_UPDATED,
         events.RULES_CHANGED,
     ],
 }

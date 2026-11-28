@@ -88,6 +88,8 @@ class PlannerApi:
             "reason": last.reason if last else None,
             "in_plan": sorted(last.devices) if last else [],
             "left_alone": last.left_alone if last else {},
+            # measured or estimated, and the age of the last reading, for the battery and the tank (HOUSE-108)
+            "state": getattr(self.planner, "state_source", {}),
         }
 
     def change_mode(self, request):

@@ -24,6 +24,7 @@ TRAINING_DECISION = f"{PREFIX}/training/decision"
 PERIODS_CHANGED = f"{PREFIX}/periods/changed"
 PRESENCE_UPDATED = f"{PREFIX}/presence/updated"
 CYCLE_REQUESTED = f"{PREFIX}/requests/cycle"
+STATE_UPDATED = f"{PREFIX}/devices/state"
 DEVICES_UPDATED = f"{PREFIX}/devices/models"
 
 
@@ -77,7 +78,15 @@ class SeriesUpdated(Event):
     ``device`` names the device whose own power a "device" series is, for the device models (D-69)."""
 
     quantity: Literal[
-        "consumption", "non_controllable", "pv", "heat_pump", "indoor_temperature", "indoor_humidity", "device"
+        "consumption",
+        "non_controllable",
+        "pv",
+        "heat_pump",
+        "indoor_temperature",
+        "indoor_humidity",
+        "device",
+        "soc",
+        "tank_temperature",
     ]
     resolution: Literal["15min", "1h"]
     points: list[SeriesPoint]
@@ -199,6 +208,22 @@ class CycleRequested(Event):
 
     device: str
     finish_by: datetime
+
+
+class DeviceState(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    device: str
+    quantity: Literal["soc_kwh", "battery_kw", "tank_c"]
+    value: float
+    measured_at: datetime
+
+
+class StateUpdated(Event):
+    """The measured state of the battery and of the tank, as the sensors read it now (HOUSE-108): the charge in
+    kWh, the battery's power (positive when charging), the tank's mean temperature."""
+
+    states: list[DeviceState]
 
 
 class RulesChanged(Event):

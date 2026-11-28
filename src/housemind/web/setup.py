@@ -57,6 +57,20 @@ def devices_of(draft):
     return devices
 
 
+def attach_states(devices, boxes):
+    """The measured state goes to the battery and to the water heater of the home (HOUSE-108)."""
+    battery = next((d for d in devices if d.get("kind") == "battery"), None)
+    if battery is not None:
+        if boxes.get("battery_soc"):
+            battery["soc"] = boxes["battery_soc"][0]
+        if boxes.get("battery_power"):
+            battery["power"] = boxes["battery_power"][0]
+    heater = next((d for d in devices if d.get("kind") == "water_heater"), None)
+    if heater is not None and boxes.get("tank_temperature"):
+        found = boxes["tank_temperature"][:2]
+        heater["temperature"] = found[0] if len(found) == 1 else found
+
+
 def home_file(draft):
     """The home file (as a dict) for a draft of the page."""
     boxes = draft.get("boxes", {})
@@ -67,8 +81,10 @@ def home_file(draft):
         return sensor_entry(found[0], sensors) if found else None
 
     devices = devices_of(draft)
-    device_sensors = [d["power"] for d in devices if isinstance(d.get("power"), str)]
-    device_sensors += [p for d in devices if isinstance(d.get("power"), list) for p in d["power"]]
+    states = [*boxes.get("battery_soc", []), *boxes.get("battery_power", []), *boxes.get("tank_temperature", [])]
+    attach_states(devices, boxes)
+    device_sensors = [d["power"] for d in devices if isinstance(d.get("power"), str) and d["power"] not in states]
+    device_sensors += [p for d in devices if isinstance(d.get("power"), list) for p in d["power"] if p not in states]
     submeters = []
     for entity in [*device_sensors, *boxes.get("non_controllable", [])]:
         if entity not in [s["source"] for s in submeters]:
@@ -85,6 +101,8 @@ def home_file(draft):
         section["pv"] = [sensor_entry(e, sensors) for e in boxes["pv"]]
     if submeters:
         section["submeters"] = submeters
+    if states:
+        section["states"] = [sensor_entry(e, sensors) for e in states]
     for entity in boxes.get("environment", []):
         role = {"temperature": "indoor_temperature", "humidity": "indoor_humidity"}.get(
             sensors.get(entity, {}).get("kind")

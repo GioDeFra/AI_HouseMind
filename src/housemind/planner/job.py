@@ -27,6 +27,7 @@ from housemind.common.rules import base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
 from housemind.planner.home import STEP, Known, plan_home
+from housemind.planner.state import start_state
 from housemind.planner.tariff import buy_price
 
 log = logging.getLogger(__name__)
@@ -84,6 +85,7 @@ class Planner:
         self.comfort_level = "balanced"
         self.issued_at = None
         self.last_plan = None
+        self.state_source = {}
 
     def load_rules(self, service):
         _, self.rules, _ = stored_rules(service.db, service.config.devices)
@@ -212,7 +214,10 @@ class Planner:
             for r in db.execute("SELECT * FROM weather")
         }
         models = {r["device"]: json.loads(r["model"]) for r in db.execute("SELECT * FROM device_models")}
-        state = {r["name"]: json.loads(r["value"]) for r in db.execute("SELECT * FROM state")}
+        state = {
+            r["name"]: json.loads(r["value"])
+            for r in db.execute("SELECT * FROM state WHERE name NOT LIKE 'measured:%'")
+        }
         presence = state.pop("presence", None)
         if presence is not None:
             presence["empty"] = [
@@ -236,6 +241,22 @@ class Planner:
             presence=presence,
         )
 
+    def on_state(self, service, event):
+        """The battery's charge and the tank's temperature as the sensors read them (HOUSE-108)."""
+        self.keep_state(
+            service.db,
+            {f"measured:{s.device}:{s.quantity}": [s.value, s.measured_at.isoformat()] for s in event.states},
+        )
+
+    def measured(self, db):
+        """{(device, quantity): (value, measured_at)} as last received."""
+        found = {}
+        for row in db.execute("SELECT name, value FROM state WHERE name LIKE 'measured:%'"):
+            _, device, quantity = row["name"].split(":", 2)
+            value, at = json.loads(row["value"])
+            found[(device, quantity)] = (value, datetime.fromisoformat(at))
+        return found
+
     def keep_state(self, db, values):
         with db:
             db.executemany(
@@ -250,8 +271,10 @@ class Planner:
         self.close_requests(service.db, self.clock())
         known = self.known(service, start)
         battery = battery_of(config)
+        self.state_source = start_state(known, self.measured(service.db), self.clock())
         if battery is not None and "soc_kwh" not in known.state:
-            known.state["soc_kwh"] = battery.capacity_kwh / 2  # no battery sensor yet: start half full
+            known.state["soc_kwh"] = battery.capacity_kwh / 2  # never measured nor planned yet: start half full
+        self.last_start = dict(known.state)
         plan = plan_home(known)
         metrics.PLAN_SECONDS.observe(plan.solve_s)
         metrics.PLAN_LAST_SECONDS.set(plan.solve_s)

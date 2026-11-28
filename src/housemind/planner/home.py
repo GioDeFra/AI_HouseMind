@@ -271,14 +271,20 @@ def build(known):
     if battery is not None:
         reserve = rule(known.rules, "battery_reserve")
         soc_min = min(max((reserve["percent"] / 100) if reserve else RESERVE, 0.0), 1.0) * battery.capacity_kwh
+        # measured on the home (HOUSE-108): the efficiency found, and never more capacity than declared
+        fitted = known.models.get(battery.id, {})
+        fitted = fitted.get("params", {}) if fitted.get("ready") else {}
+        capacity = min(battery.capacity_kwh, fitted.get("capacity_kwh", battery.capacity_kwh))
+        soc_min = min(soc_min, capacity)
+        efficiency = fitted.get("efficiency", EFFICIENCY)
         problem.battery = opt.Battery(
             battery.max_charge_kw or battery.capacity_kwh / 2,
             battery.max_discharge_kw or battery.capacity_kwh / 2,
-            EFFICIENCY,
+            efficiency,
             soc_min,
-            battery.capacity_kwh,
-            min(max(state.get("soc_kwh", battery.capacity_kwh / 2), soc_min), battery.capacity_kwh),
-            stored_value=EFFICIENCY,  # a kWh left at the end is worth what it saves later, at a mean price (D-50)
+            capacity,
+            min(max(state.get("soc_kwh", capacity / 2), soc_min), capacity),
+            stored_value=efficiency,  # a kWh left at the end is worth what it saves later, at a mean price (D-50)
         )
     hours = [start - timedelta(minutes=start.minute) + i * HOUR for i in range(problem.hours)]
     sin_h, cos_h = hour_terms([t.astimezone(tz).hour for t in hours])
