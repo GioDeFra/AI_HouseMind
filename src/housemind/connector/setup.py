@@ -141,7 +141,17 @@ def propose(prefs, found, room_of):
     return boxes
 
 
-CONTROL_DOMAINS = ("climate", "water_heater", "switch", "number", "select", "input_number", "input_boolean")
+CONTROL_DOMAINS = (
+    "climate",
+    "water_heater",
+    "switch",
+    "number",
+    "select",
+    "input_number",
+    "input_boolean",
+    "humidifier",
+    "button",
+)
 
 
 def controls(states):

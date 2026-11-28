@@ -4,8 +4,12 @@ Every device starts in advice. Automatic comes one device at a time and only thr
 a command entity and its own power sensor, HouseMind needs at least 7 days of plans on the home and a trained
 model in use. For 24 hours the trial shows what would have been commanded, without commanding it; then the
 administrator confirms. Going back to advice (one device, or all at once) is always allowed.
+
+In automatic mode (HOUSE-118) the device also needs its model ready (D-69). A pause that is over gives the device
+back the mode it had.
 """
 
+import json
 from datetime import datetime, timedelta
 
 from housemind.common.config import DeviceKind
@@ -17,9 +21,23 @@ TRIAL_FOR = timedelta(hours=24)
 PAUSE_FOR = timedelta(hours=2)  # manual use pauses HouseMind on that device (D-36)
 
 
-def modes(db, config):
-    """{device: row} for every device of the home; a device never set is in advice."""
+def modes(db, config, now=None):
+    """{device: row} for every device of the home; a device never set is in advice. With ``now``, a pause that
+    is over gives the device back its mode."""
     stored = {r["device"]: dict(r) for r in db.execute("SELECT * FROM device_modes")}
+    if now is not None:
+        for device, row in stored.items():
+            over = (
+                row["mode"] == "paused" and row["paused_until"] and datetime.fromisoformat(row["paused_until"]) <= now
+            )
+            if over and row.get("resume_mode"):
+                with db:
+                    db.execute(
+                        "UPDATE device_modes SET mode = ?, paused_until = NULL, resume_mode = NULL, since = ?"
+                        " WHERE device = ?",
+                        (row["resume_mode"], utc_text(now), device),
+                    )
+                stored[device] = {**row, "mode": row["resume_mode"], "paused_until": None, "resume_mode": None}
     return {d.id: stored.get(d.id, {"device": d.id, "mode": "advice"}) for d in config.devices}
 
 
@@ -35,6 +53,10 @@ def missing_for_automatic(db, device, model_in_use, now):
         missing.append("meno di 7 giorni di piani sulla casa")
     if not model_in_use:
         missing.append("nessun modello addestrato in uso")
+    if device.kind != DeviceKind.BATTERY:
+        row = db.execute("SELECT model FROM device_models WHERE device = ?", (device.id,)).fetchone()
+        if row is None or not json.loads(row["model"]).get("ready"):
+            missing.append("il modello del dispositivo non è ancora pronto")
     return missing
 
 

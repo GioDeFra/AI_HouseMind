@@ -152,6 +152,32 @@ class PlanUpdated(Event):
     comfort: dict | None = None
 
 
+class CommandRequest(Event):
+    """A step of the plan for a device in automatic mode, as a Home Assistant service call (HOUSE-118).
+
+    ``expect`` is what the entity must show once the call is done: its state, or an attribute and its value; the
+    connector reads it back and reports whether the device followed."""
+
+    command_id: int
+    device: str
+    entity: str
+    domain: str
+    service: str
+    data: dict = {}
+    expect: dict = {}
+
+
+class CommandResult(Event):
+    """What became of a command (HOUSE-119): sent or failed by the connector, then confirmed when the entity shows
+    what was asked, not followed when it does not, overridden when someone changed it by hand afterwards, replaced
+    when a newer command for the same entity came before it was read back."""
+
+    command_id: int
+    device: str
+    result: Literal["sent", "failed", "confirmed", "not_followed", "overridden", "replaced"]
+    detail: str | None = None
+
+
 class Notification(Event):
     """A message for the family. One the planner's rules decided (D-72) carries its ``kind`` and ``facts``: the
     connector may have the assistant reword it, and sends the message itself when the assistant cannot."""
