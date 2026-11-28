@@ -26,6 +26,7 @@ from housemind.common.presence import check_presence
 from housemind.common.rules import base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
+from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
 from housemind.planner.state import start_state
 from housemind.planner.tariff import buy_price
@@ -86,6 +87,7 @@ class Planner:
         self.issued_at = None
         self.last_plan = None
         self.state_source = {}
+        self.last_comfort = None
 
     def load_rules(self, service):
         _, self.rules, _ = stored_rules(service.db, service.config.devices)
@@ -288,6 +290,14 @@ class Planner:
             self.advance(service.db, known, plan)
         self.last_plan = plan
         plan_id = self.store(service.db, plan, reason)
+        buy = [buy_price(config.tariff, t.astimezone(tz)) for t in plan.times]
+        sell = [config.tariff.sell_eur_kwh] * len(plan.times)
+        advice = advise(plan, config, tz, buy, sell)
+        self.keep_advice(service.db, plan_id, advice)
+        if reason == "hourly":  # the hour the plan starts is the one carried out (HOUSE-111)
+            keep_saving(service.db, plan, buy, sell)
+        self.last_comfort = comfort_of(known, plan)
+        today, month = savings(service.db, self.clock(), tz)
         service.bus.publish(
             PLAN_UPDATED,
             PlanUpdated(
@@ -297,11 +307,14 @@ class Planner:
                 estimated_cost_eur=plan.cost_eur,
                 estimated_saving_eur=plan.saving_eur,
                 fallback=plan.fallback,
+                starts_at=plan.times[0],
+                devices=devices_of(plan),
+                advice=[a.text for a in advice],
+                saving_today_eur=today,
+                saving_month_eur=month,
+                comfort=self.last_comfort,
             ),
         )
-        buy = [buy_price(config.tariff, t.astimezone(tz)) for t in plan.times]
-        advice = advise(plan, config, tz, buy, [config.tariff.sell_eur_kwh] * len(plan.times))
-        self.keep_advice(service.db, plan_id, advice)
         with service.db:
             service.db.executemany(
                 "UPDATE requests SET status = 'planned' WHERE status = 'open' AND device = ?",

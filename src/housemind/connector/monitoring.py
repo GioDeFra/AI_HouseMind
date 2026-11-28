@@ -2,7 +2,9 @@
 
 The connector listens to the state of every service, the forecast in use and the latest plan, and every
 5 minutes writes four sensors in Home Assistant: overall status, age of the newest reading, forecast in use,
-estimated saving. Their history and graphs are Home Assistant's own. When a service stops answering or the
+estimated saving. For the dashboard (HOUSE-111) it also writes the saving of the day and of the month, the
+advice, the plan of each device and the forecasts with their P10-P90 band, hour by hour in the attributes, and
+the comfort now; ``deploy/homeassistant/housemind-dashboard.yaml`` is a ready dashboard of them. Their history and graphs are Home Assistant's own. When a service stops answering or the
 readings stop arriving, a notification goes to the phone, once per problem, and once more when it is over.
 Prometheus and Grafana (deploy/monitoring) are for development and test; this is what the family sees.
 """
@@ -44,6 +46,7 @@ class Monitor:
         self.methods = {}
         self.plan = None
         self.problems = set()
+        self.forecasts = {}
 
     # events --------------------------------------------------------------------------------------------
     def on_health(self, service, event):
@@ -52,6 +55,7 @@ class Monitor:
     def on_forecast(self, service, event):
         if event.horizon == "24h":  # the sensor shows what the day's plan uses
             self.methods[event.quantity] = event.method
+            self.forecasts[event.quantity] = event
 
     def on_plan(self, service, event):
         self.plan = event
@@ -132,12 +136,72 @@ class Monitor:
             ),
         ]
 
+    def dashboard(self):
+        """The sensors of the dashboard (HOUSE-111): saving, advice, each device's plan, forecasts, comfort."""
+        found = []
+        plan = self.plan
+        if plan is not None and plan.saving_today_eur is not None:
+            for key, value, name in (
+                ("saving_today", plan.saving_today_eur, "HouseMind risparmio di oggi"),
+                ("saving_month", plan.saving_month_eur, "HouseMind risparmio del mese"),
+            ):
+                found.append((f"sensor.housemind_{key}", value, {"friendly_name": name, "unit_of_measurement": "EUR"}))
+            found.append(
+                (
+                    "sensor.housemind_advice",
+                    len(plan.advice),
+                    {"friendly_name": "HouseMind consigli", "advice": plan.advice},
+                )
+            )
+            hours = [
+                (plan.starts_at + timedelta(hours=k)).isoformat() for k in range(24)
+            ] if plan.starts_at else []  # fmt: skip
+            for device, kw in plan.devices.items():
+                found.append(
+                    (
+                        f"sensor.housemind_plan_{device}",
+                        kw[0] if kw else 0.0,
+                        {
+                            "friendly_name": f"HouseMind piano {device}",
+                            "unit_of_measurement": "kW",
+                            "hours": hours,
+                            "kw": kw,
+                        },
+                    )
+                )
+            if plan.comfort and plan.comfort.get("temperature") is not None:
+                found.append(
+                    (
+                        "sensor.housemind_comfort",
+                        round(plan.comfort["temperature"], 1),
+                        {"friendly_name": "HouseMind comfort", "unit_of_measurement": "°C", **plan.comfort},
+                    )
+                )
+        for quantity, event in self.forecasts.items():
+            steps = event.steps
+            found.append(
+                (
+                    f"sensor.housemind_forecast_{quantity}",
+                    round(steps[0].p50, 3) if steps else "unknown",
+                    {
+                        "friendly_name": f"HouseMind previsione {quantity}",
+                        "unit_of_measurement": "kW",
+                        "hours": [s.valid_at.isoformat() for s in steps],
+                        "p10": [round(s.p10, 3) for s in steps],
+                        "p50": [round(s.p50, 3) for s in steps],
+                        "p90": [round(s.p90, 3) for s in steps],
+                    },
+                )
+            )
+        return found
+
     def publish(self, now, newest_reading):
         """Write the sensors and notify problems; does nothing without Home Assistant."""
         if not self.configured():
             return 0
         self.check(now, newest_reading)
-        for entity, state, attributes in self.sensors(now, newest_reading):
+        written = self.sensors(now, newest_reading) + self.dashboard()
+        for entity, state, attributes in written:
             post(
                 self.settings.ha_url,
                 self.settings.ha_token,
@@ -145,7 +209,7 @@ class Monitor:
                 {"state": state, "attributes": attributes},
                 self.opener,
             )
-        return 4
+        return len(written)
 
 
 def newest_reading(db):

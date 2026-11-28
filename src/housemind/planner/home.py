@@ -74,6 +74,7 @@ class HomePlan:
     left_alone: dict = field(default_factory=dict)  # device id -> why it is not in the plan
     solve_s: float = 0.0
     violations: list = field(default_factory=list)
+    without_kw: list = field(default_factory=list)  # the grid without HouseMind: every device on its controller
 
     @property
     def saving_eur(self):
@@ -474,6 +475,7 @@ def battery_only(known, details, reason, began):
         reason + ("" if safe.fallback else "; la batteria segue il piano di sola batteria"),
         left_alone={**details["left_alone"], **{d: reason for d in details["in_plan"]}},
         solve_s=time.perf_counter() - began,
+        without_kw=details["without_kw"].tolist(),
     )
 
 
@@ -549,4 +551,5 @@ def plan_home(known, attempts=opt.ATTEMPTS):
         devices=devices,
         left_alone=details["left_alone"],
         solve_s=time.perf_counter() - began,
+        without_kw=details["without_kw"].tolist(),
     )

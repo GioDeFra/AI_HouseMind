@@ -136,11 +136,20 @@ class ForecastsUpdated(Event):
 
 
 class PlanUpdated(Event):
+    """A new plan, with what the dashboards show of it (HOUSE-111): each device's mean kW hour by hour (the
+    battery positive when charging), the advice, the saving so far today and this month, the comfort now."""
+
     plan_id: int
     computed_at: datetime
     estimated_cost_eur: float
     estimated_saving_eur: float
     fallback: bool
+    starts_at: datetime | None = None
+    devices: dict[str, list[float]] = {}
+    advice: list[str] = []
+    saving_today_eur: float | None = None
+    saving_month_eur: float | None = None
+    comfort: dict | None = None
 
 
 class Notification(Event):

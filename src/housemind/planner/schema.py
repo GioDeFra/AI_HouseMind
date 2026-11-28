@@ -115,4 +115,12 @@ MIGRATIONS = [
     ALTER TABLE plans_new RENAME TO plans;
     PRAGMA foreign_keys = ON;
     """,
+    # The saving of every hour carried out (HOUSE-111): the first hour of each hourly plan against every device on
+    # its own controller, for the saving of the day and of the month.
+    """
+    CREATE TABLE savings (
+        hour TEXT PRIMARY KEY,
+        eur REAL NOT NULL
+    );
+    """,
 ]
