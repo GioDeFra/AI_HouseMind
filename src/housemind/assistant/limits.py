@@ -12,15 +12,12 @@ import os
 from datetime import UTC, datetime
 from urllib.request import Request, urlopen
 
+from housemind.assistant.llm import LlmUnavailable
 from housemind.common.devices import KINDS, within
 
 log = logging.getLogger(__name__)
 MAX_NAME = 80
 COST_PER_1K_TOKENS_EUR = 0.001  # order of magnitude of the cheap chat models, for the monthly total
-
-
-class LlmUnavailable(RuntimeError):
-    """No key, no network or an answer that cannot be read: the values are typed by hand."""
 
 
 def clean(text):
@@ -51,7 +48,9 @@ def answer_json(text):
 
 
 class Limits:
-    def __init__(self, env=None, opener=urlopen, clock=None, timeout_s=30):
+    def __init__(self, env=None, opener=urlopen, clock=None, timeout_s=30, llm=None):
+        # with ``llm`` the LLM the user set in the setup, its price and its monthly limit (D-71)
+        self.llm = llm
         env = os.environ if env is None else env
         self.url = env.get("LLM_API_URL")
         self.model = env.get("LLM_MODEL")
@@ -92,12 +91,19 @@ class Limits:
         brand, model = clean(brand), clean(model)
         if not brand or not model:
             raise ValueError("brand and model are needed")
-        reply = self.ask(prompt(kind, brand, model))
-        self.count(db, reply.get("usage", {}).get("total_tokens", 0))
-        try:
-            raw = answer_json(reply["choices"][0]["message"]["content"])
-        except (KeyError, IndexError, TypeError):
-            raise LlmUnavailable("unexpected answer from the LLM") from None
+        if self.llm is not None:
+            messages = [
+                {"role": "system", "content": "You give technical data of household appliances, as JSON only."},
+                {"role": "user", "content": prompt(kind, brand, model)},
+            ]
+            raw = answer_json(self.llm.chat(db, messages, temperature=0))
+        else:
+            reply = self.ask(prompt(kind, brand, model))
+            self.count(db, reply.get("usage", {}).get("total_tokens", 0))
+            try:
+                raw = answer_json(reply["choices"][0]["message"]["content"])
+            except (KeyError, IndexError, TypeError):
+                raise LlmUnavailable("unexpected answer from the LLM") from None
         values = within(kind, raw if isinstance(raw, dict) else {})
         dropped = sorted(k for k in KINDS[kind]["fields"] if raw.get(k) is not None and k not in values)
         log.info("limits proposed for a %s: %d values, %d dropped", kind, len(values), len(dropped))
