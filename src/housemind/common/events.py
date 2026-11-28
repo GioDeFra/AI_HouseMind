@@ -23,6 +23,7 @@ WEATHER_UPDATED = f"{PREFIX}/weather/updated"
 TRAINING_DECISION = f"{PREFIX}/training/decision"
 PERIODS_CHANGED = f"{PREFIX}/periods/changed"
 PRESENCE_UPDATED = f"{PREFIX}/presence/updated"
+CYCLE_REQUESTED = f"{PREFIX}/requests/cycle"
 DEVICES_UPDATED = f"{PREFIX}/devices/models"
 
 
@@ -190,6 +191,14 @@ class PresenceUpdated(Event):
     night_by: str | None = None
     empty: list[Span] = []
     schedule: dict | None = None  # the sleep schedule, the last source of the night
+
+
+class CycleRequested(Event):
+    """A cycle the family asks to start when convenient, ending by ``finish_by`` (HOUSE-105): from the Home
+    Assistant entity of the device, the time the person set."""
+
+    device: str
+    finish_by: datetime
 
 
 class RulesChanged(Event):

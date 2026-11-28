@@ -147,4 +147,11 @@ MIGRATIONS = [
         night_by TEXT
     );
     """,
+    # Cycles to start when convenient (HOUSE-105): the last state read of each device's input_datetime.
+    """
+    CREATE TABLE request_states (
+        entity TEXT PRIMARY KEY,
+        state TEXT
+    );
+    """,
 ]

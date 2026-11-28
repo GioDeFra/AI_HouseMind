@@ -99,4 +99,20 @@ MIGRATIONS = [
         value TEXT NOT NULL
     );
     """,
+    # Plans made again when something changes (HOUSE-105): the home left empty or the night beginning. SQLite cannot
+    # change a CHECK in place, so the table is copied with its rows, the foreign keys of the steps left as they are.
+    """
+    PRAGMA foreign_keys = OFF;
+    CREATE TABLE plans_new (
+        id INTEGER PRIMARY KEY,
+        computed_at TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('hourly', 'rules', 'cycle', 'manual', 'change')),
+        estimated_cost_eur REAL,
+        solve_s REAL
+    );
+    INSERT INTO plans_new SELECT * FROM plans;
+    DROP TABLE plans;
+    ALTER TABLE plans_new RENAME TO plans;
+    PRAGMA foreign_keys = ON;
+    """,
 ]

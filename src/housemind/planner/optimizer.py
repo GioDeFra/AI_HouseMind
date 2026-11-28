@@ -27,6 +27,9 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import csr_matrix
 
 TIME_LIMIT_S = 60.0  # D-70
+# The penalties of comfort can make the objective large: a gap of 0.01 % of it still sees a cycle moved into the sun.
+GAP = 1e-4
+ATTEMPTS = ((TIME_LIMIT_S, GAP),)
 # How much the penalties of comfort weigh at each level the user chooses (D-68); balanced is the study's value.
 COMFORT_LEVELS = {"saving": 0.3, "balanced": 1.0, "comfort": 3.0}
 
@@ -185,7 +188,7 @@ class Program:
         self.lo.append(lo)
         self.hi.append(hi)
 
-    def solve(self, attempts=((TIME_LIMIT_S, 1e-3),)):
+    def solve(self, attempts=ATTEMPTS):
         """The solution, or None. A hard plan can run out of time before any plan is found: each attempt is
         (time limit in seconds, relative gap), tried in order until one finds a plan."""
         a = csr_matrix((self.vals, (self.rows, self.cols)), shape=(len(self.lo), len(self.lb)))
@@ -399,7 +402,7 @@ class Plan:
     objective: float | None = None
 
 
-def solve(p, attempts=((TIME_LIMIT_S, 1e-3),)):
+def solve(p, attempts=ATTEMPTS):
     """Build and solve problem ``p``."""
     m, v = build(p)
     x, result = m.solve(attempts)

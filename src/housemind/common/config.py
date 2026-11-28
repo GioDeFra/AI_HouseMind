@@ -123,6 +123,9 @@ class Device(Model):
     max_discharge_kw: float | None = Field(default=None, gt=0)
     tank_litres: float | None = Field(default=None, gt=0)  # water heater: size of the tank (D-69)
     cop: float | None = Field(default=None, gt=0)  # water heater: efficiency on the nameplate, if known
+    # shiftable cycle: the Home Assistant entity (an input_datetime) where the family sets the time by which a cycle
+    # loaded "to start when convenient" must end (HOUSE-105)
+    request: str | None = None
     # heat pump: forecast and left to its thermostat (the default), or managed by the plan (D-67)
     mode: Literal["forecast", "managed"] | None = None
 
@@ -135,6 +138,10 @@ class Device(Model):
             raise ValueError(f"{self.id}: min_kw is above max_kw")
         if self.mode is not None and self.kind != DeviceKind.HEAT_PUMP:
             raise ValueError(f"{self.id}: only a heat pump is forecast or managed")
+        if self.request is not None and (
+            self.kind != DeviceKind.SHIFTABLE_CYCLE or not self.request.startswith("input_datetime.")
+        ):
+            raise ValueError(f"{self.id}: a request to start when convenient is an input_datetime of a cycle")
         return self
 
     @property

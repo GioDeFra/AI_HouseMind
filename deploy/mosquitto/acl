@@ -7,6 +7,7 @@ topic write housemind/series/updated
 topic write housemind/weather/updated
 topic write housemind/periods/changed
 topic write housemind/presence/updated
+topic write housemind/requests/cycle
 topic write housemind/commands/result
 topic write housemind/health/connector
 topic read housemind/commands/request
@@ -34,6 +35,7 @@ topic read housemind/devices/models
 topic read housemind/series/updated
 topic read housemind/weather/updated
 topic read housemind/presence/updated
+topic read housemind/requests/cycle
 topic read housemind/rules/changed
 topic read housemind/commands/result
 topic write housemind/plan/updated
