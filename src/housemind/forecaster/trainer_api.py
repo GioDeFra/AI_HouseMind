@@ -174,7 +174,7 @@ def handler_for(db_path, home, clock, model_dir=None):
                         "weather": weather,
                         "extra": {role: series(db, role, horizon) for role in home.indoor},
                         "since_change": text(changed) if (changed := since_change(db, quantity)) else None,
-                        "excluded": [[text(a), text(b)] for a, b in exceptional(db)],
+                        "excluded": [[text(a), text(b)] for a, b in exceptional(db, quantity)],
                     },
                 )
             finally:

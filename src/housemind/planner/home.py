@@ -21,7 +21,7 @@ import numpy as np
 from housemind.common.config import DeviceKind
 from housemind.planner import optimizer as opt
 from housemind.planner.battery import EFFICIENCY, RESERVE, plan_battery
-from housemind.planner.device_models import WARM_C, hour_terms, occupancy_terms, w_from
+from housemind.planner.device_models import BACKUP_BELOW_C, WARM_C, hour_terms, hp_effect, occupancy_terms, w_from
 from housemind.planner.tariff import buy_price
 
 STEP = timedelta(minutes=15)
@@ -30,11 +30,7 @@ STEP_H = 0.25
 HOUR = timedelta(hours=1)
 SHORT = 8  # steps taken from the 2-hour forecasts
 THERMOSTAT_DEADBAND_C = 1.5  # the water heater's own thermostat switches on this far below its setpoint
-HUMIDITY_LOW, HUMIDITY_HIGH, HUMIDITY_LIMIT = (
-    45.0,
-    55.0,
-    60.0,
-)  # % relative humidity (flexible/01)
+HUMIDITY_LOW, HUMIDITY_HIGH, HUMIDITY_LIMIT = 45.0, 55.0, 60.0  # % relative humidity (flexible/01)
 TOLERANCE = 1e-4
 
 
@@ -80,10 +76,7 @@ class HomePlan:
 
 
 def rule(rules, kind, device=None):
-    found = next(
-        (r for r in rules if r["type"] == kind and (device is None or r.get("device") == device)),
-        None,
-    )
+    found = next((r for r in rules if r["type"] == kind and (device is None or r.get("device") == device)), None)
     return found["params"] if found else None
 
 
@@ -160,8 +153,13 @@ def ready_models(known):
             left[device.id] = "nessun modello ancora"
         elif not model.get("ready"):
             left[device.id] = model.get("reason") or "modello non pronto"
-        elif device.kind == DeviceKind.HEAT_PUMP:
+        elif device.kind == DeviceKind.HEAT_PUMP and not device.managed:
             left[device.id] = "prevista: la comanda il suo termostato (D-67)"
+        elif (
+            device.kind == DeviceKind.HEAT_PUMP
+            and latest(known.series.get("indoor_temperature", {}), known.start) is None
+        ):
+            left[device.id] = "manca la temperatura interna di adesso"
         elif device.kind == DeviceKind.SHIFTABLE_CYCLE and device.id not in open_cycles:
             left[device.id] = "nessun ciclo da avviare"
         elif device.kind == DeviceKind.DEHUMIDIFIER and not readings_for_humidity(known):
@@ -198,6 +196,12 @@ def build(known):
     for device_id in in_plan:
         planned_kw += past_mean(known.series.get(f"device:{device_id}", {}), times)
     other = np.maximum(np.array(consumption) - planned_kw, 0.0)
+    heat_pump = next((d for d in config.devices if d.kind == DeviceKind.HEAT_PUMP), None)
+    hp_forecast = per_step(known, "heat_pump") if heat_pump is not None else [None]
+    if heat_pump is not None and heat_pump.id not in in_plan and all(v is not None for v in hp_forecast):
+        # a heat pump left to its thermostat: its own forecast in place of its usual share of the consumption (D-67)
+        usual = past_mean(known.series.get(f"device:{heat_pump.id}", {}), times)
+        other = np.maximum(other - usual, 0.0) + np.maximum(np.array(hp_forecast), 0.0)
     known_load = other - np.maximum(np.array(pv), 0.0)
     offset = start.minute // 15
     problem = opt.Problem(
@@ -222,27 +226,16 @@ def build(known):
             EFFICIENCY,
             soc_min,
             battery.capacity_kwh,
-            min(
-                max(state.get("soc_kwh", battery.capacity_kwh / 2), soc_min),
-                battery.capacity_kwh,
-            ),
+            min(max(state.get("soc_kwh", battery.capacity_kwh / 2), soc_min), battery.capacity_kwh),
             stored_value=EFFICIENCY,  # a kWh left at the end is worth what it saves later, at a mean price (D-50)
         )
     hours = [start - timedelta(minutes=start.minute) + i * HOUR for i in range(problem.hours)]
     sin_h, cos_h = hour_terms([t.astimezone(tz).hour for t in hours])
     t_out, sun, rh_out = weather_hours(known, hours)
-    details = {
-        "times": times,
-        "buy_eur": buy_eur,
-        "sell_eur": sell_eur,
-        "mean_buy": mean_buy,
-        "in_plan": {},
-    }
+    cooling = problem.cooling
+    details = {"times": times, "buy_eur": buy_eur, "sell_eur": sell_eur, "mean_buy": mean_buy, "in_plan": {}}
     details["left_alone"] = left
-    details["consumption"], details["pv"] = (
-        np.array(consumption),
-        np.maximum(np.array(pv), 0.0),
-    )
+    details["consumption"], details["pv"] = np.array(consumption), np.maximum(np.array(pv), 0.0)
     details["without_kw"] = details["consumption"] - details["pv"]
     for device_id, model in in_plan.items():
         device = config.device(device_id)
@@ -281,10 +274,7 @@ def build(known):
                 options = opt.cycle_options(0, last, length, quiet=quiet_at if spans else None)
                 after = None
                 if device.after:
-                    after = next(
-                        (r["id"] for r in known.requests if r["device"] == device.after),
-                        None,
-                    )
+                    after = next((r["id"] for r in known.requests if r["device"] == device.after), None)
                 problem.cycles.append(opt.Cycle(request["id"], profile, options, after=after))
                 # without HouseMind the cycle starts as soon as it is loaded
                 details["without_kw"][: min(length, STEPS)] += profile[:STEPS]
@@ -312,13 +302,48 @@ def build(known):
                 w_from(HUMIDITY_LOW, temp_ref),
                 bool(state.get(f"on:{device_id}", False)),
             )
-            heat_pump = next((d for d in config.devices if d.kind == DeviceKind.HEAT_PUMP), None)
             hp_steps = per_step(known, "heat_pump") if heat_pump is not None else [0.0] * STEPS
             if any(v is None for v in hp_steps):
                 hp_steps = past_mean(known.series.get(f"device:{heat_pump.id}", {}), times)
             hp_steps = np.r_[np.full(offset, hp_steps[0]), np.asarray(hp_steps, dtype=float)]
             problem.hp_forecast = np.array([hp_steps[4 * i : 4 * i + 4].mean() for i in range(problem.hours)])
             details["in_plan"][device_id] = "humidity"
+        elif device.kind == DeviceKind.HEAT_PUMP:
+            coef, slopes = np.array(params["coefficients"]), np.array(params["slopes"])
+            season = "cool" if cooling else "heat"
+            if season not in params["seasons"]:  # the model has not seen this season yet
+                details["left_alone"][device_id] = "il modello termico non conosce ancora questa stagione"
+                continue
+            band = rule(known.rules, f"comfort_{season}", device_id) or {"min_c": 20.0, "max_c": 22.0}
+            min_on = rule(known.rules, "heat_pump_min_on", device_id)
+            temp_now = latest(known.series["indoor_temperature"], start)
+            on_hours = int(state.get(f"on_hours:{device_id}", 0))
+            problem.heat_pump = opt.HeatPump(
+                coef,
+                hp_effect(coef, slopes, cooling, t_out),
+                t_out,
+                sun,
+                occupancy_terms(np.ones(problem.hours), sin_h, cos_h).dot(coef[5:]),
+                np.full(problem.hours, band["min_c"]),
+                np.full(problem.hours, band["max_c"]),
+                float(temp_now),
+                params["max_kw"],
+                params["compressor_kw"],
+                params["standby_kw"],
+                params["min_kw"],
+                params["rise_kw"],
+                int(min_on["hours"]) if min_on else 2,
+                BACKUP_BELOW_C,
+                float(state.get(f"held:{device_id}", params["standby_kw"])),
+                on_hours > 0,
+                on_hours,
+            )
+            details["in_plan"][device_id] = "heat_pump"
+    if problem.heat_pump is not None and problem.dehumidifier is None:  # a dehumidifier left alone still warms
+        dehumidifier = next((d for d in config.devices if d.kind == DeviceKind.DEHUMIDIFIER), None)
+        usual = past_mean(known.series.get(f"device:{dehumidifier.id}", {}), times) if dehumidifier else np.zeros(STEPS)
+        usual = np.r_[np.full(offset, usual[0]), usual]
+        problem.dehum_forecast = np.array([usual[4 * i : 4 * i + 4].mean() for i in range(problem.hours)])
     return problem, details
 
 
@@ -416,30 +441,28 @@ def plan_home(known, attempts=((opt.TIME_LIMIT_S, 1e-3),)):
     devices = {}
     for device_id, kind in details["in_plan"].items():
         if kind == "tank":
-            devices[device_id] = {
-                "kind": kind,
-                "kw": (found.wh + found.res).tolist(),
-                "heat": found.heat.tolist(),
-            }
+            devices[device_id] = {"kind": kind, "kw": (found.wh + found.res).tolist(), "heat": found.heat.tolist()}
         elif kind == "cycle":
             profile = np.array(known.models[device_id]["params"]["profile_kw"])
             starts = {r["id"]: found.starts[r["id"]] for r in known.requests if r["device"] == device_id}
             kw = np.zeros(STEPS)
             for k in starts.values():
                 kw[k : k + len(profile)] += profile[: STEPS - k]
-            devices[device_id] = {
-                "kind": kind,
-                "kw": kw.tolist(),
-                "starts": starts,
-                "length": len(profile),
-            }
+            devices[device_id] = {"kind": kind, "kw": kw.tolist(), "starts": starts, "length": len(profile)}
         elif kind == "humidity":
             on = np.repeat(found.dehum_on, 4)[problem.offset : problem.offset + STEPS]
             kw = on * problem.dehumidifier.on_kw[0]
+            devices[device_id] = {"kind": kind, "kw": kw.tolist(), "on": found.dehum_on.tolist()}
+        elif kind == "heat_pump":
+            kw = np.repeat(found.hp, 4)[problem.offset : problem.offset + STEPS]
             devices[device_id] = {
                 "kind": kind,
                 "kw": kw.tolist(),
-                "on": found.dehum_on.tolist(),
+                "hourly_kw": found.hp.tolist(),
+                "running": found.hp_running.tolist(),
+                "temp": found.temp.tolist(),  # the setpoint for the end of each hour
+                "low": problem.heat_pump.low.tolist(),
+                "high": problem.heat_pump.high.tolist(),
             }
     return HomePlan(
         details["times"],

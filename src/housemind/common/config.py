@@ -123,6 +123,8 @@ class Device(Model):
     max_discharge_kw: float | None = Field(default=None, gt=0)
     tank_litres: float | None = Field(default=None, gt=0)  # water heater: size of the tank (D-69)
     cop: float | None = Field(default=None, gt=0)  # water heater: efficiency on the nameplate, if known
+    # heat pump: forecast and left to its thermostat (the default), or managed by the plan (D-67)
+    mode: Literal["forecast", "managed"] | None = None
 
     @model_validator(mode="after")
     def has_its_limits(self):
@@ -131,7 +133,14 @@ class Device(Model):
             raise ValueError(f"{self.id}: a {self.kind} needs {', '.join(missing)}")
         if self.min_kw is not None and self.max_kw is not None and self.min_kw > self.max_kw:
             raise ValueError(f"{self.id}: min_kw is above max_kw")
+        if self.mode is not None and self.kind != DeviceKind.HEAT_PUMP:
+            raise ValueError(f"{self.id}: only a heat pump is forecast or managed")
         return self
+
+    @property
+    def managed(self):
+        """A heat pump the plan commands, with the thermal model of the house (D-67)."""
+        return self.kind == DeviceKind.HEAT_PUMP and self.mode == "managed"
 
 
 class Home(Model):

@@ -147,7 +147,7 @@ class TrainingDecision(Event):
 class Period(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["exceptional", "change"]
+    kind: Literal["exceptional", "change", "managed"]
     quantity: str | None = None
     start: datetime
     end: datetime

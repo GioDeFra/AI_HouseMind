@@ -120,7 +120,7 @@ class ConnectorApi:
                 note,
                 "user",
                 self.clock(),
-                body.get("quantity") if body["kind"] == "change" else None,
+                body.get("quantity") if body["kind"] in ("change", "mode") else None,
             )
             self.request_rebuild(db, utc_text(start), utc_text(end), f"annotation {annotation_id}")
         finally:

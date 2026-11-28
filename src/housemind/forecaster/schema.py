@@ -174,4 +174,16 @@ MIGRATIONS = [
         params TEXT NOT NULL
     );
     """,
+    # The periods the heat pump was managed by the plan (HOUSE-103, D-67): its reference model never learns them.
+    """
+    CREATE TABLE periods_new (
+        kind TEXT NOT NULL CHECK (kind IN ('exceptional', 'change', 'managed')),
+        quantity TEXT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL
+    );
+    INSERT INTO periods_new SELECT kind, quantity, start, end FROM periods;
+    DROP TABLE periods;
+    ALTER TABLE periods_new RENAME TO periods;
+    """,
 ]
