@@ -230,7 +230,8 @@ def test_forecaster_sends_the_baseline_first(db, tmp_path):
     service = SimpleNamespace(name="forecaster", db=db, config=config, bus=FakeBus())
     now = START + 20 * 24 * HOUR + timedelta(minutes=7)
     Forecaster(tmp_path / "models", clock=lambda: now)(service)
-    sent = {event.quantity: event for topic, event in service.bus.sent if event.horizon == "24h"}
+    forecasts = [event for topic, event in service.bus.sent if topic == "housemind/forecasts/updated"]
+    sent = {event.quantity: event for event in forecasts if event.horizon == "24h"}
     assert set(sent) == {"consumption", "pv"}
     assert sent["consumption"].method == "baseline" and len(sent["consumption"].steps) == 24
     stored = db.execute("SELECT COUNT(*) FROM forecasts WHERE source = 'consumption:baseline'").fetchone()[0]
@@ -312,10 +313,13 @@ def test_the_forecaster_starts_when_the_first_data_arrive(db, tmp_path):
     first_week = {t: v for t, v in load_kw.items() if t < START + 7 * 24 * HOUR}
     receive(db, "consumption", first_week, weather)  # the history arrives a week at a time, oldest first
     forecaster(service)
-    assert service.bus.sent == [] and db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0
+    # the device models go out with the first data (HOUSE-101); no forecast yet
+    sent = [e for topic, e in service.bus.sent if topic == "housemind/forecasts/updated"]
+    assert sent == [] and db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0
     receive(db, "consumption", load_kw)
     forecaster(service)  # same hour: the forecast goes out as soon as the recent days are there
-    assert [(e.quantity, e.horizon) for _, e in service.bus.sent] == [("consumption", "24h"), ("consumption", "2h")]
+    sent = [e for topic, e in service.bus.sent if topic == "housemind/forecasts/updated"]
+    assert [(e.quantity, e.horizon) for e in sent] == [("consumption", "24h"), ("consumption", "2h")]
     assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0  # tried with the first week: next try next hour
     now += HOUR
     forecaster(service)  # the next hour trains, without waiting for tomorrow

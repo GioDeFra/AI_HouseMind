@@ -9,6 +9,9 @@ The work on a quantity starts when its first data arrive, not at the next hour o
 first forecast within minutes of the history, and until a first version is trained a training is tried
 every hour, so the first model comes as soon as the history is long enough.
 
+The models of the devices the plan controls (D-69) are fitted here too, once a week, and every day while a
+device has none.
+
 The heavy study runs on a paired PC (HOUSE-93): each night the forecaster marks a study as due when it is, and
 the weekly retraining uses the hyperparameters and the window of the last study. A version a study sent runs
 in shadow as challenger until it beats the champion.
@@ -41,6 +44,7 @@ from housemind.forecaster.data import (
     store_series,
     store_weather,
 )
+from housemind.forecaster.devices import refresh
 from housemind.forecaster.features import HOUR
 from housemind.forecaster.model import (
     PARAMS,
@@ -102,6 +106,7 @@ class Forecaster:
         self.last_day = {}
         self.last_try = {}
         self.last_quarter = {}
+        self.last_devices = None
 
     def quantities(self, config):
         """Consumption always, PV with solar panels, the heat pump with a power sensor of its own (D-60)."""
@@ -129,6 +134,14 @@ class Forecaster:
             quarter = floor(now, QUARTER)
             if self.last_quarter.get(quantity) != quarter and self.forecast_2h(service, quantity, home, quarter):
                 self.last_quarter[quantity] = quarter
+        plans_devices = any(d.kind != "battery" for d in service.config.devices)
+        if self.last_devices != today and plans_devices and has_data(service.db, "consumption"):
+            # a device model that fails to fit must not stop the forecasts: its device keeps its own controller
+            try:
+                refresh(service, now)
+            except Exception:
+                log.exception("device models not fitted")
+            self.last_devices = today
 
     def daily(self, service, quantity, home, now, today):
         home = Home.of(home)

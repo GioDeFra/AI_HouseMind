@@ -143,3 +143,17 @@ def indoor(role):
         return [Point(r["start"], r["value"], r["value"] is not None) for r in rows]
 
     return build
+
+
+def device_power(device):
+    """Power of one device in kW from its own sensors, all of them needed (D-69); empty without a sensor."""
+
+    def build(db, config, resolution, since, until):
+        declared = {sensor.source: sensor for _, sensor in config.sensors.all()}
+        power = [device.power] if isinstance(device.power, str) else device.power or []
+        if not power:
+            return []
+        starts = grid(db, resolution, since, until)
+        return total([sensor_kw(db, declared[p], resolution, since, until) for p in power], starts, require_all=True)
+
+    return build

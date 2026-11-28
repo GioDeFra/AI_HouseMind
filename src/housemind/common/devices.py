@@ -50,7 +50,11 @@ KINDS = {
     },
     "water_heater": {
         "label": "Scaldabagno",
-        "fields": {"max_kw": ("kW", 0.3, 10, False)},
+        "fields": {
+            "max_kw": ("kW", 0.3, 10, False),
+            "tank_litres": ("L", 30, 500, False),
+            "cop": ("", 0.8, 5, False),
+        },
         "rules": [("hot_water_ready", {"at": "07:00"})],
     },
     "shiftable_cycle": {

@@ -353,3 +353,178 @@ def heat_pump_rows(series, grid, timezone, forecast, h, hours_ahead, issues, in_
         }
     )
     return rows[rows["y"].notna() & ~in_event[rows["issue"].to_numpy() - 1]].copy()
+
+
+def optimizer_thermal(processed):
+    """notebooks/optimizer/01, sections 1 and 2: the thermal model of the plan and the limits of the heat pump.
+
+    Returns the notebook's coefficients, slopes and limits with the hourly arrays they were fitted on."""
+    local, warm_c, cool_ref, heat_ref, running_kw, backup_c = "America/New_York", 15.0, 25.0, 5.0, 0.15, 0.0
+    sub = pd.read_parquet(processed / "All-Subsystems-15min.parquet")
+
+    def kw(column):
+        return (sub[column].interpolate(limit=8, limit_direction="both").fillna(0) / 1000).to_numpy()
+
+    hp_true = kw("HVAC_HeatPumpIndoorUnitPower") + kw("HVAC_HeatPumpOutdoorUnitPower")
+    dehum_measured = kw("HVAC_DehumidifierPower")
+    inputs = pd.read_parquet(processed / "Dehumidifier-inputs-hour.parquet")
+    hours_local = inputs.index.tz_convert(local)
+    hour_of_day = np.asarray(hours_local.hour, dtype=float)
+    sin_h, cos_h = np.sin(2 * np.pi * hour_of_day / 24), np.cos(2 * np.pi * hour_of_day / 24)
+    temp_true = inputs["temp_in_c"].to_numpy()
+    present_true = inputs["present"].to_numpy(bool)
+    obs = pd.read_parquet(processed / "Consumption-hour-observations.parquet", columns=["OutEnv_OutdoorAmbTemp"])
+    t_out_true = obs["OutEnv_OutdoorAmbTemp"].interpolate(limit_direction="both").to_numpy()
+    sun_true = np.nan_to_num(pd.read_parquet(processed / "Weather-hour.parquet")["insolation"].to_numpy())
+    hp_hour = hp_true.reshape(-1, 4).mean(axis=1)
+    warm = pd.Series(t_out_true).rolling(24, min_periods=1).mean().to_numpy() > warm_c
+    cool_meas, heat_meas = np.where(warm, hp_hour, 0), np.where(warm, 0, hp_hour)
+    event = inputs["in_event"].to_numpy(bool)
+    temp_known = np.where(event, np.nan, temp_true)
+    occ = present_true.astype(float)
+    thermal_x = np.column_stack(
+        [t_out_true - temp_true, sun_true, cool_meas, heat_meas, occ, occ * sin_h, occ * cos_h, sin_h, cos_h]
+        + [np.ones(len(sin_h))]
+    )
+    d_temp = np.append(temp_true[1:] - temp_true[:-1], np.nan)
+    fit_rows = (
+        np.isfinite(temp_known) & np.isfinite(np.append(temp_known[1:], np.nan)) & np.isfinite(thermal_x).all(axis=1)
+    )
+    dehum_hour = dehum_measured.reshape(-1, 4).mean(axis=1)
+    thermal_x3 = np.column_stack([thermal_x[:, :4], dehum_hour, thermal_x[:, 4:]])
+    slope_x = np.column_stack([cool_meas * (t_out_true - cool_ref), heat_meas * (t_out_true - heat_ref)])
+    full_x = np.column_stack([thermal_x3, slope_x])
+    coef_all, *_ = np.linalg.lstsq(full_x[fit_rows], d_temp[fit_rows], rcond=None)
+    wrong = [k for k in (0, 1) if coef_all[len(coef_all) - 2 + k] < 0]
+    if wrong:
+        full_x[:, [thermal_x3.shape[1] + k for k in wrong]] = 0.0
+        coef_all, *_ = np.linalg.lstsq(full_x[fit_rows], d_temp[fit_rows], rcond=None)
+        coef_all[[len(coef_all) - 2 + k for k in wrong]] = 0.0
+    hp_running = hp_hour > running_kw
+    rises = np.diff(hp_hour)
+    limits = {
+        "standby_kw": float(np.median(hp_hour[~hp_running])),
+        "min_kw": float(np.percentile(hp_hour[hp_running], 5)),
+        "compressor_kw": float(np.percentile(hp_hour[hp_running & (t_out_true >= backup_c)], 99)),
+        "rise_kw": float(np.percentile(rises[rises > 0], 99)),
+    }
+    arrays = {
+        "temp": temp_true,
+        "t_out": t_out_true,
+        "sun": sun_true,
+        "hp_kw": hp_hour,
+        "dehum_kw": dehum_hour,
+        "occupied": occ,
+        "local_hour": hour_of_day,
+        "excluded": event,
+    }
+    return coef_all[:-2], coef_all[-2:], limits, arrays
+
+
+def flexible_humidity(processed):
+    """notebooks/flexible/01, section 8: the humidity model, the dehumidifier's power and the hourly arrays."""
+    indoor, outdoor, dehumidifier = (
+        "HVAC_HeatPumpIndoorUnitPower",
+        "HVAC_HeatPumpOutdoorUnitPower",
+        "HVAC_DehumidifierPower",
+    )
+    rooms = [
+        "IndEnv_RoomTempKitchenTemp",
+        "IndEnv_RoomTempDRTemp",
+        "IndEnv_RoomTempLRTemp",
+        "IndEnv_RoomTempBR4Temp",
+        "IndEnv_RoomTempBA1Temp",
+        "IndEnv_RoomTempWDTemp",
+        "IndEnv_RoomTempMBATemp",
+        "IndEnv_RoomTempMBRTemp",
+        "IndEnv_RoomTempBR2Temp",
+        "IndEnv_RoomTempBR3Temp",
+        "IndEnv_RoomTempBA2Temp",
+    ]
+    humidity = [
+        "IndEnv_KitchenRH",
+        "IndEnv_LivingRmRH",
+        "IndEnv_MastBedRmRH",
+        "IndEnv_Bedroom3RH",
+        "IndEnv_Bedroom2RH",
+        "IndEnv_MBARH",
+    ]
+    events = [
+        ("2015-02-05 17:59", "2015-02-06 12:00"),
+        ("2015-05-30 12:00", "2015-06-01 18:00"),
+        ("2016-01-25 20:59", "2016-01-26 12:04"),
+    ]
+    local, warm_c, p_hpa = "America/New_York", 15.0, 1013.25
+    hourly = pd.read_parquet(
+        processed / "Consumption-hour-observations.parquet",
+        columns=[indoor, outdoor, dehumidifier, "OutEnv_OutdoorAmbTemp", *rooms, *humidity],
+    )
+    weather = pd.read_parquet(processed / "Weather-hour.parquet")
+    hours = pd.DatetimeIndex(hourly.index.tz_convert("UTC"), freq=None)
+    in_event = np.zeros(len(hours), dtype=bool)
+    for start, end in events:
+        in_event |= (hours >= pd.Timestamp(start, tz=local)) & (hours <= pd.Timestamp(end, tz=local))
+
+    def known(v):
+        return np.where(in_event, np.nan, np.asarray(v, dtype=float))
+
+    def saturation(t):
+        return 6.112 * np.exp(17.62 * t / (243.12 + t))
+
+    def ratio(vapour):
+        return 622 * vapour / (p_hpa - vapour)
+
+    dehum = known(hourly[dehumidifier] / 1000)
+    hp_kw = known((hourly[indoor] + hourly[outdoor]) / 1000)
+    temp_in = known(hourly[rooms].mean(axis=1))
+    rh_raw = hourly[humidity].mean(axis=1)
+    rh_in = known(rh_raw * 100 if rh_raw.median() < 1.5 else rh_raw)
+    w_measured = ratio(rh_in / 100 * saturation(temp_in))
+    w_in = pd.Series(w_measured).interpolate(limit_direction="both").to_numpy()
+    w_out = ratio(
+        saturation(
+            pd.Series(weather["outdoor_dewpoint"].to_numpy(dtype=float)).interpolate(limit_direction="both").to_numpy()
+        )
+    )
+    epoch = pd.Timestamp("1970-01-01", tz="UTC")
+    middle = (hours - epoch).total_seconds().to_numpy() + 1800
+    absences = pd.read_csv(processed / "Occupant-absences.csv")
+    leave = (pd.to_datetime(absences["leave_utc"], utc=True) - epoch).dt.total_seconds().to_numpy()
+    back = (pd.to_datetime(absences["return_utc"], utc=True) - epoch).dt.total_seconds().to_numpy()
+    away = np.zeros(len(hours), dtype=bool)
+    for a, b in zip(leave, back, strict=True):
+        away |= (middle >= a) & (middle < b)
+    hour_of_day = np.asarray(hours.tz_convert(local).hour, dtype=float)
+    warm = (
+        pd.Series(hourly["OutEnv_OutdoorAmbTemp"].to_numpy(dtype=float)).rolling(24, min_periods=12).mean().to_numpy()
+        > warm_c
+    )
+    hp = np.nan_to_num(hp_kw)
+    sin_h, cos_h = np.sin(2 * np.pi * hour_of_day / 24), np.cos(2 * np.pi * hour_of_day / 24)
+    occupied = (~away).astype(float)
+    design = np.column_stack(
+        [w_out - w_in, np.nan_to_num(dehum), np.where(warm, hp, 0), np.where(warm, 0, hp), occupied]
+        + [occupied * sin_h, occupied * cos_h, sin_h, cos_h, np.ones(len(hours))]
+    )
+    change = np.append(w_in[1:] - w_in[:-1], np.nan)
+    valid = (
+        np.isfinite(w_measured)
+        & np.isfinite(np.append(w_measured[1:], np.nan))
+        & np.isfinite(dehum)
+        & np.isfinite(hp_kw)
+        & np.isfinite(design).all(axis=1)
+    )
+    coefficients, *_ = np.linalg.lstsq(design[valid], change[valid], rcond=None)
+    threshold = max(0.1 * np.nanquantile(dehum, 0.995), 5 * np.nanquantile(dehum, 0.1))
+    running = np.isfinite(dehum) & (dehum >= threshold)
+    arrays = {
+        "temp": temp_in,
+        "rh": rh_in,
+        "w_out": w_out,
+        "warm": warm,
+        "dehum_kw": dehum,
+        "hp_kw": hp_kw,
+        "occupied": occupied,
+        "local_hour": hour_of_day,
+    }
+    return coefficients, float(np.median(dehum[running])), arrays

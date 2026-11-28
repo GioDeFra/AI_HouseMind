@@ -162,4 +162,16 @@ MIGRATIONS = [
     ALTER TABLE training_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'level' CHECK (kind IN ('level', 'change'));
     ALTER TABLE training_requests ADD COLUMN since TEXT;
     """,
+    # Models of the devices the plan controls (HOUSE-101, D-69): fitted on the server once a week, kept with the
+    # reason when one is not ready.
+    """
+    CREATE TABLE device_models (
+        device TEXT PRIMARY KEY,
+        fitted_at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        ready INTEGER NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        params TEXT NOT NULL
+    );
+    """,
 ]
