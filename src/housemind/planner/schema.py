@@ -75,4 +75,28 @@ MIGRATIONS = [
     DROP TABLE device_modes;
     ALTER TABLE device_modes_new RENAME TO device_modes;
     """,
+    # The plan of the whole home (HOUSE-102): the planner's own copy of the device models, of the latest readings and
+    # weather, and the state each plan starts from (battery charge, heat in the tank, dehumidifier of the hour).
+    """
+    CREATE TABLE device_models (
+        device TEXT PRIMARY KEY,
+        model TEXT NOT NULL
+    );
+    CREATE TABLE readings (
+        quantity TEXT NOT NULL,
+        start TEXT NOT NULL,
+        value REAL,
+        PRIMARY KEY (quantity, start)
+    );
+    CREATE TABLE weather (
+        valid_at TEXT PRIMARY KEY,
+        temperature_c REAL,
+        irradiance_w_m2 REAL,
+        humidity REAL
+    );
+    CREATE TABLE state (
+        name TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    """,
 ]

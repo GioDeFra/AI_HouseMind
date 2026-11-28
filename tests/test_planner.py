@@ -157,7 +157,7 @@ def test_planner_plans_when_both_forecasts_arrive(config, tmp_path):
     plan_event = service.bus.sent[0][1]
     assert not plan_event.fallback and plan_event.estimated_saving_eur > 0
     steps = db.execute("SELECT COUNT(*) FROM plan_steps WHERE device = 'battery'").fetchone()[0]
-    assert steps == 24
+    assert steps == 96  # every 15 minutes of the next 24 hours
     if plan_event.estimated_saving_eur >= NOTIFY_FROM_EUR:
         assert topics[1] == "housemind/notifications/send"
         assert "batteria" in db.execute("SELECT text FROM advice").fetchone()["text"]

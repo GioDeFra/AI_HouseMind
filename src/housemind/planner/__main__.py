@@ -1,6 +1,17 @@
 """Start the planner service: python -m housemind.planner"""
 
-from housemind.common.events import FORECASTS_UPDATED, RULES_CHANGED, ForecastsUpdated, RulesChanged
+from housemind.common.events import (
+    DEVICES_UPDATED,
+    FORECASTS_UPDATED,
+    RULES_CHANGED,
+    SERIES_UPDATED,
+    WEATHER_UPDATED,
+    DevicesUpdated,
+    ForecastsUpdated,
+    RulesChanged,
+    SeriesUpdated,
+    WeatherUpdated,
+)
 from housemind.common.service import Service
 from housemind.planner.api import PlannerApi
 from housemind.planner.job import Planner
@@ -13,6 +24,9 @@ def main():
     planner.load_rules(service)
     service.on(FORECASTS_UPDATED, ForecastsUpdated, planner.on_forecast)
     service.on(RULES_CHANGED, RulesChanged, planner.on_rules)
+    service.on(DEVICES_UPDATED, DevicesUpdated, planner.on_devices)
+    service.on(SERIES_UPDATED, SeriesUpdated, planner.on_series)
+    service.on(WEATHER_UPDATED, WeatherUpdated, planner.on_weather)
     service.serve_api(PlannerApi(service.settings, service.config, planner).build(service.settings.api_key()))
     service.run()
 
