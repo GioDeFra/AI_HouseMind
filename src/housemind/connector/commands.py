@@ -1,8 +1,9 @@
-"""Commands to Home Assistant for the devices in automatic mode (HOUSE-118).
+"""Commands to Home Assistant for the devices in automatic mode (HOUSE-118, HOUSE-119).
 
 The connector is the only service that speaks with Home Assistant. A command from the planner becomes one service
 call; a minute later the entity is read back: it shows what was asked (confirmed) or not (not followed). While a
-command holds it is kept, so a later command replaces it. Every outcome goes back to the planner.
+command holds, the entity is read again every five minutes: a different value nobody at HouseMind asked for is a
+change made by hand, which always wins (overridden). Every outcome goes back to the planner.
 """
 
 import json
@@ -107,6 +108,11 @@ class Commander:
                     shown = None if state is None else state.get("state")
                     self.close(service, row, "not_followed")
                     self.result(service, row["command_id"], row["device"], "not_followed", f"stato letto: {shown}")
+            elif not followed and state is not None:
+                self.close(service, row, "overridden")
+                self.result(
+                    service, row["command_id"], row["device"], "overridden", f"stato letto: {state.get('state')}"
+                )
 
     def close(self, service, row, status):
         with service.db:

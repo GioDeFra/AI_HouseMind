@@ -5,8 +5,9 @@ a command entity and its own power sensor, HouseMind needs at least 7 days of pl
 model in use. For 24 hours the trial shows what would have been commanded, without commanding it; then the
 administrator confirms. Going back to advice (one device, or all at once) is always allowed.
 
-In automatic mode (HOUSE-118) the device also needs its model ready (D-69). A pause that is over gives the device
-back the mode it had.
+In automatic mode (HOUSE-118) the device also needs its model ready (D-69). A change made by hand in Home Assistant
+always wins: the device is paused for a while (4 hours unless set otherwise) and then goes back to automatic.
+Repeated failures, or a device that does not follow, bring it back to advice (HOUSE-119).
 """
 
 import json
@@ -39,6 +40,21 @@ def modes(db, config, now=None):
                     )
                 stored[device] = {**row, "mode": row["resume_mode"], "paused_until": None, "resume_mode": None}
     return {d.id: stored.get(d.id, {"device": d.id, "mode": "advice"}) for d in config.devices}
+
+
+def pause(db, device_id, until, now, reason):
+    """A change made by hand wins: the device waits until ``until``, then goes back to its mode (HOUSE-119)."""
+    row = db.execute("SELECT mode, resume_mode FROM device_modes WHERE device = ?", (device_id,)).fetchone()
+    if row is None or row["mode"] not in ("automatic", "paused"):
+        return False
+    resume = row["resume_mode"] if row["mode"] == "paused" else row["mode"]
+    with db:
+        db.execute(
+            "UPDATE device_modes SET mode = 'paused', paused_until = ?, resume_mode = ?, since = ?, changed_by = ?"
+            " WHERE device = ?",
+            (utc_text(until), resume, utc_text(now), reason, device_id),
+        )
+    return True
 
 
 def missing_for_automatic(db, device, model_in_use, now):

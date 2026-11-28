@@ -1,11 +1,13 @@
-"""Commands for the devices in automatic mode (HOUSE-118, D-36).
+"""Commands for the devices in automatic mode (HOUSE-118, HOUSE-119, D-36).
 
 After each plan, the first hour of every device in automatic mode becomes one Home Assistant service call on the
 entity chosen in the setup: the battery's power (a ``number``, kW, positive when charging) or its mode (a
 ``select``: charge, discharge, idle); the setpoint of the water heater and of the heat pump; the start of a cycle;
 the dehumidifier on or off. A device whose entity is of another kind stays in advice.
 
-The connector sends it and reads back whether the device followed (``on_result``).
+Safety comes first (RNF-07): every command is checked against the device's limits and the comfort band before it is
+sent, and refused otherwise. The connector sends it and reads back whether the device followed; a change made by
+hand always wins and pauses the device, and repeated failures bring it back to advice (``on_result``).
 """
 
 from datetime import timedelta
@@ -14,8 +16,11 @@ import numpy as np
 
 from housemind.common.config import DeviceKind
 from housemind.planner.device_models import TANK_ABOVE_C, TANK_BELOW_C
+from housemind.planner.home import rule
 
 IDLE_KW = 0.05
+SAFE_TANK_C = (30.0, 80.0)
+SAFE_ROOM_C = (10.0, 30.0)
 SETPOINT_C = 55.0  # a water heater whose setpoint is neither learned nor declared
 REPEAT_AFTER = timedelta(hours=2)  # the same command is not sent again sooner
 
@@ -109,3 +114,29 @@ def command_for(device, plan, model):
             call = on_off(entity, True)
         return call and {**call, "value": 1.0, "reason": "avvio del ciclo secondo il piano"}
     return None
+
+
+def problems(device, command, plan, rules, model):
+    """Why ``command`` must not be sent (RNF-07): limits of the device, comfort band; empty when it is safe."""
+    found = []
+    value = command["value"]
+    if device.kind == DeviceKind.BATTERY:
+        if value > (device.max_charge_kw or device.capacity_kwh) + 1e-6:
+            found.append(f"carica di {value} kW oltre il massimo")
+        if -value > (device.max_discharge_kw or device.capacity_kwh) + 1e-6:
+            found.append(f"scarica di {-value} kW oltre il massimo")
+        reserve = rule(rules, "battery_reserve", device.id)
+        lowest = (reserve["percent"] if reserve else 10.0) / 100 * device.capacity_kwh
+        if plan.soc and min(plan.soc[:4]) < lowest - 1e-6:
+            found.append("la carica scenderebbe sotto la riserva")
+    elif device.kind == DeviceKind.WATER_HEATER and "temperature" in command["data"]:
+        setpoint = tank_setpoint(device, model)
+        low, high = max(SAFE_TANK_C[0], setpoint - TANK_BELOW_C), min(SAFE_TANK_C[1], setpoint + TANK_ABOVE_C)
+        if not low <= value <= high:
+            found.append(f"temperatura dell'acqua {value} °C fuori da {low:g}-{high:g} °C")
+    elif device.kind == DeviceKind.HEAT_PUMP and "temperature" in command["data"]:
+        planned = plan.devices[device.id]
+        low, high = max(SAFE_ROOM_C[0], planned["low"][0]), min(SAFE_ROOM_C[1], planned["high"][0])
+        if not low - 0.25 <= value <= high + 0.25:  # half degrees of the thermostat
+            found.append(f"temperatura {value} °C fuori dalla fascia di comfort {low:g}-{high:g} °C")
+    return found
