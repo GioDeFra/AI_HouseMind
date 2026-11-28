@@ -6,11 +6,11 @@ again on its own thread. Modes are only rows of the planner's database and chang
 """
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from housemind.common.api import Api
-from housemind.common.rules import PROFILE_LABELS
-from housemind.planner.job import stored_rules
+from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS
+from housemind.planner.job import stored_comfort_level, stored_rules
 from housemind.planner.modes import all_to_advice, missing_for_automatic, modes, set_mode, would_have_sent
 
 
@@ -43,6 +43,7 @@ class PlannerApi:
         db = self.db()
         try:
             profile, rules, presence = stored_rules(db, self.config.devices)
+            level = stored_comfort_level(db)
             changed = db.execute("SELECT MAX(changed_at) AS at, MAX(changed_by) AS by FROM rules").fetchone()
         finally:
             db.close()
@@ -51,6 +52,8 @@ class PlannerApi:
             "profiles": PROFILE_LABELS,
             "rules": rules,
             "presence": presence,
+            "comfort_level": level,
+            "comfort_levels": COMFORT_LABELS,
             "changed_at": changed["at"],
             "changed_by": changed["by"],
         }
@@ -66,9 +69,28 @@ class PlannerApi:
                 missing = missing_for_automatic(db, device, in_use, now)
                 devices.append({**row, "kind": str(device.kind), "missing_for_automatic": missing, "trial": trial})
             commands = [dict(r) for r in db.execute("SELECT * FROM commands ORDER BY id DESC LIMIT 50")]
-            return {"devices": devices, "commands": commands, "model_in_use": in_use}
+            return {"devices": devices, "commands": commands, "model_in_use": in_use, "plans": self.plans(db, now)}
         finally:
             db.close()
+
+    def plans(self, db, now):
+        """How long the plans of the last day took to solve (D-70), and what the latest one moves."""
+        since = (now - timedelta(days=1)).isoformat(timespec="seconds")
+        rows = db.execute("SELECT solve_s FROM plans WHERE computed_at >= ? AND solve_s IS NOT NULL", (since,))
+        times = sorted(r["solve_s"] for r in rows)
+        last = getattr(self.planner, "last_plan", None)
+        return {
+            "count": len(times),
+            "median_s": times[len(times) // 2] if times else None,
+            "worst_s": times[-1] if times else None,
+            "last_s": last.solve_s if last else None,
+            "fallback": last.fallback if last else None,
+            "reason": last.reason if last else None,
+            "in_plan": sorted(last.devices) if last else [],
+            "left_alone": last.left_alone if last else {},
+            # measured or estimated, and the age of the last reading, for the battery and the tank (HOUSE-108)
+            "state": getattr(self.planner, "state_source", {}),
+        }
 
     def change_mode(self, request):
         body = request.body or {}

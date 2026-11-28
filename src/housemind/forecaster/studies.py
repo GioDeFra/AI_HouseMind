@@ -134,10 +134,13 @@ def accept(db, body, home, model_dir, now, extra=()):
     spec = model["spec"]
     if (spec.kind, spec.horizon) != (spec_for(study["quantity"], study["horizon"], ()).kind, study["horizon"]):
         raise ValueError("the model is for another quantity")
+    report = body.get("report") or {}
+    if not extra:  # the extra sensors the study kept, if the home still has them (HOUSE-109)
+        kept = (report.get("extras") or {}).get("kept") or []
+        extra = tuple(f"extra:{name}" for name in kept if name in Home.of(home).extras)
     expected = spec_for(study["quantity"], study["horizon"], Home.of(home).sources(extra))
     if spec.signature != expected.signature:
         raise ValueError("the model reads other inputs than this home has")
-    report = body.get("report") or {}
     cv = report.get("cv") or {}
     scored = {
         "model": {"pinball": float(cv["model"]["pinball"]), "coverage": float(report["coverage"]["calibrated"] or 0)},

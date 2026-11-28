@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from housemind.common import metrics
-from housemind.common.config import UNITS
+from housemind.common.config import UNITS, Kind
 from housemind.common.times import utc_text
 
 # Home Assistant measures inside the home, so where it overlaps a file of past readings it wins (D-31).
@@ -40,6 +40,15 @@ class IngestReport:
         return sum(self.rejected.values())
 
 
+# Plausible values of the state sensors (HOUSE-108): a charge outside them, or a tank colder than tap water or hotter
+# than boiling, is a broken sensor, not a state to plan from. A kWh charge is checked against the battery later.
+RANGES = {
+    (Kind.STATE_OF_CHARGE, "%"): (0.0, 100.0),
+    (Kind.STATE_OF_CHARGE, "kWh"): (0.0, 1000.0),
+    (Kind.TEMPERATURE, "°C"): (-40.0, 100.0),
+}
+
+
 def to_number(raw):
     """A reading's value as a float; non-numeric states (unavailable, unknown, '') become None."""
     if raw is None:
@@ -60,6 +69,10 @@ def problem(reading, declared):
         return "T1"
     if reading.unit not in UNITS[sensor.kind]:
         return "unit"
+    low, high = RANGES.get((sensor.kind, reading.unit), (-math.inf, math.inf))
+    value = to_number(reading.value)
+    if value is not None and not low <= value <= high:
+        return "range"
     return None
 
 

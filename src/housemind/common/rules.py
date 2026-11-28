@@ -13,6 +13,8 @@ from housemind.common.devices import KINDS, LONG_DELAY_HOURS, LONG_DELAY_WORDS
 
 PROFILES = ("saving", "balanced", "comfort")
 PROFILE_LABELS = {"saving": "Risparmio", "balanced": "Equilibrato", "comfort": "Comfort"}
+# How much comfort weighs in the plan, apart from the bands (D-68): the optimizer scales its penalties by the level
+COMFORT_LABELS = {"saving": "Risparmio", "balanced": "Bilanciato", "comfort": "Comfort"}
 
 # How each profile moves a value: (saving, comfort); balanced keeps the base values.
 SHIFTS = {

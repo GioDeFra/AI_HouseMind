@@ -1,5 +1,6 @@
 """The forecaster's copy of the data, received with the connector's events (D-29)."""
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -12,13 +13,24 @@ from housemind.common.times import utc_text
 from housemind.forecaster.features import Inputs
 
 
+def device_quantity(device_id):
+    """Name under which a device's own power is kept with the other series."""
+    return f"device:{device_id}"
+
+
 def store_series(db, event):
-    """Hourly series in ``observations``, 15-minute ones in ``observations_fine`` (HOUSE-95)."""
+    """Hourly series in ``observations``, 15-minute ones in ``observations_fine`` (HOUSE-95); a device's own
+    power as ``device:<id>`` (HOUSE-101)."""
     table_name = "observations" if event.resolution == "1h" else "observations_fine"
+    quantity = event.quantity
+    if event.quantity == "device":
+        quantity = device_quantity(event.device)
+    elif event.quantity in ("soc", "tank_temperature", "extra"):  # a device's state (HOUSE-108), an extra (HOUSE-109)
+        quantity = f"{event.quantity}:{event.device}"
     with db:
         db.executemany(
             f"INSERT OR REPLACE INTO {table_name} (quantity, start, kw) VALUES (?, ?, ?)",  # noqa: S608 - one of two names
-            [(event.quantity, utc_text(p.start), p.kw) for p in event.points],
+            [(quantity, utc_text(p.start), p.kw) for p in event.points],
         )
 
 
@@ -65,16 +77,26 @@ def store_periods(db, event):
     return new
 
 
-def exceptional(db):
-    """[(start, end)] of the periods left out of training."""
-    rows = db.execute("SELECT start, end FROM periods WHERE kind = 'exceptional'").fetchall()
+def exceptional(db, quantity=None):
+    """[(start, end)] of the periods left out of training; for the heat pump also the periods it was managed by
+    the plan, so its reference model never learns the plan's choices (D-67)."""
+    kinds = ("exceptional", "managed") if quantity == "heat_pump" else ("exceptional",)
+    rows = db.execute(
+        f"SELECT start, end FROM periods WHERE kind IN ({','.join('?' * len(kinds))})",  # noqa: S608 - placeholders only
+        kinds,
+    ).fetchall()
     return [(datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"])) for r in rows]
 
 
 def since_change(db, quantity):
-    """Start of the latest change in the home that touched ``quantity``, or None."""
+    """Start of the latest change in the home that touched ``quantity``, or None.
+
+    A switch of the heat pump between forecast and managed puts it back on the baseline rule like any change,
+    but does not cut its history: the days before it are the unmanaged ones its reference model learns from."""
     row = db.execute(
-        "SELECT MAX(start) FROM periods WHERE kind = 'change' AND quantity = ?",
+        "SELECT MAX(start) FROM periods WHERE kind = 'change' AND quantity = ?"
+        " AND start NOT IN (SELECT start FROM periods WHERE kind = 'managed')"
+        " AND start NOT IN (SELECT end FROM periods WHERE kind = 'managed')",
         (KIND_OF_CHANGE.get(quantity, quantity),),
     ).fetchone()
     return datetime.fromisoformat(row[0]) if row[0] else None
@@ -105,10 +127,13 @@ class Home:
     longitude: float | None = None
     country: str | None = None
     indoor: tuple = ()  # the indoor sensors the home declares, read by the heat pump model
+    presence: bool = False  # the home has chosen a source of "home empty" (D-41): the alarm features (HOUSE-104)
+    extras: tuple = ()  # names of the extra sensors the home declares (HOUSE-109); a model reads only those kept
 
     @classmethod
-    def of(cls, config_or_tz):
-        """From a home configuration, or a bare time zone (a home without place and holidays)."""
+    def of(cls, config_or_tz, presence=False):
+        """From a home configuration, or a bare time zone (a home without place and holidays). ``presence`` tells
+        whether the people at home have chosen a source of home empty: it lives with the rules, not in the file."""
         if isinstance(config_or_tz, Home):
             return config_or_tz
         if isinstance(config_or_tz, str):
@@ -118,7 +143,8 @@ class Home:
             return cls(config_or_tz)
         sensors = config_or_tz.sensors
         indoor = tuple(role for role in EXTRA_SERIES if getattr(sensors, role, None) is not None)
-        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor)
+        extras = tuple(e.name for e in sensors.extras)
+        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor, presence, extras)
 
     def sources(self, extra=()):
         """The feature sources a forecast of this home has: the same set ``build_inputs`` produces."""
@@ -127,6 +153,8 @@ class Home:
             found.add("site")
         if known_country(self.country):
             found.add("holidays")
+        if self.presence:
+            found.add("presence")
         return found
 
 
@@ -184,8 +212,9 @@ def pick(table, name, index):
     )
 
 
-def build_inputs(home, series, weather, start, end, step, leads, excluded=None):
-    """Inputs on the grid [start, end) of ``step``: ``series`` maps a source to {start: value}.
+def build_inputs(home, series, weather, start, end, step, leads, excluded=None, presence=None):
+    """Inputs on the grid [start, end) of ``step``: ``series`` maps a source to {start: value}; ``presence`` is the
+    list of (start, end) periods the home was empty, read by the alarm features when the home has a source.
 
     The weather forecasts become, for each position, the forecast of each lead issued by then; the irradiance
     and outdoor temperature of the intervals that have ended come from the forecast issued for them, since the
@@ -229,4 +258,46 @@ def build_inputs(home, series, weather, start, end, step, leads, excluded=None):
         latitude=home.latitude,
         longitude=home.longitude,
         excluded=mask,
+        presence=presence_array(presence) if home.presence else None,
     )
+
+
+def presence_array(periods):
+    """(start, end) periods as the feature module reads them: UTC seconds, sorted."""
+    rows = sorted((int(a.timestamp()), int(b.timestamp())) for a, b in periods or [])
+    return np.array(rows, dtype=float).reshape(-1, 2)
+
+
+def store_presence(db, event):
+    """The periods the home was empty and whether the home has a source of it (HOUSE-104)."""
+    with db:
+        db.execute("DELETE FROM presence")
+        db.executemany(
+            "INSERT INTO presence (start, end) VALUES (?, ?)",
+            [(utc_text(p.start), utc_text(p.end)) for p in event.empty],
+        )
+        db.execute("INSERT OR REPLACE INTO presence_source (id, declared) VALUES (1, ?)", (int(event.declared),))
+
+
+def presence_periods(db):
+    rows = db.execute("SELECT start, end FROM presence ORDER BY start").fetchall()
+    return [(datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"])) for r in rows]
+
+
+def presence_declared(db):
+    row = db.execute("SELECT declared FROM presence_source WHERE id = 1").fetchone()
+    return bool(row and row["declared"])
+
+
+def kept_extras(db, quantity, home, horizon="24h"):
+    """Sources of the extra sensors the last study of ``quantity`` kept and the home still declares (HOUSE-109).
+
+    An extra the home no longer has drops out here: the model that read it no longer fits the home's inputs and
+    is put aside, as when any source disappears (HOUSE-96)."""
+    row = db.execute(
+        "SELECT settings FROM studies WHERE quantity = ? AND horizon = ? AND status = 'done' AND settings IS NOT NULL"
+        " ORDER BY id DESC LIMIT 1",
+        (quantity, horizon),
+    ).fetchone()
+    kept = json.loads(row["settings"]).get("extras", []) if row else []
+    return [f"extra:{name}" for name in kept if name in Home.of(home).extras]

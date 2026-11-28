@@ -26,6 +26,8 @@ class Kind(StrEnum):
     ENERGY = "energy"
     TEMPERATURE = "temperature"
     HUMIDITY = "humidity"
+    STATE_OF_CHARGE = "state_of_charge"  # the charge of a battery, as a share or as energy (HOUSE-108)
+    ON_OFF = "on_off"  # a binary sensor: 1 when on, 0 when off; its intervals hold the share of time on (HOUSE-109)
 
 
 # Units accepted for each kind of sensor; anything else is a setup mistake.
@@ -35,6 +37,16 @@ UNITS = {
     Kind.ENERGY: {"Wh", "kWh"},
     Kind.TEMPERATURE: {"°C"},
     Kind.HUMIDITY: {"%"},
+    Kind.STATE_OF_CHARGE: {"%", "kWh"},
+    Kind.ON_OFF: {"on/off"},
+}
+# Kinds of an extra sensor the user may add as an input of the models (HOUSE-109), and the kind it is read as
+EXTRA_KINDS = {
+    "temperature": Kind.TEMPERATURE,
+    "humidity": Kind.HUMIDITY,
+    "power": Kind.POWER,
+    "on_off": Kind.ON_OFF,
+    "presence": Kind.ON_OFF,
 }
 
 
@@ -54,6 +66,25 @@ class Sensor(Model):
         return self
 
 
+class Extra(Model):
+    """A sensor the user adds as an input of the forecasts (HOUSE-109): kept only if the study finds it helps."""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,30}$")
+    source: str = Field(min_length=1)
+    kind: Literal["temperature", "humidity", "power", "on_off", "presence"]
+    unit: str = "on/off"
+
+    @model_validator(mode="after")
+    def unit_matches_kind(self):
+        if self.unit not in UNITS[EXTRA_KINDS[self.kind]]:
+            raise ValueError(f"{self.source}: unit {self.unit!r} does not fit an extra of kind {self.kind}")
+        return self
+
+    def sensor(self):
+        """The extra as the connector reads it."""
+        return Sensor(source=self.source, kind=EXTRA_KINDS[self.kind], unit=self.unit)
+
+
 class Derived(Model):
     """Consumption computed by HouseMind: the sum of the submeters, or the balance
     grid import + PV production - grid export (D-34)."""
@@ -69,6 +100,10 @@ class Sensors(Model):
     submeters: list[Sensor] = []
     indoor_temperature: Sensor | None = None
     indoor_humidity: Sensor | None = None
+    # the state of the devices the plan moves: battery charge and power, tank temperature (HOUSE-108)
+    states: list[Sensor] = []
+    # sensors the user adds as inputs of the models (HOUSE-109)
+    extras: list[Extra] = []
 
     def all(self):
         """Every declared sensor with its role."""
@@ -81,6 +116,8 @@ class Sensors(Model):
         }
         found = [(role, s) for role, s in single.items() if isinstance(s, Sensor)]
         found += [("pv", s) for s in self.pv] + [("submeter", s) for s in self.submeters]
+        found += [("state", s) for s in self.states]
+        found += [("extra", e.sensor()) for e in self.extras]
         return found
 
     @model_validator(mode="after")
@@ -90,6 +127,9 @@ class Sensors(Model):
             if sensor.source in seen:
                 raise ValueError(f"{sensor.source} is both {seen[sensor.source]} and {role}: one role per sensor")
             seen[sensor.source] = role
+        names = [e.name for e in self.extras]
+        if len(names) != len(set(names)):
+            raise ValueError("two extra sensors have the same name")
         derived = self.consumption.from_ if isinstance(self.consumption, Derived) else None
         if derived == "submeters" and not self.submeters:
             raise ValueError("consumption comes from submeters, but no submeter is declared")
@@ -121,6 +161,18 @@ class Device(Model):
     capacity_kwh: float | None = Field(default=None, gt=0)
     max_charge_kw: float | None = Field(default=None, gt=0)
     max_discharge_kw: float | None = Field(default=None, gt=0)
+    tank_litres: float | None = Field(default=None, gt=0)  # water heater: size of the tank (D-69)
+    cop: float | None = Field(default=None, gt=0)  # water heater: efficiency on the nameplate, if known
+    # shiftable cycle: the Home Assistant entity (an input_datetime) where the family sets the time by which a cycle
+    # loaded "to start when convenient" must end (HOUSE-105)
+    request: str | None = None
+    # battery: the sensor of its charge, % or kWh (HOUSE-108); its ``power`` is positive when charging
+    soc: str | None = None
+    # water heater: the temperature of its tank, one sensor or two (top and bottom, averaged) (HOUSE-108)
+    temperature: str | list[str] | None = None
+    setpoint_c: float | None = Field(default=None, ge=30, le=80)  # water heater: thermostat setpoint, if known
+    # heat pump: forecast and left to its thermostat (the default), or managed by the plan (D-67)
+    mode: Literal["forecast", "managed"] | None = None
 
     @model_validator(mode="after")
     def has_its_limits(self):
@@ -129,7 +181,22 @@ class Device(Model):
             raise ValueError(f"{self.id}: a {self.kind} needs {', '.join(missing)}")
         if self.min_kw is not None and self.max_kw is not None and self.min_kw > self.max_kw:
             raise ValueError(f"{self.id}: min_kw is above max_kw")
+        if self.mode is not None and self.kind != DeviceKind.HEAT_PUMP:
+            raise ValueError(f"{self.id}: only a heat pump is forecast or managed")
+        if self.soc is not None and self.kind != DeviceKind.BATTERY:
+            raise ValueError(f"{self.id}: only a battery has a state of charge")
+        if self.temperature is not None and self.kind != DeviceKind.WATER_HEATER:
+            raise ValueError(f"{self.id}: only a water heater has a tank temperature")
+        if self.request is not None and (
+            self.kind != DeviceKind.SHIFTABLE_CYCLE or not self.request.startswith("input_datetime.")
+        ):
+            raise ValueError(f"{self.id}: a request to start when convenient is an input_datetime of a cycle")
         return self
+
+    @property
+    def managed(self):
+        """A heat pump the plan commands, with the thermal model of the house (D-67)."""
+        return self.kind == DeviceKind.HEAT_PUMP and self.mode == "managed"
 
 
 class Home(Model):
@@ -169,6 +236,15 @@ class HouseConfig(Model):
             missing = [p for p in power if p not in sources]
             if missing:
                 raise ValueError(f"{device.id}: power sensor {', '.join(missing)} is not declared in sensors")
+            kinds = {sensor.source: sensor.kind for _, sensor in self.sensors.all()}
+            temperature = [device.temperature] if isinstance(device.temperature, str) else device.temperature or []
+            for source, kind in [(device.soc, Kind.STATE_OF_CHARGE)] * bool(device.soc) + [
+                (t, Kind.TEMPERATURE) for t in temperature
+            ]:
+                if kinds.get(source) != kind:
+                    raise ValueError(f"{device.id}: {source} is not a declared {kind} sensor")
+            if len(temperature) > 2:
+                raise ValueError(f"{device.id}: a tank has one temperature sensor, or two (top and bottom)")
         return self
 
     def device(self, device_id):

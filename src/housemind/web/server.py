@@ -19,7 +19,7 @@ from housemind.common.api import Api, ApiError, Client, Raw
 from housemind.common.devices import KINDS
 from housemind.common.events import RULES_CHANGED, TRAINING_DECISION, RulesChanged, TrainingDecision
 from housemind.common.presence import check_presence, decide, states_at
-from housemind.common.rules import PROFILE_LABELS, check_rules, default_rules
+from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
 
 log = logging.getLogger(__name__)
@@ -149,7 +149,8 @@ class Web(Api):
 
     def note_changes(self, changes, answer):
         """A dated "change in the home" for each quantity the new file touches (D-61), unless the new sensors
-        only continue the old ones."""
+        only continue the old ones; a switch of the heat pump between forecast and managed also marks the mode it
+        starts (D-67)."""
         when = datetime.fromisoformat(answer["date"]) if answer.get("date") else self.now()
         if when.tzinfo is None:
             raise ValueError("the date of the change needs its time zone")
@@ -168,6 +169,17 @@ class Web(Api):
                 },
             )
             noted.append(change["quantity"])
+            if change.get("mode"):  # the heat pump switched between forecast and managed (D-67)
+                self.client("connector").post(
+                    "/annotations",
+                    {
+                        "kind": "mode",
+                        "quantity": "heat_pump",
+                        "start": when.isoformat(),
+                        "end": (when + timedelta(hours=1)).isoformat(),
+                        "note": change["mode"],
+                    },
+                )
         return noted
 
     # devices and past readings (HOUSE-87) -------------------------------------------------------------------
@@ -202,6 +214,8 @@ class Web(Api):
                 "profiles": PROFILE_LABELS,
                 "rules": default_rules(devices),
                 "presence": None,
+                "comfort_level": "balanced",
+                "comfort_levels": COMFORT_LABELS,
             }
 
     def rule_defaults(self, request):
@@ -220,6 +234,9 @@ class Web(Api):
         profile = body.get("profile", "balanced")
         if profile not in PROFILE_LABELS:
             raise ValueError(f"unknown profile {profile!r}")
+        level = body.get("comfort_level", "balanced")
+        if level not in COMFORT_LABELS:
+            raise ValueError(f"unknown comfort level {level!r}")
         check_rules(body.get("rules", []), devices)
         if body.get("presence") is not None:
             check_presence(body["presence"])
@@ -230,6 +247,7 @@ class Web(Api):
             profile=profile,
             rules=body.get("rules", []),
             presence=body.get("presence"),
+            comfort_level=level,
             changed_by=request.user["name"],
         )
         self.bus.publish(RULES_CHANGED, event, retain=True)

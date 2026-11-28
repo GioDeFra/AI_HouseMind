@@ -30,6 +30,7 @@ HINTS = {
     "dehumidifier": ("dehumid", "deumid"),
     "ev_charger": ("wallbox", "ev_charger", "charger", "caricatore", "auto_elettrica", "tesla", "zoe", "easee"),
 }
+BATTERY_WORDS = ("battery", "batteria", "accumulo", "storage")
 
 
 class SetupReads(ReadOnly):
@@ -118,6 +119,14 @@ def propose(prefs, found, room_of):
         put("grid_export", e)
     for e in solar:
         put("pv", e)
+    for c in usable.values():  # the state of the battery and of the tank (HOUSE-108)
+        text = f"{c.entity} {c.name}".lower().replace(" ", "_")
+        if c.config_kind == Kind.STATE_OF_CHARGE:
+            put("battery_soc", c.entity)
+        elif c.config_kind == Kind.POWER and any(w in text for w in BATTERY_WORDS):
+            put("battery_power", c.entity)
+        elif c.config_kind == Kind.TEMPERATURE and any(w in text for w in HINTS["water_heater"]):
+            put("tank_temperature", c.entity)
     for c in usable.values():
         box = hinted_box(c, room_of.get(c.entity))
         if box:

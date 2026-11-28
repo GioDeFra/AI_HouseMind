@@ -131,7 +131,7 @@ def test_from_home_assistant_to_advice(tmp_path):
     plan = planner.db.execute("SELECT * FROM plans").fetchone()
     assert plan is not None
     steps = planner.db.execute("SELECT COUNT(*) FROM plan_steps WHERE device = 'battery'").fetchone()[0]
-    assert steps == 24
+    assert steps == 96
     # the forecaster has its own copy of the data, received with the events
     copied = forecaster.db.execute("SELECT COUNT(*) FROM observations WHERE kw IS NOT NULL").fetchone()[0]
     assert copied > 24 * 20

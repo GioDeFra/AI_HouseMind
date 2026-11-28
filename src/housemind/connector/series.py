@@ -94,6 +94,8 @@ def non_controllable(db, config, resolution, since, until):
     declared = {sensor.source: sensor for _, sensor in config.sensors.all()}
     planned = []
     for device in config.devices:
+        if device.kind == "battery":  # its power is not part of the consumption (HOUSE-108)
+            continue
         power = [device.power] if isinstance(device.power, str) else device.power or []
         planned += [declared[p] for p in power]
     whole = consumption(db, config, resolution, since, until)
@@ -135,6 +137,92 @@ def indoor(role):
         sensor = getattr(config.sensors, role)
         if sensor is None:
             return []
+        rows = db.execute(
+            "SELECT start, value FROM intervals WHERE sensor = ? AND resolution = ? AND start >= ? AND start < ?"
+            " ORDER BY start",
+            (sensor.source, resolution, since, until),
+        ).fetchall()
+        return [Point(r["start"], r["value"], r["value"] is not None) for r in rows]
+
+    return build
+
+
+def device_power(device):
+    """Power of one device in kW from its own sensors, all of them needed (D-69); empty without a sensor."""
+
+    def build(db, config, resolution, since, until):
+        declared = {sensor.source: sensor for _, sensor in config.sensors.all()}
+        power = [device.power] if isinstance(device.power, str) else device.power or []
+        if not power:
+            return []
+        starts = grid(db, resolution, since, until)
+        return total([sensor_kw(db, declared[p], resolution, since, until) for p in power], starts, require_all=True)
+
+    return build
+
+
+def state_sensors(config, device, attribute):
+    declared = {sensor.source: sensor for _, sensor in config.sensors.all()}
+    value = getattr(device, attribute)
+    return [declared[s] for s in ([value] if isinstance(value, str) else value or [])]
+
+
+def soc_kwh(value, sensor, device):
+    """A charge in kWh, whether the sensor reads a share or the energy stored; None outside the battery."""
+    if value is None:
+        return None
+    kwh = value / 100 * device.capacity_kwh if sensor.unit == "%" else value
+    return kwh if 0 <= kwh <= device.capacity_kwh * 1.05 else None
+
+
+def battery_charge(device):
+    """Charge of the battery in kWh, the mean over each interval; empty without a sensor of it (HOUSE-108)."""
+
+    def build(db, config, resolution, since, until):
+        sensors = state_sensors(config, device, "soc")
+        if not sensors:
+            return []
+        rows = db.execute(
+            "SELECT start, value FROM intervals WHERE sensor = ? AND resolution = ? AND start >= ? AND start < ?"
+            " ORDER BY start",
+            (sensors[0].source, resolution, since, until),
+        ).fetchall()
+        points = [Point(r["start"], soc_kwh(r["value"], sensors[0], device)) for r in rows]
+        return [Point(p.start, p.kw, p.kw is not None) for p in points]
+
+    return build
+
+
+def tank_temperature(device):
+    """Mean temperature of the tank, °C (top and bottom averaged, both needed); empty without a sensor."""
+
+    def build(db, config, resolution, since, until):
+        sensors = state_sensors(config, device, "temperature")
+        if not sensors:
+            return []
+        starts = grid(db, resolution, since, until)
+        parts = []
+        for sensor in sensors:
+            rows = db.execute(
+                "SELECT start, value FROM intervals WHERE sensor = ? AND resolution = ? AND start >= ? AND start < ?",
+                (sensor.source, resolution, since, until),
+            ).fetchall()
+            parts.append({r["start"]: r["value"] for r in rows})
+        points = total(parts, starts, require_all=True)
+        return [Point(p.start, None if p.kw is None else p.kw / len(parts), p.complete) for p in points]
+
+    return build
+
+
+def extra_series(extra):
+    """An extra input of the models (HOUSE-109): kW for a power, °C or % for the others, the share of time on for
+    an on/off sensor; the mean over each interval."""
+
+    def build(db, config, resolution, since, until):
+        sensor = extra.sensor()
+        if extra.kind == "power":
+            values = sensor_kw(db, sensor, resolution, since, until)
+            return [Point(start, values.get(start)) for start in grid(db, resolution, since, until)]
         rows = db.execute(
             "SELECT start, value FROM intervals WHERE sensor = ? AND resolution = ? AND start >= ? AND start < ?"
             " ORDER BY start",

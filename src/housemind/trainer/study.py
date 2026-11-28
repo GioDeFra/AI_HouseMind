@@ -83,6 +83,8 @@ SEARCHED = ["max_depth", "learning_rate", "subsample", "colsample_bytree", "min_
 def data_hash(payload):
     """Fingerprint of the data a study saw: the same data give the same hash, on any machine."""
     data = {k: payload.get(k) for k in ("quantity", "horizon", "observations", "weather", "extra", "excluded")}
+    if payload.get("presence") is not None:  # only homes with a source of home empty hash it (HOUSE-104)
+        data["presence"] = payload["presence"]
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -95,8 +97,13 @@ def unpack(payload):
     """The home's data from the server, as the forecaster's own code reads them."""
     horizon = payload.get("horizon", "24h")
     step = timedelta(hours=1) / HORIZONS[horizon]
+    presence = payload.get("presence")
     home = Home(
-        ZoneInfo(payload["timezone"]), payload.get("latitude"), payload.get("longitude"), payload.get("holidays")
+        ZoneInfo(payload["timezone"]),
+        payload.get("latitude"),
+        payload.get("longitude"),
+        payload.get("holidays"),
+        presence=presence is not None,
     )
     now = datetime.fromisoformat(payload["now"])
     obs = {datetime.fromisoformat(t): kw for t, kw in payload["observations"]}
@@ -118,6 +125,7 @@ def unpack(payload):
         step,
         24 * HORIZONS[horizon],
         excluded,
+        [(datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in presence or []],
     )
     change = payload.get("since_change")
     return inputs, home, now, datetime.fromisoformat(change) if change else None
@@ -256,6 +264,58 @@ def compare_on_last_fold(rows, spec, inputs, tuning, window, since_change, seed)
     return found
 
 
+def extra_columns(rows, name):
+    return [c for c in rows if c.startswith(f"x_{name}_")]
+
+
+def choose_extras(rows, spec, folds, inputs, window, since_change, params, quantity, seed=0):
+    """The extra sensors worth keeping (HOUSE-109), and what the report says of them.
+
+    On the same folds: the model without extras, the permutation importance of each extra on the validation fold
+    (its inputs shuffled together, the pinball rise), and the model with the extras that matter. These are kept only
+    if they lower the pinball of the folds against the model without any."""
+    extras = sorted(s.split(":", 1)[1] for s in inputs.sources() if s.startswith("extra:"))
+    if not extras:
+        return [], None
+    others = [s for s in inputs.sources() if not s.startswith("extra:")]
+    without = spec_for(quantity, spec.horizon, others)
+
+    def folds_pinball(chosen):
+        q, fold_of = cross_validate(rows, chosen, folds, inputs, window, since_change, params)
+        result = scored(rows, q, fold_of >= 0)
+        return result["pinball"] if result else float("inf")
+
+    base = folds_pinball(without)
+    validation = folds[-1][0]
+    begin = max(window_start(validation, window, inputs, since_change), 0)
+    known = train_rows(rows, spec, validation, begin)
+    test = rows["issue"] >= validation
+    tested = subset(rows, test)
+    model = {"spec": spec, "parts": fit_parts(known, spec, params, None, inputs.step)}
+    everything = np.ones(int(test.sum()), dtype=bool)
+    reference_pinball = scored(tested, predict_parts(model, tested), everything)["pinball"]
+    rng = np.random.default_rng(seed)
+    importance = {}
+    for name in extras:
+        order = rng.permutation(int(test.sum()))
+        shuffled = {**tested, **{c: tested[c][order] for c in extra_columns(tested, name)}}
+        importance[name] = scored(shuffled, predict_parts(model, shuffled), everything)["pinball"] - reference_pinball
+    useful = [name for name in extras if importance[name] > 1e-3 * reference_pinball]
+    with_useful = base
+    if useful:
+        with_useful = folds_pinball(spec_for(quantity, spec.horizon, [*others, *(f"extra:{n}" for n in useful)]))
+    kept = useful if with_useful < base else []
+    report = {
+        "declared": extras,
+        "importance": importance,
+        "kept": kept,
+        "pinball_without": base,
+        "pinball_with_kept": with_useful if kept else base,
+        "gain": (base - with_useful) / base if kept and base else 0.0,
+    }
+    return kept, report
+
+
 def band_coverage(rows, q, fold_of, spec):
     """Coverage of the raw band and of the band calibrated on earlier folds only, folds 2 onwards."""
     later = fold_of >= 1
@@ -330,6 +390,7 @@ def log_to_mlflow(report, files):
                     "seed": report["seed"],
                     "trials": report["tuning"]["trials"],
                     "hyperparameters": report["tuning"]["chosen"],
+                    "extras_kept": ",".join((report.get("extras") or {}).get("kept", [])) or "none",
                     **{f"param_{k}": v for k, v in report["params"].items()},
                 }
             )
@@ -341,6 +402,7 @@ def log_to_mlflow(report, files):
                     "coverage_raw": report["coverage"]["raw"] or 0.0,
                     "coverage_calibrated": report["coverage"]["calibrated"] or 0.0,
                     "days_with_weather": report["days_with_weather"],
+                    "extras_gain": (report.get("extras") or {}).get("gain", 0.0),
                 }
             )
             for path in files:
@@ -371,6 +433,11 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
 
     window_name, window, windows = choose_window(rows, spec, folds, inputs, now, since_change, fixed)
     log.info("%s %s: window %s (%s)", quantity, horizon, window_name, {k: round(v, 4) for k, v in windows.items()})
+    kept, extras = choose_extras(rows, spec, folds, inputs, window, since_change, fixed, quantity, seed)
+    if extras is not None:  # from here on the model reads only the extra sensors that help (HOUSE-109)
+        chosen = [s for s in inputs.sources() if not s.startswith("extra:") or s.split(":", 1)[1] in kept]
+        spec = spec_for(quantity, horizon, chosen)
+        log.info("%s %s: extra sensors kept %s of %s", quantity, horizon, kept, extras["declared"])
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     storage = f"sqlite:///{state_dir / 'optuna.db'}"
@@ -453,6 +520,7 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
         "params": {k: params[k] for k in SEARCHED},
         "trees": trees,
         "coverage": {"raw": raw_coverage, "calibrated": calibrated_coverage},
+        "extras": extras,
     }
     files = []
     report_file = state_dir / f"report-{quantity}-{horizon}.json"
@@ -469,5 +537,6 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
         "window": window_name,
         "window_days": window if isinstance(window, int) else None,
         "since": since_change.isoformat() if window == "since" else None,
+        "extras": kept,
     }
     return {"model": to_json(model), "report": report, "reference": ref, "settings": settings}

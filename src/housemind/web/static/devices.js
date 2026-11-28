@@ -4,6 +4,7 @@
 const NUMBER_LABELS = {
   capacity_kwh: 'Capacità', max_charge_kw: 'Carica massima', max_discharge_kw: 'Scarica massima',
   max_kw: 'Potenza massima', min_kw: 'Potenza minima', cycle_hours: 'Durata del ciclo',
+  tank_litres: 'Capacità del serbatoio', cop: 'Rendimento',
 };
 
 function deviceId(entity) {
@@ -45,6 +46,11 @@ async function propose(device, card) {
   card.replaceWith(deviceCard(device));
 }
 
+const HEAT_PUMP_MODES = [
+  ['forecast', 'resta sul suo termostato: HouseMind la prevede'],
+  ['managed', 'la gestisce HouseMind, nella fascia di comfort'],
+];
+
 function deviceCard(device) {
   const kinds = HM.kinds || {};
   const spec = kinds[device.kind] || { label: device.kind, fields: {} };
@@ -63,7 +69,14 @@ function deviceCard(device) {
       HM.el('label', {}, 'Modello', input('model')),
       HM.el('label', {}, 'Entità di comando', input('control', { list: 'controls', placeholder: 'facoltativa' })),
       ...Object.entries(spec.fields).map(([key, unit]) => HM.el('label', {},
-        `${NUMBER_LABELS[key] || key} (${unit})`, input(key, { type: 'number', step: 'any', min: '0' })))),
+        `${NUMBER_LABELS[key] || key} (${unit})`, input(key, { type: 'number', step: 'any', min: '0' }))),
+      device.kind === 'shiftable_cycle' ? HM.el('label', {}, 'Avvia quando conviene: ora di fine da',  // HOUSE-105
+        input('request', { placeholder: 'input_datetime.lavatrice_fine' })) : null,
+      device.kind === 'heat_pump' ? HM.el('label', {}, 'La pompa di calore',  // D-67: forecast unless chosen
+        HM.el('select', { onchange: (e) => { device.mode = e.target.value; } },
+          HEAT_PUMP_MODES.map(([value, label]) => HM.el('option', {
+            value, selected: value === (device.mode || 'forecast') ? 'selected' : null,
+          }, label)))) : null),
     HM.el('div', { class: 'actions' },
       HM.el('button', { type: 'button', onclick: () => propose(device, card) }, 'Proponi i valori da marca e modello'),
       device.unconfirmed ? HM.el('button', {

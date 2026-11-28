@@ -22,6 +22,10 @@ SERIES_UPDATED = f"{PREFIX}/series/updated"
 WEATHER_UPDATED = f"{PREFIX}/weather/updated"
 TRAINING_DECISION = f"{PREFIX}/training/decision"
 PERIODS_CHANGED = f"{PREFIX}/periods/changed"
+PRESENCE_UPDATED = f"{PREFIX}/presence/updated"
+CYCLE_REQUESTED = f"{PREFIX}/requests/cycle"
+STATE_UPDATED = f"{PREFIX}/devices/state"
+DEVICES_UPDATED = f"{PREFIX}/devices/models"
 
 
 def health_topic(service):
@@ -70,11 +74,25 @@ class SeriesPoint(BaseModel):
 
 class SeriesUpdated(Event):
     """Series of one quantity, hourly or every 15 minutes, as the connector rebuilt it: kW for consumption,
-    production and heat pump; °C and % for the indoor temperature and humidity the heat pump model reads."""
+    production and heat pump; °C and % for the indoor temperature and humidity the heat pump model reads.
+    ``device`` names the device whose own power a "device" series is, for the device models (D-69), or the extra
+    sensor an "extra" series is (HOUSE-109)."""
 
-    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump", "indoor_temperature", "indoor_humidity"]
+    quantity: Literal[
+        "consumption",
+        "non_controllable",
+        "pv",
+        "heat_pump",
+        "indoor_temperature",
+        "indoor_humidity",
+        "device",
+        "soc",
+        "tank_temperature",
+        "extra",
+    ]
     resolution: Literal["15min", "1h"]
     points: list[SeriesPoint]
+    device: str | None = None
 
 
 class WeatherHour(BaseModel):
@@ -142,7 +160,7 @@ class TrainingDecision(Event):
 class Period(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["exceptional", "change"]
+    kind: Literal["exceptional", "change", "managed"]
     quantity: str | None = None
     start: datetime
     end: datetime
@@ -154,13 +172,71 @@ class PeriodsChanged(Event):
     periods: list[Period]
 
 
+class DevicesUpdated(Event):
+    """The model of every device the plan may control, fitted on the home's history (D-69). Published retained.
+
+    ``models`` maps a device id to {"kind", "ready", "reason", "fitted_at", "params"}: a device whose model is
+    not ready stays out of the plan, on its own controller."""
+
+    models: dict[str, dict]
+
+
+class Span(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    start: datetime
+    end: datetime
+
+
+class PresenceUpdated(Event):
+    """Home empty and night now, from the sources the people chose (D-41), and the periods the home was empty
+    (the latest still open ends far ahead). Published retained, on every change and every hour (HOUSE-104).
+
+    ``declared`` is false when no source of home empty is enabled: then nothing reads the alarm features."""
+
+    at: datetime
+    declared: bool
+    away: bool
+    night: bool
+    away_by: str | None = None
+    night_by: str | None = None
+    empty: list[Span] = []
+    schedule: dict | None = None  # the sleep schedule, the last source of the night
+
+
+class CycleRequested(Event):
+    """A cycle the family asks to start when convenient, ending by ``finish_by`` (HOUSE-105): from the Home
+    Assistant entity of the device, the time the person set."""
+
+    device: str
+    finish_by: datetime
+
+
+class DeviceState(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    device: str
+    quantity: Literal["soc_kwh", "battery_kw", "tank_c"]
+    value: float
+    measured_at: datetime
+
+
+class StateUpdated(Event):
+    """The measured state of the battery and of the tank, as the sensors read it now (HOUSE-108): the charge in
+    kWh, the battery's power (positive when charging), the tank's mean temperature."""
+
+    states: list[DeviceState]
+
+
 class RulesChanged(Event):
-    """Every rule of the home at once, from the pages (D-37), and the presence and night sources (D-41).
+    """Every rule of the home at once, from the pages (D-37), the presence and night sources (D-41) and how much
+    comfort weighs in the plan (D-68).
 
     Published retained: a planner that starts later, or again after a new home file, still receives it.
     """
 
     profile: Literal["saving", "balanced", "comfort"]
     rules: list[dict]
+    comfort_level: Literal["saving", "balanced", "comfort"] = "balanced"
     presence: dict | None = None
     changed_by: str | None = None

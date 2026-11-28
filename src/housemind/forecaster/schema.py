@@ -162,4 +162,39 @@ MIGRATIONS = [
     ALTER TABLE training_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'level' CHECK (kind IN ('level', 'change'));
     ALTER TABLE training_requests ADD COLUMN since TEXT;
     """,
+    # Models of the devices the plan controls (HOUSE-101, D-69): fitted on the server once a week, kept with the
+    # reason when one is not ready.
+    """
+    CREATE TABLE device_models (
+        device TEXT PRIMARY KEY,
+        fitted_at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        ready INTEGER NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        params TEXT NOT NULL
+    );
+    """,
+    # The periods the heat pump was managed by the plan (HOUSE-103, D-67): its reference model never learns them.
+    """
+    CREATE TABLE periods_new (
+        kind TEXT NOT NULL CHECK (kind IN ('exceptional', 'change', 'managed')),
+        quantity TEXT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL
+    );
+    INSERT INTO periods_new SELECT kind, quantity, start, end FROM periods;
+    DROP TABLE periods;
+    ALTER TABLE periods_new RENAME TO periods;
+    """,
+    # Home empty (HOUSE-104, D-41): the periods the chosen source said so, for the alarm features of the notebooks.
+    """
+    CREATE TABLE presence (
+        start TEXT NOT NULL,
+        end TEXT NOT NULL
+    );
+    CREATE TABLE presence_source (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        declared INTEGER NOT NULL
+    );
+    """,
 ]

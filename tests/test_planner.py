@@ -157,7 +157,7 @@ def test_planner_plans_when_both_forecasts_arrive(config, tmp_path):
     plan_event = service.bus.sent[0][1]
     assert not plan_event.fallback and plan_event.estimated_saving_eur > 0
     steps = db.execute("SELECT COUNT(*) FROM plan_steps WHERE device = 'battery'").fetchone()[0]
-    assert steps == 24
+    assert steps == 96  # every 15 minutes of the next 24 hours
     if plan_event.estimated_saving_eur >= NOTIFY_FROM_EUR:
         assert topics[1] == "housemind/notifications/send"
         assert "batteria" in db.execute("SELECT text FROM advice").fetchone()["text"]
@@ -174,4 +174,5 @@ def test_small_savings_stay_silent(config, tmp_path):
     planner.on_forecast(service, forecast_event("consumption", issued, [0.3] * 24))
     planner.on_forecast(service, forecast_event("pv", issued, [0.0] * 24))
     assert [topic for topic, _ in service.bus.sent] == ["housemind/plan/updated"]
-    assert db.execute("SELECT COUNT(*) FROM advice").fetchone()[0] == 0
+    # the advice is kept for the pages, but nobody is notified
+    assert db.execute("SELECT COUNT(*) FROM advice WHERE notified_to IS NOT NULL").fetchone()[0] == 0

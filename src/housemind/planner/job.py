@@ -1,13 +1,21 @@
 """The planner's work: a new plan every time a new forecast arrives, and again at once when the rules change.
 
-The plan is kept with its steps and turned into advice. The family is notified only when the plan saves
-something worth a message (O4); otherwise HouseMind stays silent. Nothing is commanded yet: every device
+The plan covers the whole home (HOUSE-102): the battery and every device whose model is ready, on 15-minute
+steps over the next 24 hours, with the study's optimizer (``home.py``, ``optimizer.py``). The planner keeps its
+own copy of what it needs, received with the events (D-29): the forecasts, the device models, the latest indoor
+readings and the devices' own power, the weather.
+
+The plan is made again every hour, and at once when something changes: the rules, a cycle the family asks to
+start when convenient (from Home Assistant), the home left empty or the night beginning (HOUSE-105).
+
+The plan is kept with its steps and turned into advice, one sentence per device (``advice.py``). The family is
+notified only when the plan saves something worth a message, at most three times a day (O4, RF-16); otherwise
+HouseMind stays silent. Nothing is commanded yet: every device
 starts in advice mode, and automatic mode comes after the first trained model and a trial (D-36, D-43).
 """
 
 import json
 import logging
-import time
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -16,42 +24,24 @@ from housemind.common.config import DeviceKind
 from housemind.common.events import NOTIFICATIONS_SEND, PLAN_UPDATED, Notification, PlanUpdated
 from housemind.common.presence import check_presence
 from housemind.common.rules import base_rules, check_rules, complete
-from housemind.common.times import utc_text
-from housemind.planner.battery import RESERVE, plan_battery
+from housemind.common.times import floor, utc_text
+from housemind.planner.advice import advise
+from housemind.planner.home import STEP, Known, plan_home
+from housemind.planner.state import start_state
 from housemind.planner.tariff import buy_price
 
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 NOTIFY_FROM_EUR = 0.30  # below this a day's plan is not worth a message
+NOTIFY_PER_DAY = 3  # RF-16
 MIN_KW = 0.05
+KEEP = timedelta(days=8)  # readings kept: a week back for the usual power of each device, and the day under way
+READ = ("indoor_temperature", "indoor_humidity", "heat_pump", "device")
+STARTED_KW = 0.05  # a cycle has started when its own power rises above this
 
 
 def battery_of(config):
     return next((d for d in config.devices if d.kind == DeviceKind.BATTERY), None)
-
-
-def windows(starts, values, tz):
-    """Consecutive hours with a value above MIN_KW, as (first start, end) pairs in local time."""
-    found, current = [], None
-    for t, v in zip(starts, values, strict=True):
-        if v > MIN_KW:
-            current = (current[0] if current else t, t + HOUR)
-        elif current:
-            found.append(current)
-            current = None
-    if current:
-        found.append(current)
-    return [(a.astimezone(tz), b.astimezone(tz)) for a, b in found]
-
-
-def advice_text(plan, starts, tz):
-    parts = []
-    for verb, values in (("Carica", plan.charge_kw), ("Usa", plan.discharge_kw)):
-        spans = windows(starts, values, tz)
-        if spans:
-            hours = ", ".join(f"{a:%H}-{b:%H}" for a, b in spans)
-            parts.append(f"{verb} la batteria {hours}")
-    return "; ".join(parts) + f" (risparmio stimato {plan.saving_eur:.2f} €)."
 
 
 def stored_rules(db, devices):
@@ -63,13 +53,20 @@ def stored_rules(db, devices):
             profile = value
         elif row["type"] == "presence":
             presence = value
-        else:
+        elif row["type"] != "comfort_level":
             rules.append(value)
     return profile, complete(rules, devices, profile), presence
 
 
-def keep_rules(db, profile, rules, presence, changed_by, now):
-    rows = [("profile", json.dumps(profile))] + [(r["type"], json.dumps(r)) for r in rules]
+def stored_comfort_level(db):
+    """How much comfort weighs in the plan (D-68): balanced until the user chooses."""
+    row = db.execute("SELECT params FROM rules WHERE type = 'comfort_level' AND active = 1").fetchone()
+    return json.loads(row["params"]) if row else "balanced"
+
+
+def keep_rules(db, profile, rules, presence, changed_by, now, comfort_level="balanced"):
+    rows = [("profile", json.dumps(profile)), ("comfort_level", json.dumps(comfort_level))]
+    rows += [(r["type"], json.dumps(r)) for r in rules]
     if presence is not None:
         rows.append(("presence", json.dumps(presence)))
     with db:
@@ -83,17 +80,16 @@ def keep_rules(db, profile, rules, presence, changed_by, now):
 class Planner:
     def __init__(self, clock=None):
         self.clock = clock or (lambda: datetime.now(UTC))
-        self.forecasts = {}
-        self.soc_kwh = None
+        self.forecasts = {}  # (quantity, horizon) -> the latest ForecastsUpdated
         self.rules = []
+        self.comfort_level = "balanced"
         self.issued_at = None
+        self.last_plan = None
+        self.state_source = {}
 
     def load_rules(self, service):
         _, self.rules, _ = stored_rules(service.db, service.config.devices)
-
-    def reserve(self):
-        rule = next((r for r in self.rules if r["type"] == "battery_reserve"), None)
-        return rule["params"]["percent"] / 100 if rule else RESERVE
+        self.comfort_level = stored_comfort_level(service.db)
 
     def on_rules(self, service, event):
         """New rules from the pages: check them, keep them, plan again at once (D-37)."""
@@ -109,53 +105,189 @@ class Planner:
             log.warning("rules refused: %s", e)
             return
         self.rules = complete(rules, devices, event.profile)
-        keep_rules(service.db, event.profile, self.rules, event.presence, event.changed_by, self.clock())
-        log.info("rules changed (%s profile)", event.profile)
+        self.comfort_level = event.comfort_level
+        keep_rules(
+            service.db,
+            event.profile,
+            self.rules,
+            event.presence,
+            event.changed_by,
+            self.clock(),
+            event.comfort_level,
+        )
+        log.info("rules changed (%s profile, comfort %s)", event.profile, event.comfort_level)
         if self.issued_at is not None:  # plan again at once with the forecasts already received
             self.plan(service, self.issued_at, reason="rules")
 
     def on_forecast(self, service, event):
+        """Keep every forecast; plan when the 24-hour ones of the same hour are all here."""
+        self.forecasts[(event.quantity, event.horizon)] = event
         if event.horizon != "24h" or event.quantity not in ("consumption", "pv"):
-            return  # the 2-hour and heat pump forecasts are for the full optimizer (M6)
-        self.forecasts[event.quantity] = event
+            return  # the 2-hour and heat pump forecasts are read by the next plan
         needed = ["consumption", "pv"] if service.config.sensors.pv else ["consumption"]
-        issues = {self.forecasts[q].issued_at for q in needed if q in self.forecasts}
-        if len(issues) == 1 and all(q in self.forecasts for q in needed):
+        issues = {self.forecasts[(q, "24h")].issued_at for q in needed if (q, "24h") in self.forecasts}
+        if len(issues) == 1 and all((q, "24h") in self.forecasts for q in needed):
             self.issued_at = issues.pop()
             self.plan(service, self.issued_at)
+
+    def on_request(self, service, event):
+        """A cycle to start when convenient, to end by a time (from Home Assistant): plan again at once."""
+        now = self.clock()
+        if event.finish_by <= now:
+            return
+        with service.db:
+            service.db.execute(
+                "UPDATE requests SET status = 'cancelled' WHERE device = ? AND status IN ('open', 'planned')",
+                (event.device,),
+            )
+            service.db.execute(
+                "INSERT INTO requests (user, device, finish_by, created_at) VALUES ('home_assistant', ?, ?, ?)",
+                (event.device, utc_text(event.finish_by), utc_text(now)),
+            )
+        log.info("%s to start when convenient, by %s", event.device, event.finish_by)
+        if self.issued_at is not None:
+            self.plan(service, self.issued_at, reason="cycle")
+
+    def close_requests(self, db, now):
+        """A request is done once its cycle has started, or its time has passed."""
+        for row in db.execute(
+            "SELECT id, device, created_at, finish_by FROM requests WHERE status IN ('open', 'planned')"
+        ):
+            started = db.execute(
+                "SELECT 1 FROM readings WHERE quantity = ? AND start >= ? AND value > ? LIMIT 1",
+                (f"device:{row['device']}", row["created_at"], STARTED_KW),
+            ).fetchone()
+            if started or datetime.fromisoformat(row["finish_by"]) <= now:
+                with db:
+                    db.execute("UPDATE requests SET status = 'done' WHERE id = ?", (row["id"],))
+
+    def on_devices(self, service, event):
+        """The device models fitted on the server (D-69): kept for the next plans."""
+        with service.db:
+            service.db.execute("DELETE FROM device_models")
+            service.db.executemany(
+                "INSERT INTO device_models (device, model) VALUES (?, ?)",
+                [(device, json.dumps(model)) for device, model in event.models.items()],
+            )
+
+    def on_series(self, service, event):
+        """The latest indoor readings and the devices' own power, every 15 minutes, for a week back."""
+        if event.resolution != "15min" or event.quantity not in READ:
+            return
+        quantity = f"device:{event.device}" if event.quantity == "device" else event.quantity
+        with service.db:
+            service.db.executemany(
+                "INSERT OR REPLACE INTO readings (quantity, start, value) VALUES (?, ?, ?)",
+                [(quantity, utc_text(p.start), p.kw) for p in event.points],
+            )
+            service.db.execute("DELETE FROM readings WHERE start < ?", (utc_text(self.clock() - KEEP),))
+
+    def on_weather(self, service, event):
+        """The newest weather forecast of every hour: the outdoor side of the thermal and humidity models."""
+        if event.archive:
+            return
+        with service.db:
+            service.db.executemany(
+                "INSERT OR REPLACE INTO weather (valid_at, temperature_c, irradiance_w_m2, humidity) VALUES (?, ?, ?, ?)",
+                [(utc_text(h.valid_at), h.temperature_c, h.irradiance_w_m2, h.humidity) for h in event.hours],
+            )
+            service.db.execute("DELETE FROM weather WHERE valid_at < ?", (utc_text(self.clock() - KEEP),))
+
+    def on_presence(self, service, event):
+        """Home empty and night now, from the sources the people chose (HOUSE-104): kept for the next plans, and
+        a new plan at once when the home is left empty or comes back, or the night begins or ends."""
+        value = event.model_dump(mode="json", include={"declared", "away", "night", "empty", "schedule"})
+        before = self.known(service, floor(self.clock(), STEP)).presence
+        self.keep_state(service.db, {"presence": value})
+        changed = before is None or (before["away"], before["night"]) != (event.away, event.night)
+        if changed and self.issued_at is not None:
+            self.plan(service, self.issued_at, reason="change")
+
+    def known(self, service, start):
+        """Everything the plan reads, from the planner's own copy."""
+        db = service.db
+        series = {}
+        for row in db.execute("SELECT quantity, start, value FROM readings"):
+            series.setdefault(row["quantity"], {})[datetime.fromisoformat(row["start"])] = row["value"]
+        weather = {
+            datetime.fromisoformat(r["valid_at"]): (r["temperature_c"], r["irradiance_w_m2"], r["humidity"])
+            for r in db.execute("SELECT * FROM weather")
+        }
+        models = {r["device"]: json.loads(r["model"]) for r in db.execute("SELECT * FROM device_models")}
+        state = {
+            r["name"]: json.loads(r["value"])
+            for r in db.execute("SELECT * FROM state WHERE name NOT LIKE 'measured:%'")
+        }
+        presence = state.pop("presence", None)
+        if presence is not None:
+            presence["empty"] = [
+                (datetime.fromisoformat(p["start"]), datetime.fromisoformat(p["end"])) for p in presence["empty"]
+            ]
+        requests = [
+            {"id": r["id"], "device": r["device"], "finish_by": datetime.fromisoformat(r["finish_by"])}
+            for r in db.execute("SELECT * FROM requests WHERE status IN ('open', 'planned') ORDER BY id")
+        ]
+        return Known(
+            service.config,
+            start,
+            dict(self.forecasts),
+            models=models,
+            rules=self.rules,
+            comfort_level=self.comfort_level,
+            series=series,
+            weather=weather,
+            requests=requests,
+            state=state,
+            presence=presence,
+        )
+
+    def on_state(self, service, event):
+        """The battery's charge and the tank's temperature as the sensors read them (HOUSE-108)."""
+        self.keep_state(
+            service.db,
+            {f"measured:{s.device}:{s.quantity}": [s.value, s.measured_at.isoformat()] for s in event.states},
+        )
+
+    def measured(self, db):
+        """{(device, quantity): (value, measured_at)} as last received."""
+        found = {}
+        for row in db.execute("SELECT name, value FROM state WHERE name LIKE 'measured:%'"):
+            _, device, quantity = row["name"].split(":", 2)
+            value, at = json.loads(row["value"])
+            found[(device, quantity)] = (value, datetime.fromisoformat(at))
+        return found
+
+    def keep_state(self, db, values):
+        with db:
+            db.executemany(
+                "INSERT OR REPLACE INTO state (name, value) VALUES (?, ?)",
+                [(name, json.dumps(value)) for name, value in values.items()],
+            )
 
     def plan(self, service, issued_at, reason="hourly"):
         config = service.config
         tz = ZoneInfo(config.home.timezone)
-        load = {s.valid_at: s.p50 for s in self.forecasts["consumption"].steps}
-        pv_event = self.forecasts.get("pv")
-        pv = {s.valid_at: s.p50 for s in pv_event.steps} if pv_event else {}
-        starts = [issued_at + k * HOUR for k in range(24)]
-        buy = [buy_price(config.tariff, t.astimezone(tz)) for t in starts]
+        start = floor(max(issued_at, floor(self.clock(), STEP)), STEP) if reason != "hourly" else issued_at
+        self.close_requests(service.db, self.clock())
+        known = self.known(service, start)
         battery = battery_of(config)
-        if self.soc_kwh is None and battery is not None:
-            self.soc_kwh = battery.capacity_kwh / 2  # no battery sensor yet: start half full
-        began = time.perf_counter()
-        plan = plan_battery(
-            [load.get(t) for t in starts],
-            [pv.get(t, 0.0 if pv_event is None else None) for t in starts],
-            buy,
-            config.tariff.sell_eur_kwh,
-            battery,
-            self.soc_kwh or 0.0,
-            config.tariff.contracted_kw,
-            self.reserve(),
-        )
-        solve_s = time.perf_counter() - began
-        metrics.PLAN_SECONDS.observe(solve_s)
+        self.state_source = start_state(known, self.measured(service.db), self.clock())
+        if battery is not None and "soc_kwh" not in known.state:
+            known.state["soc_kwh"] = battery.capacity_kwh / 2  # never measured nor planned yet: start half full
+        self.last_start = dict(known.state)
+        plan = plan_home(known)
+        metrics.PLAN_SECONDS.observe(plan.solve_s)
+        metrics.PLAN_LAST_SECONDS.set(plan.solve_s)
+        metrics.PLAN_DEVICES.set(len(plan.devices))
         metrics.PLANS.labels("fallback" if plan.fallback else "optimal").inc()
         metrics.PLAN_COST.set(plan.cost_eur)
         metrics.PLAN_SAVING.set(plan.saving_eur)
         if plan.fallback:
-            log.warning("safe plan, battery idle: %s", plan.reason)
-        elif battery is not None and reason == "hourly":  # a plan made again for the same hour does not move it
-            self.soc_kwh = plan.soc_kwh[0]
-        plan_id = self.store(service.db, plan, starts, solve_s, reason)
+            log.warning("safe plan: %s", plan.reason)
+        if reason == "hourly":  # a plan made again for the same hour does not move the state
+            self.advance(service.db, known, plan)
+        self.last_plan = plan
+        plan_id = self.store(service.db, plan, reason)
         service.bus.publish(
             PLAN_UPDATED,
             PlanUpdated(
@@ -167,31 +299,63 @@ class Planner:
                 fallback=plan.fallback,
             ),
         )
-        if not plan.fallback and plan.saving_eur >= NOTIFY_FROM_EUR:
-            text = advice_text(plan, starts, tz)
-            self.advise(service.db, plan_id, starts[0], plan.saving_eur, text)
+        buy = [buy_price(config.tariff, t.astimezone(tz)) for t in plan.times]
+        advice = advise(plan, config, tz, buy, [config.tariff.sell_eur_kwh] * len(plan.times))
+        self.keep_advice(service.db, plan_id, advice)
+        with service.db:
+            service.db.executemany(
+                "UPDATE requests SET status = 'planned' WHERE status = 'open' AND device = ?",
+                [(device,) for device in plan.devices],
+            )
+        if advice and plan.saving_eur >= NOTIFY_FROM_EUR and self.sent_today(service.db) < NOTIFY_PER_DAY:
+            text = " ".join(a.text for a in advice) + f" Risparmio stimato {plan.saving_eur:.2f} €."
+            with service.db:
+                service.db.execute("UPDATE advice SET notified_to = 'family' WHERE plan_id = ?", (plan_id,))
             service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=text))
             metrics.NOTIFICATIONS.labels(service.name).inc()
         return plan
 
-    def store(self, db, plan, starts, solve_s, reason="hourly"):
+    def sent_today(self, db):
+        """Plans whose advice reached the family since midnight UTC of today."""
+        since = utc_text(floor(self.clock(), timedelta(days=1)))
+        return db.execute(
+            "SELECT COUNT(DISTINCT plan_id) FROM advice WHERE notified_to IS NOT NULL AND created_at >= ?", (since,)
+        ).fetchone()[0]
+
+    def advance(self, db, known, plan):
+        """The state after the first hour of the plan: where the next plan starts from."""
+        values = {"soc_kwh": plan.soc[3]} if battery_of(known.config) is not None and not plan.fallback else {}
+        for device_id, planned in plan.devices.items():
+            if planned["kind"] == "tank":
+                values[f"heat:{device_id}"] = planned["heat"][3]
+            elif planned["kind"] == "humidity":
+                values[f"on:{device_id}"] = bool(planned["on"][0])
+            elif planned["kind"] == "heat_pump":
+                running, before = bool(planned["running"][0]), int(known.state.get(f"on_hours:{device_id}", 0))
+                values[f"held:{device_id}"] = planned["hourly_kw"][0]
+                values[f"on_hours:{device_id}"] = before + 1 if running and before else int(running)
+        self.keep_state(db, values)
+
+    def store(self, db, plan, reason="hourly"):
         with db:
             plan_id = db.execute(
                 "INSERT INTO plans (computed_at, reason, estimated_cost_eur, solve_s) VALUES (?, ?, ?, ?)",
-                (utc_text(self.clock()), reason, plan.cost_eur, solve_s),
+                (utc_text(self.clock()), reason, plan.cost_eur, plan.solve_s),
             ).lastrowid
             rows = []
-            for t, c, d, soc in zip(starts, plan.charge_kw, plan.discharge_kw, plan.soc_kwh, strict=True):
+            for k, (t, c, d, soc) in enumerate(zip(plan.times, plan.charge, plan.discharge, plan.soc, strict=True)):
                 action = "charge" if c > MIN_KW else "discharge" if d > MIN_KW else "idle"
                 rows.append((plan_id, utc_text(t), "battery", action, c - d))
                 rows.append((plan_id, utc_text(t), "battery_soc", "level", soc))
+                for device_id, planned in plan.devices.items():
+                    kw = planned["kw"][k]
+                    rows.append((plan_id, utc_text(t), device_id, "on" if kw > MIN_KW else "off", kw))
             db.executemany("INSERT INTO plan_steps (plan_id, ts, device, action, value) VALUES (?, ?, ?, ?, ?)", rows)
         return plan_id
 
-    def advise(self, db, plan_id, at, saving, text):
+    def keep_advice(self, db, plan_id, advice):
         with db:
-            db.execute(
-                "INSERT INTO advice (plan_id, created_at, device, text, at, estimated_saving_eur)"
-                " VALUES (?, ?, 'battery', ?, ?, ?)",
-                (plan_id, utc_text(self.clock()), text, utc_text(at), saving),
+            db.executemany(
+                "INSERT INTO advice (plan_id, created_at, device, text, at) VALUES (?, ?, ?, ?, ?)",
+                [(plan_id, utc_text(self.clock()), a.device, a.text, utc_text(a.at)) for a in advice],
             )

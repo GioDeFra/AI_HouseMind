@@ -16,8 +16,11 @@ const RULE_LABELS = {
 };
 const EV_MODES = [['ready_by', 'Pronta per le…'], ['solar_only', 'Solo sole'], ['now', 'Subito']];
 const PROFILE_NAMES = { saving: 'Risparmio', balanced: 'Equilibrato', comfort: 'Comfort' };
+// How much the plan weighs comfort against the bill, the bands staying those of the rules (D-68)
+const COMFORT_NAMES = { saving: 'Risparmio', balanced: 'Bilanciato', comfort: 'Comfort' };
 
 HM.state.profile = 'balanced';
+HM.state.comfortLevel = 'balanced';
 HM.state.rules = null;
 HM.state.presence = null;
 
@@ -25,7 +28,9 @@ async function loadRules() {
   if (HM.state.rules) return;
   try {
     const saved = await HM.api('GET', 'api/rules');
-    Object.assign(HM.state, { profile: saved.profile, rules: saved.rules, presence: saved.presence });
+    Object.assign(HM.state, {
+      profile: saved.profile, rules: saved.rules, presence: saved.presence, comfortLevel: saved.comfort_level || 'balanced',
+    });
   } catch (e) {
     await applyProfile(HM.state.profile);  // the home is not saved yet: base rules of the devices on the page
   }
@@ -73,6 +78,11 @@ function showRuleList() {
     HM.el('input', {
       type: 'radio', name: 'profile', value: key, checked: key === HM.state.profile ? 'checked' : null,
       onchange: async () => { await applyProfile(key); showRuleList(); },
+    }), label)));
+  $('comfort-levels').replaceChildren(...Object.entries(COMFORT_NAMES).map(([key, label]) => HM.el('label', { class: 'inline' },
+    HM.el('input', {
+      type: 'radio', name: 'comfort-level', value: key, checked: key === HM.state.comfortLevel ? 'checked' : null,
+      onchange: () => { HM.state.comfortLevel = key; },
     }), label)));
 }
 
@@ -133,7 +143,9 @@ async function preview() {
 }
 
 HM.saveRules = async function () {
-  await HM.api('PUT', 'api/rules', { profile: HM.state.profile, rules: HM.state.rules, presence: HM.state.presence });
+  await HM.api('PUT', 'api/rules', {
+    profile: HM.state.profile, rules: HM.state.rules, presence: HM.state.presence, comfort_level: HM.state.comfortLevel,
+  });
   HM.message('Regole salvate: il piano si ricalcola subito.', 'ok');
 };
 

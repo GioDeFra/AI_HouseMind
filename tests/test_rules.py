@@ -16,7 +16,7 @@ from housemind.common.rules import base_rules, check_rules, complete, default_ru
 from housemind.common.store import open_store
 from housemind.connector.setup import state_history
 from housemind.planner.api import PlannerApi
-from housemind.planner.job import Planner, stored_rules
+from housemind.planner.job import Planner, stored_comfort_level, stored_rules
 from housemind.planner.schema import MIGRATIONS
 from housemind.web import setup
 from housemind.web.server import Web
@@ -119,6 +119,11 @@ def test_new_rules_replan_at_once(planning, config):
     assert reasons == ["hourly", "rules"]
     profile, stored, _ = stored_rules(service.db, config.devices)
     assert profile == "saving" and by_id(stored) == by_id(saving)
+    assert stored_comfort_level(service.db) == "balanced"
+    planner.on_rules(
+        service, RulesChanged(source="web", profile="saving", rules=saving, comfort_level="comfort", changed_by="Gio")
+    )
+    assert stored_comfort_level(service.db) == planner.comfort_level == "comfort"  # D-68, kept with the rules
 
 
 def test_rules_that_do_not_pass_the_checks_are_ignored(planning, config):
@@ -250,11 +255,18 @@ def test_the_page_publishes_the_rules_and_previews_last_night(tmp_path, config):
     try:
         status, shown = ask(url, "/api/rules")
         assert status == 200 and shown["profile"] == "balanced"  # the planner is not there: base rules
+        assert shown["comfort_level"] == "balanced" and set(shown["comfort_levels"]) == {
+            "saving",
+            "balanced",
+            "comfort",
+        }
         rules = default_rules(config.devices, "saving")
-        body = {"profile": "saving", "rules": rules, "presence": choice}
+        body = {"profile": "saving", "rules": rules, "presence": choice, "comfort_level": "comfort"}
         assert ask(url, "/api/rules", body=body, method="PUT") == (200, {"published": True})
         topic, event, retain = bus.sent[0]
         assert topic == "housemind/rules/changed" and retain and event.changed_by == "Sviluppo"
+        assert event.comfort_level == "comfort"  # D-68
+        assert ask(url, "/api/rules", body={**body, "comfort_level": "luxury"}, method="PUT")[0] == 400
         bad = {**body, "rules": [{**rules[0], "params": {"percent": 500}}]}
         assert ask(url, "/api/rules", body=bad, method="PUT")[0] == 400
         status, defaults = ask(

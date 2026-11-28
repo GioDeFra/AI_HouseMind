@@ -20,6 +20,12 @@ BOXES = {
     "ev_charger": {"kinds": POWER_KINDS, "many": True, "device": "ev_charger"},
     "non_controllable": {"kinds": POWER_KINDS, "many": True},
     "environment": {"kinds": {"temperature", "humidity"}, "many": True},
+    # the measured state of the devices (HOUSE-108): battery charge and power, tank temperature (top and bottom)
+    "battery_soc": {"kinds": {"state_of_charge"}, "many": False},
+    "battery_power": {"kinds": POWER_KINDS - {"counter", "energy"}, "many": False},
+    "tank_temperature": {"kinds": {"temperature"}, "many": True},
+    # any other sensor the user wants the forecasts to try; the study keeps it only if it helps (HOUSE-109)
+    "extras": {"kinds": {"power", "temperature", "humidity", "on_off"}, "many": True},
 }
 DEVICE_BOXES = [box for box, rule in BOXES.items() if "device" in rule]
 
@@ -50,7 +56,11 @@ KINDS = {
     },
     "water_heater": {
         "label": "Scaldabagno",
-        "fields": {"max_kw": ("kW", 0.3, 10, False)},
+        "fields": {
+            "max_kw": ("kW", 0.3, 10, False),
+            "tank_litres": ("L", 30, 500, False),
+            "cop": ("COP", 0.8, 5, False),
+        },
         "rules": [("hot_water_ready", {"at": "07:00"})],
     },
     "shiftable_cycle": {

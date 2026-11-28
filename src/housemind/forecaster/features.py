@@ -43,7 +43,11 @@ SOURCES = {
     "indoor_humidity": "indoor relative humidity",
     "rooms": "several indoor temperatures, averaged",
     "presence": "an alarm or presence source operated by the people at home (D-41)",
+    # and "extra:<name>": a sensor the user added, whose inputs the study keeps only if they help (HOUSE-109)
 }
+# The inputs of each extra sensor: its last value, its means over 3 and 24 hours, its value a day before; all of
+# intervals that have ended by the issue time.
+EXTRA_TRANSFORMS = ("now", "mean_3h", "mean_24h", "yesterday")
 
 
 @dataclass(frozen=True)
@@ -206,7 +210,28 @@ def present(kind, horizon, sources):
             else names.index("trend_1h") + 1
         )
         names[after:after] = rooms
-    return names
+    return names + extra_names(sources)
+
+
+def extra_names(sources):
+    """The inputs of every extra sensor among ``sources``, after all the others: without extras nothing changes."""
+    found = sorted(s.split(":", 1)[1] for s in sources if s.startswith("extra:"))
+    return [f"x_{name}_{how}" for name in found for how in EXTRA_TRANSFORMS]
+
+
+def extra_rows(inputs, issue, h):
+    """The extra inputs for rows issued at ``issue`` (positions, one per row), with ``h`` intervals an hour."""
+    rows = {}
+    last = np.asarray(issue) - 1  # the last interval ended by the issue time
+    for source in inputs.series:
+        if not source.startswith("extra:"):
+            continue
+        a, name = inputs.series[source], source.split(":", 1)[1]
+        rows[f"x_{name}_now"] = at(a, last)
+        rows[f"x_{name}_mean_3h"] = at(rolling_mean(a, 3 * h, h), last)
+        rows[f"x_{name}_mean_24h"] = at(rolling_mean(a, 24 * h, 12 * h), last)
+        rows[f"x_{name}_yesterday"] = at(a, last - 24 * h)
+    return rows
 
 
 def anchors(kind, sources, horizon="24h"):
@@ -492,6 +517,7 @@ def table(kind, horizon, inputs, issues=None, training=True):
     issues = np.asarray(issues, dtype=np.int64)
     build = {"consumption": consumption_rows, "pv": pv_rows, "heat_pump": heat_pump_rows}[kind]
     rows = build(inputs, issues, h, leads, horizon)
+    rows.update(extra_rows(inputs, rows["issue"], h))
     names = present(kind, horizon, inputs.sources())
     extra = {
         "consumption": ["scale", "y_norm"],

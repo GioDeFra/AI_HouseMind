@@ -24,8 +24,15 @@ ACL = ROOT / "deploy" / "mosquitto" / "acl"
 
 # What each service publishes and listens to in the code; the broker must allow exactly this.
 PUBLISHES = {
-    "connector": [events.READINGS_READY, events.SERIES_UPDATED, events.WEATHER_UPDATED],
-    "forecaster": [events.FORECASTS_UPDATED, events.NOTIFICATIONS_SEND],
+    "connector": [
+        events.READINGS_READY,
+        events.SERIES_UPDATED,
+        events.WEATHER_UPDATED,
+        events.PRESENCE_UPDATED,
+        events.CYCLE_REQUESTED,
+        events.STATE_UPDATED,
+    ],
+    "forecaster": [events.FORECASTS_UPDATED, events.NOTIFICATIONS_SEND, events.DEVICES_UPDATED],
     "planner": [events.PLAN_UPDATED, events.NOTIFICATIONS_SEND, events.COMMANDS_REQUEST],
 }
 LISTENS = {
@@ -33,10 +40,20 @@ LISTENS = {
         events.NOTIFICATIONS_SEND,
         events.FORECASTS_UPDATED,
         events.PLAN_UPDATED,
+        events.RULES_CHANGED,
         events.health_topic("planner"),
     ],
-    "forecaster": [events.SERIES_UPDATED, events.WEATHER_UPDATED, events.TRAINING_DECISION],
-    "planner": [events.FORECASTS_UPDATED],
+    "forecaster": [events.SERIES_UPDATED, events.WEATHER_UPDATED, events.TRAINING_DECISION, events.PRESENCE_UPDATED],
+    "planner": [
+        events.FORECASTS_UPDATED,
+        events.DEVICES_UPDATED,
+        events.SERIES_UPDATED,
+        events.WEATHER_UPDATED,
+        events.PRESENCE_UPDATED,
+        events.CYCLE_REQUESTED,
+        events.STATE_UPDATED,
+        events.RULES_CHANGED,
+    ],
 }
 SERVICES = ["connector", "forecaster", "planner", "assistant", "web"]
 

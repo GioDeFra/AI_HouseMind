@@ -8,6 +8,9 @@ A change in the home has a date and the quantity it touches (consumption, pv, he
 forecaster puts that quantity back on the baseline rule and studies it again once enough days have passed.
 It is written by the setup page when a device or a sensor is added, removed or replaced, or by the
 administrator answering "yes" to "has something changed at home since day X?". Its end only marks the hour.
+
+A switch of the heat pump between forecast and managed (D-67) is a change of the heat pump, and a "mode" mark
+whose note is the mode it starts: the managed periods it draws stay out of the heat pump's reference model.
 """
 
 from datetime import UTC, datetime
@@ -15,8 +18,11 @@ from datetime import UTC, datetime
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.readings import utc_text
 
-KINDS = {"fault", "away", "exceptional", "change"}
+KINDS = {"fault", "away", "exceptional", "change", "mode"}
 QUANTITIES = {"consumption", "pv", "heat_pump"}
+WITH_QUANTITY = {"change", "mode"}
+MODES = {"forecast", "managed"}
+OPEN_END = datetime(2100, 1, 1, tzinfo=UTC)  # a managed period still under way
 
 
 def rebuild(db, config, start, end, now):
@@ -30,8 +36,10 @@ def rebuild(db, config, start, end, now):
 def add_annotation(db, config, kind, start, end, sensor=None, note="", source="user", now=None, quantity=None):
     if kind not in KINDS:
         raise ValueError(f"unknown annotation kind {kind!r}")
-    if (kind == "change") != (quantity is not None) or (quantity is not None and quantity not in QUANTITIES):
+    if (kind in WITH_QUANTITY) != (quantity is not None) or (quantity is not None and quantity not in QUANTITIES):
         raise ValueError("a change in the home needs the quantity it touches, and only a change has one")
+    if kind == "mode" and (quantity != "heat_pump" or note not in MODES):
+        raise ValueError("a switch of mode is of the heat pump, to forecast or managed")
     declared = {s.source for _, s in config.sensors.all()}
     if sensor is not None and sensor not in declared:
         raise ValueError(f"{sensor} is not declared in the configuration")
@@ -77,9 +85,23 @@ def annotations_between(db, since, until, kinds=KINDS):
 
 
 def periods(db):
-    """What the forecaster needs of the annotations: the exceptional days it leaves out of training and the
-    changes in the home, each with its quantity (D-61)."""
+    """What the forecaster needs of the annotations: the exceptional days it leaves out of training, the
+    changes in the home, each with its quantity (D-61), and the periods the heat pump was managed (D-67)."""
     rows = db.execute(
         "SELECT kind, quantity, start, end FROM annotations WHERE kind IN ('exceptional', 'change') ORDER BY start, id"
     ).fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in rows] + managed_periods(db)
+
+
+def managed_periods(db):
+    """[start, end) of every period the heat pump was managed, from the switches of mode in time order."""
+    found, since = [], None
+    for row in db.execute("SELECT start, note FROM annotations WHERE kind = 'mode' ORDER BY start, id"):
+        if row["note"] == "managed" and since is None:
+            since = row["start"]
+        elif row["note"] == "forecast" and since is not None:
+            found.append({"kind": "managed", "quantity": "heat_pump", "start": since, "end": row["start"]})
+            since = None
+    if since is not None:
+        found.append({"kind": "managed", "quantity": "heat_pump", "start": since, "end": utc_text(OPEN_END)})
+    return found
