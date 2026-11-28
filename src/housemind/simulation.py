@@ -7,13 +7,18 @@ plan. It answers the questions the requirements ask: how much the bill goes down
 HouseMind, whether any limit was ever broken, and how much better perfect forecasts would do.
 
 Run on a dataset with ``python -m housemind.simulation`` (see --help); the tests run it on a synthetic home.
+
+``simulate_home`` does the same for every device (HOUSE-106): the planner of the service, with its own events and
+database, on a home whose physics is known; the tests run it on a synthetic home with every device, and on this
+machine the NIST replay of the study notebook checks the same on the real house.
 """
 
 import argparse
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -145,6 +150,294 @@ def simulate(config, load, pv, start, end, method, weather=None):
         q = np.array([e[1] for e in errors])
         score = pinball(y, q)
     return Result(method, hours, cost, cost_without, breaks, over, fallbacks, score)
+
+
+# --- the whole home (HOUSE-106) ----------------------------------------------------------------------------------
+#
+# The same check for every device: each hour the planner of the service (its own database, its own events) plans
+# the next 24 hours, the first hour is carried out on a home whose physics is known, and what really happened is
+# what the next plan starts from. The devices' own safety acts whatever the plan says, as in optimizer/01: the
+# water heater at full power with the tank empty, the dehumidifier on above 60 %, the heat pump at full power more
+# than 1 °C outside its band. The same home with every device on its own controller, and the battery in its
+# default mode, is the baseline the saving is measured against.
+
+SAFETY_C = 1.0
+DEHUMIDIFIER_ON, DEHUMIDIFIER_OFF = 60.0, 40.0
+STEP_H = 0.25
+TOLERANCE = 1e-4
+
+
+@dataclass
+class World:
+    """What really happens in a closed-loop run of the whole home, every 15 minutes (``*_kw``, ``draw_kwh``) or
+    every hour (weather, occupants) from ``start``, a full hour in UTC."""
+
+    start: datetime
+    load_kw: np.ndarray  # consumption of everything the plan does not move
+    pv_kw: np.ndarray
+    t_out: np.ndarray
+    sun: np.ndarray  # kW/m²
+    rh_out: np.ndarray
+    occupied: np.ndarray
+    draw_kwh: np.ndarray  # hot water heat drawn
+    tank: dict | None = None  # the water heater's true tank (device_models.fit_water_heater's parameters)
+    thermal: np.ndarray | None = None  # true thermal coefficients (device_models.THERMAL_TERMS)
+    humidity: np.ndarray | None = None  # true humidity coefficients (device_models.HUMIDITY_TERMS)
+    dehumidifier_kw: float = 0.3
+    profiles: dict = field(default_factory=dict)  # cycle device -> true profile, kW per step
+    cycles: list = field(default_factory=list)  # (hour loaded, device, hours it may wait)
+    temp0: float = 22.0
+    rh0: float = 50.0
+    noise: float = 0.1  # relative error of the consumption and solar forecasts
+    seed: int = 0
+
+
+@dataclass
+class HomeResult:
+    hours: int
+    cost_eur: float
+    breaks: list  # limits the home went beyond: must stay empty
+    comfort_ch: float  # °C·h outside the comfort band with someone at home
+    humid_h: int  # hours above the humidity limit
+    cold_kwh: float  # hot water heat missing
+    solve_s: list
+    fallbacks: int
+    starts: dict  # (device, hour loaded) -> step it started
+
+
+def simulate_home(config, world, models, hours, planned=True, rules=None):
+    """Closed loop of the whole home for ``hours`` hours: the planner of the service, or (``planned`` false) every
+    device on its own controller and the battery in its default mode."""
+    from zoneinfo import ZoneInfo
+
+    from housemind.common.events import (
+        CycleRequested,
+        DevicesUpdated,
+        ForecastStep,
+        ForecastsUpdated,
+        SeriesPoint,
+        SeriesUpdated,
+        WeatherHour,
+        WeatherUpdated,
+    )
+    from housemind.common.rules import default_rules
+    from housemind.common.store import open_store
+    from housemind.planner.device_models import WARM_C, rh_from, w_from
+    from housemind.planner.job import Planner
+    from housemind.planner.schema import MIGRATIONS
+
+    tz = ZoneInfo(config.home.timezone)
+    rng = np.random.default_rng(world.seed)
+    rules = rules if rules is not None else default_rules(config.devices)
+    kinds = {d.kind: d for d in config.devices}
+    battery, tank_device = kinds.get("battery"), kinds.get("water_heater")
+    hp_device, dehum_device = kinds.get("heat_pump"), kinds.get("dehumidifier")
+    clock = [world.start]
+    planner = Planner(clock=lambda: clock[0])
+    service = SimpleNamespace(name="planner", db=open_store(":memory:", MIGRATIONS), config=config, bus=_Bus())
+    planner.on_rules(service, SimpleNamespace(rules=rules, profile="balanced", presence=None, changed_by=None,
+                                              comfort_level="balanced"))  # fmt: skip
+    planner.on_devices(service, DevicesUpdated(source="forecaster", models=models))
+    soc = battery.capacity_kwh / 2 if battery else 0.0
+    reserve = next((r["params"]["percent"] for r in rules if r["type"] == "battery_reserve"), 10.0) / 100
+    tank = dict(world.tank or {})
+    heat = tank.get("e_set_kwh", 0.0)
+    temp, w = world.temp0, float(w_from(world.rh0, world.temp0))
+    history = {d.id: {} for d in config.devices if d.kind != "battery"}  # each device's own power, every 15 minutes
+    committed = np.zeros(len(world.load_kw) + 400)
+    waiting, starts = [], {}
+    cost = comfort = cold = 0.0
+    humid = fallbacks = 0
+    breaks, solve_s = [], []
+    on_wh = dehum_on = False
+    held_hp = 0.0
+
+    def band(h):
+        season = "cool" if np.mean(world.t_out[max(0, h - 23) : h + 1]) > WARM_C else "heat"
+        found = next((r["params"] for r in rules if r["type"] == f"comfort_{season}"), {"min_c": 20.0, "max_c": 22.0})
+        return found["min_c"], found["max_c"], season
+
+    for h in range(hours):
+        t0 = world.start + h * HOUR
+        clock[0] = t0
+        step0 = 4 * h
+        for loaded, device, wait in world.cycles:
+            if loaded == h:
+                waiting.append((h, device))
+                if planned:
+                    planner.on_request(
+                        service, CycleRequested(source="connector", device=device, finish_by=t0 + wait * HOUR)
+                    )
+        plan = None
+        if planned:
+            quarters = [t0 + k * timedelta(minutes=15) for k in range(96)]
+            usual = np.zeros(96)
+            for series in history.values():
+                usual += [np.mean([series.get(t - timedelta(days=d), 0.0) for d in range(1, 8)]) for t in quarters]
+            load = world.load_kw[step0 : step0 + 96] * (1 + world.noise * rng.normal(0, 1, 96)) + usual
+            pv = world.pv_kw[step0 : step0 + 96] * (1 + world.noise * rng.normal(0, 1, 96))
+            sent_at = t0
+            weather = WeatherUpdated(
+                source="connector",
+                issued_at=sent_at,
+                hours=[
+                    WeatherHour(
+                        valid_at=world.start + i * HOUR,
+                        temperature_c=float(world.t_out[i]),
+                        irradiance_w_m2=1000 * float(world.sun[i]),
+                        humidity=float(world.rh_out[i]),
+                    )
+                    for i in range(max(0, h - 24), min(h + 26, len(world.t_out)))
+                ],
+            )
+            planner.on_weather(service, weather)
+            for device, series in history.items():  # the devices' own power of the hour just gone
+                points = [
+                    SeriesPoint(start=t, kw=series.get(t, 0.0))
+                    for t in (t0 - HOUR + k * timedelta(minutes=15) for k in range(4))
+                ]
+                planner.on_series(service, SeriesUpdated(source="connector", quantity="device", resolution="15min",
+                                                         points=points, device=device))  # fmt: skip
+            readings = {"indoor_temperature": temp, "indoor_humidity": float(rh_from(w, temp))}
+            for quantity, value in readings.items():
+                point = SeriesPoint(start=t0 - timedelta(minutes=15), kw=value)
+                planner.on_series(service, SeriesUpdated(source="connector", quantity=quantity, resolution="15min",
+                                                         points=[point]))  # fmt: skip
+            for quantity, horizon_values in (("consumption", load), ("pv", np.maximum(pv, 0.0))):
+                hourly = np.asarray(horizon_values).reshape(-1, 4).mean(axis=1)
+                steps = [ForecastStep(valid_at=t0 + i * HOUR, p10=v, p50=v, p90=v) for i, v in enumerate(hourly)]
+                event = ForecastsUpdated(
+                    source="forecaster", issued_at=t0, quantity=quantity, method="sim", steps=steps
+                )
+                planner.on_forecast(service, event)
+            plan = planner.last_plan
+            solve_s.append(plan.solve_s)
+            fallbacks += plan.fallback
+            breaks += plan.violations
+        low, high, season = band(h)
+        devices = plan.devices if plan is not None else {}
+        # hourly devices: the plan or their own controller, then their safety
+        rh_now = float(rh_from(w, temp))
+        if dehum_device is not None:
+            dehum_on = (
+                bool(devices[dehum_device.id]["on"][0])
+                if dehum_device.id in devices
+                else rh_now >= 55.0 or (dehum_on and rh_now > 53.0)
+            )
+            dehum_on = (dehum_on or rh_now >= DEHUMIDIFIER_ON) and rh_now > DEHUMIDIFIER_OFF
+        if hp_device is not None and world.thermal is not None:
+            top = models.get(hp_device.id, {}).get("params", {}).get("max_kw", hp_device.max_kw or 2.0)
+            if hp_device.id in devices:
+                held_hp = devices[hp_device.id]["hourly_kw"][0]
+            else:  # its thermostat: full power below (heating) or above (cooling) the band, off inside
+                held_hp = top if (temp < low if season == "heat" else temp > high) else 0.0
+            if (season == "cool" and temp > high + SAFETY_C) or (season == "heat" and temp < low - SAFETY_C):
+                held_hp = top
+            if held_hp > top + TOLERANCE:
+                breaks.append(f"heat pump {held_hp:.2f} kW at hour {h}")
+        for k in range(4):
+            t = step0 + k
+            for i, (loaded, device) in enumerate(list(waiting)):
+                planned_starts = devices.get(device, {}).get("starts", {})
+                start = None
+                if not planned or device not in devices or not planned_starts:
+                    start = t  # started when loaded
+                elif min(planned_starts.values()) == k:
+                    start = t
+                if start is not None:
+                    profile = world.profiles[device]
+                    committed[t : t + len(profile)] += profile
+                    starts[(device, loaded)] = t
+                    waiting.remove((loaded, device))
+                    for j, kw in enumerate(profile):
+                        history[device][world.start + (t + j) * timedelta(minutes=15)] = float(kw)
+            p_wh = 0.0
+            if tank_device is not None and tank:
+                if tank_device.id in devices:
+                    p_wh = devices[tank_device.id]["kw"][k]
+                else:
+                    on_wh = heat < tank["e_set_kwh"] - 1.5 * tank["heat_per_c_kwh"] or (
+                        on_wh and heat < tank["e_set_kwh"]
+                    )
+                    p_wh = tank["heat_pump_kw"] if on_wh else 0.0
+                if heat <= 0.05:
+                    p_wh = tank["heat_pump_kw"]
+                heat_next = (
+                    heat + tank["cop"] * p_wh * STEP_H - world.draw_kwh[t] - tank["standing_loss_kwh_per_day"] / 96
+                )
+                if heat_next > tank["e_max_kwh"]:
+                    p_wh -= (heat_next - tank["e_max_kwh"]) / (tank["cop"] * STEP_H)
+                    heat_next = tank["e_max_kwh"]
+                cold += max(-heat_next, 0.0)
+                heat = max(heat_next, 0.0)
+                history[tank_device.id][world.start + t * timedelta(minutes=15)] = p_wh
+            p_dehum = world.dehumidifier_kw if dehum_device is not None and dehum_on else 0.0
+            if dehum_device is not None:
+                history[dehum_device.id][world.start + t * timedelta(minutes=15)] = p_dehum
+            p_hp = held_hp if hp_device is not None and world.thermal is not None else 0.0
+            if hp_device is not None:
+                history[hp_device.id][world.start + t * timedelta(minutes=15)] = p_hp
+            load = world.load_kw[t] + committed[t] + p_wh + p_dehum + p_hp
+            net = load - world.pv_kw[t]
+            if battery is None:
+                charge = discharge = 0.0
+            elif plan is not None:
+                charge, discharge = plan.charge[k], plan.discharge[k]
+            else:  # the default mode of a home battery: store any surplus, cover any deficit
+                charge, discharge = max(-net, 0.0), max(net, 0.0)
+            if battery is not None:
+                charge = min(
+                    charge, battery.max_charge_kw or charge, (battery.capacity_kwh - soc) / (EFFICIENCY * STEP_H)
+                )
+                discharge = min(
+                    discharge,
+                    battery.max_discharge_kw or discharge,
+                    max(soc - reserve * battery.capacity_kwh, 0.0) * EFFICIENCY / STEP_H,
+                )
+                soc += EFFICIENCY * charge * STEP_H - discharge * STEP_H / EFFICIENCY
+                if soc < reserve * battery.capacity_kwh - TOLERANCE or soc > battery.capacity_kwh + TOLERANCE:
+                    breaks.append(f"battery {soc:.2f} kWh at step {t}")
+            grid = net + charge - discharge
+            price = buy_price(config.tariff, (world.start + t * timedelta(minutes=15)).astimezone(tz))
+            cost += (price * max(grid, 0.0) - config.tariff.sell_eur_kwh * max(-grid, 0.0)) * STEP_H
+        if tank and heat > tank["e_max_kwh"] + TOLERANCE:
+            breaks.append(f"tank {heat:.2f} kWh at hour {h}")
+        # the hour is over: the house moves with its true physics
+        sin_h, cos_h = np.sin(2 * np.pi * t0.astimezone(tz).hour / 24), np.cos(2 * np.pi * t0.astimezone(tz).hour / 24)
+        occ = float(world.occupied[h])
+        cool, heat_kw = (held_hp, 0.0) if season == "cool" else (0.0, held_hp)
+        p_dehum = world.dehumidifier_kw if dehum_on else 0.0
+        if world.thermal is not None:
+            x = [
+                world.t_out[h] - temp,
+                world.sun[h],
+                cool,
+                heat_kw,
+                p_dehum,
+                occ,
+                occ * sin_h,
+                occ * cos_h,
+                sin_h,
+                cos_h,
+                1,
+            ]
+            temp = temp + float(np.dot(world.thermal, x)) + rng.normal(0, 0.05)
+        if world.humidity is not None:
+            w_out = float(w_from(world.rh_out[h], world.t_out[h]))
+            y = [w_out - w, p_dehum, cool, heat_kw, occ, occ * sin_h, occ * cos_h, sin_h, cos_h, 1]
+            w = max(w + float(np.dot(world.humidity, y)) + rng.normal(0, 0.03), 1.0)
+        if occ and hp_device is not None and world.thermal is not None:
+            comfort += max(low - temp, 0.0) + max(temp - high, 0.0)
+        humid += int(rh_from(w, temp) > DEHUMIDIFIER_ON)
+    return HomeResult(hours, cost, breaks, comfort, humid, cold, solve_s, fallbacks, starts)
+
+
+class _Bus:
+    def __init__(self):
+        self.sent = []
+
+    def publish(self, topic, event, retain=False):
+        self.sent.append(topic)
 
 
 def read_series(path, time_column, load_column, pv_column=None):

@@ -40,8 +40,10 @@ PLAN_SAVING = Gauge("housemind_plan_saving_eur", "Estimated saving of the latest
 PLAN_COST = Gauge("housemind_plan_cost_eur", "Estimated cost of the latest 24-hour plan")
 PLANS = Counter("housemind_plans_total", "Plans made, by kind (optimal or safe fallback)", ["kind"])
 PLAN_SECONDS = Histogram(
-    "housemind_plan_solve_seconds", "Time to solve one plan", buckets=(0.01, 0.05, 0.1, 0.5, 1, 5, 60)
+    "housemind_plan_solve_seconds", "Time to solve one plan", buckets=(0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60)
 )
+PLAN_LAST_SECONDS = Gauge("housemind_plan_last_solve_seconds", "Time the latest plan took, solver included (D-70)")
+PLAN_DEVICES = Gauge("housemind_plan_devices", "Devices the latest plan moves, battery excluded")
 TRAINER_REQUESTS = Counter("housemind_trainer_requests_total", "Calls from a paired PC", ["path", "status"])
 NOTIFICATIONS = Counter("housemind_notifications_total", "Notifications sent to the family", ["service"])
 

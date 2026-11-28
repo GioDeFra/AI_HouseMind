@@ -141,3 +141,13 @@ def test_the_reference_model_learns_only_unmanaged_periods(tmp_path):
     assert db.execute("SELECT quantity FROM changes").fetchall()[0][0] == "heat_pump"  # back on the baseline rule
     assert since_change(db, "heat_pump") is None  # the unmanaged days before the switch still train it
     assert exceptional(db, "heat_pump") == [(switch, OPEN_END)] and exceptional(db, "consumption") == []
+
+
+def test_a_season_the_thermal_model_has_not_seen_leaves_the_heat_pump_on_its_thermostat(house, thermal):
+    winter_only = {**thermal, "params": {**thermal["params"], "seasons": ["heat"]}}
+    k = known(home_with("managed"), {"heat_pump": winter_only}, house)  # a summer day
+    k.series["indoor_temperature"] = {START - n * STEP: 23.0 for n in range(1, 8)}
+    k.forecasts[("heat_pump", "24h")] = forecast("heat_pump", [1.0] * 24)
+    problem, details = build(k)
+    assert problem.heat_pump is None and "stagione" in details["left_alone"]["heat_pump"]
+    assert problem.known_load == pytest.approx(build(known(home_with(None), {}, house))[0].known_load + 1.0)

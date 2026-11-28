@@ -65,8 +65,20 @@ function showServices(services) {
       s.seconds_ago === null ? '-' : `${s.seconds_ago} s fa`, s.error || ''])));
 }
 
+function showPlans(plans) {
+  // D-70: how long the plans take on this server, and which devices the latest one moves
+  if (!plans || !plans.count) { $('plan-solve').textContent = 'Nessun piano nelle ultime 24 ore.'; return; }
+  const left = Object.entries(plans.left_alone).map(([d, why]) => `${d} (${why})`).join('; ');
+  $('plan-solve').textContent = `Piani nelle ultime 24 ore: ${plans.count}, risolti in ${number(plans.median_s, 2)} s `
+    + `(mediana), al peggio ${number(plans.worst_s, 1)} s; l'ultimo in ${number(plans.last_s, 2)} s`
+    + `${plans.fallback ? `, piano di sicurezza: ${plans.reason}` : ''}. `
+    + `Nel piano: ${plans.in_plan.length ? plans.in_plan.join(', ') : 'solo la batteria'}.`
+    + `${left ? ` Sul loro controllo: ${left}.` : ''}`;
+}
+
 function showDevices(modes) {
   if (failed(modes)) { $('devices').replaceChildren(failed(modes)); $('commands').replaceChildren(); return; }
+  showPlans(modes.plans);
   $('devices').replaceChildren(table(['Dispositivo', 'Modalità', 'Dal', 'Cambia', 'Per l\'automatico'],
     modes.devices.map((d) => {
       const buttons = ['advice', 'manual', 'paused'].filter((m) => m !== d.mode).map((m) => el('button', {
