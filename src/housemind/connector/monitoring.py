@@ -40,6 +40,17 @@ def post(base_url, token, path, body, opener=urlopen, timeout_s=10):
         return response.status
 
 
+def get(base_url, token, path, opener=urlopen, timeout_s=10):
+    """JSON of a REST address of Home Assistant, such as the state of an entity."""
+    request = Request(  # noqa: S310 - the address comes from the add-on settings, http(s) only
+        api_url(base_url, path), headers={"Authorization": f"Bearer {token}"}, method="GET"
+    )
+    if not request.full_url.startswith(("http://", "https://")):
+        raise ValueError("Home Assistant address must be http or https")
+    with opener(request, timeout=timeout_s) as response:
+        return json.loads(response.read())
+
+
 class Monitor:
     def __init__(self, settings, opener=urlopen):
         self.settings = settings

@@ -21,13 +21,22 @@ from zoneinfo import ZoneInfo
 
 from housemind.common import metrics
 from housemind.common.config import DeviceKind
-from housemind.common.events import NOTIFICATIONS_SEND, PLAN_UPDATED, Notification, PlanUpdated
+from housemind.common.events import (
+    COMMANDS_REQUEST,
+    NOTIFICATIONS_SEND,
+    PLAN_UPDATED,
+    CommandRequest,
+    Notification,
+    PlanUpdated,
+)
 from housemind.common.presence import check_presence
 from housemind.common.rules import base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
+from housemind.planner.commands import REPEAT_AFTER, command_for, problems
 from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
+from housemind.planner.modes import modes, pause, set_mode
 from housemind.planner.rule_savings import keep_inputs
 from housemind.planner.notify import THRESHOLD_EUR, quiet, to_send, triggers
 from housemind.planner.state import start_state
@@ -40,6 +49,8 @@ MIN_KW = 0.05
 KEEP = timedelta(days=8)  # readings kept: a week back for the usual power of each device, and the day under way
 READ = ("indoor_temperature", "indoor_humidity", "heat_pump", "device")
 STARTED_KW = 0.05  # a cycle has started when its own power rises above this
+BREAKER_AFTER = 3  # commands in a row not followed: the device goes back to advice (HOUSE-119)
+LOG_KEEP = timedelta(days=90)
 
 
 def battery_of(config):
@@ -322,6 +333,7 @@ class Planner:
                 "UPDATE requests SET status = 'planned' WHERE status = 'open' AND device = ?",
                 [(device,) for device in plan.devices],
             )
+        self.send_commands(service, plan, plan_id, known)
         now = self.clock()
         found = triggers(known, plan, advice, tz, NOTIFY_FROM_EUR)
         for trigger in to_send(service.db, found, now, quiet(known, now, tz)):  # D-72
@@ -334,6 +346,102 @@ class Planner:
             service.bus.publish(NOTIFICATIONS_SEND, notification)
             metrics.NOTIFICATIONS.labels(service.name).inc()
         return plan
+
+    def send_commands(self, service, plan, plan_id, known):
+        """The first hour of the plan to every device in automatic mode, each command checked first (HOUSE-118)."""
+        now = self.clock()
+        with service.db:  # the log of the commands keeps three months (HOUSE-120)
+            service.db.execute("DELETE FROM commands WHERE sent_at < ?", (utc_text(now - LOG_KEEP),))
+        if plan.fallback:
+            return []  # a safe plan leaves every device on its own controller
+        sent = []
+        for device_id, row in modes(service.db, service.config, now).items():
+            if row["mode"] != "automatic":
+                continue
+            device = service.config.device(device_id)
+            model = known.models.get(device_id)
+            command = command_for(device, plan, model)
+            if command is None or self.repeated(service.db, device_id, command, now):
+                continue
+            refused = problems(device, command, plan, known.rules, model)
+            call = {k: command[k] for k in ("domain", "service", "data", "expect")}
+            with service.db:
+                command_id = service.db.execute(
+                    "INSERT INTO commands (sent_at, device, value, reason, origin, result, plan_id, entity, call, detail)"
+                    " VALUES (?, ?, ?, ?, 'plan', ?, ?, ?, ?, ?)",
+                    (
+                        utc_text(now),
+                        device_id,
+                        command["value"],
+                        command["reason"],
+                        "refused" if refused else "pending",
+                        plan_id,
+                        device.control,
+                        json.dumps(call),
+                        "; ".join(refused) or None,
+                    ),
+                ).lastrowid
+            if refused:
+                log.warning("command to %s refused: %s", device_id, "; ".join(refused))
+                metrics.COMMANDS.labels(device_id, "refused").inc()
+                continue
+            event = CommandRequest(
+                source=service.name, command_id=command_id, device=device_id, entity=device.control, **call
+            )
+            service.bus.publish(COMMANDS_REQUEST, event)
+            sent.append(event)
+        return sent
+
+    def repeated(self, db, device_id, command, now):
+        """The same call was already sent to the device and followed, not long ago."""
+        last = db.execute(
+            "SELECT sent_at, call, result FROM commands WHERE device = ? AND result IN ('sent', 'confirmed', 'pending')"
+            " ORDER BY id DESC LIMIT 1",
+            (device_id,),
+        ).fetchone()
+        if last is None or now - datetime.fromisoformat(last["sent_at"]) >= REPEAT_AFTER:
+            return False
+        call = {k: command[k] for k in ("domain", "service", "data", "expect")}
+        return json.loads(last["call"] or "{}") == json.loads(json.dumps(call))
+
+    def on_result(self, service, event):
+        """What the connector read back (HOUSE-119): a change made by hand pauses the device, repeated failures
+        bring it back to advice and the administrator is told."""
+        now = self.clock()
+        metrics.COMMANDS.labels(event.device, event.result).inc()
+        with service.db:
+            service.db.execute(
+                "UPDATE commands SET result = ?, detail = COALESCE(?, detail), confirmed_at = ? WHERE id = ?",
+                (event.result, event.detail, utc_text(now), event.command_id),
+            )
+        if event.result == "overridden":
+            hours = getattr(getattr(service, "settings", None), "override_pause_h", 4.0)
+            if pause(service.db, event.device, now + timedelta(hours=hours), now, "cambio a mano"):
+                log.info("%s changed by hand: automatic mode paused for %g hours", event.device, hours)
+            return
+        if event.result not in ("failed", "not_followed"):
+            return
+        last = [
+            r["result"]
+            for r in service.db.execute(
+                "SELECT result FROM commands WHERE device = ? AND result NOT IN ('pending', 'refused', 'sent', 'replaced')"
+                " ORDER BY id DESC LIMIT ?",
+                (event.device, BREAKER_AFTER),
+            )
+        ]
+        if len(last) == BREAKER_AFTER and all(r in ("failed", "not_followed") for r in last):
+            set_mode(service.db, service.config, event.device, "advice", "interruttore di sicurezza", False, now)
+            message = (
+                f"{event.device} non ha seguito gli ultimi {BREAKER_AFTER} comandi ({event.detail or event.result}): "
+                "torna in consigli. Controlla il dispositivo e la sua entità in Home Assistant, poi riprova dalla "
+                "pagina di controllo."
+            )
+            service.bus.publish(
+                NOTIFICATIONS_SEND,
+                Notification(source=service.name, title="HouseMind: automatico sospeso", message=message),
+            )
+            metrics.NOTIFICATIONS.labels(service.name).inc()
+            log.warning("%s back to advice after %d failed commands", event.device, BREAKER_AFTER)
 
     def advance(self, db, known, plan):
         """The state after the first hour of the plan: where the next plan starts from."""

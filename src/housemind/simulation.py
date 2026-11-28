@@ -15,15 +15,18 @@ machine the NIST replay of the study notebook checks the same on the real house.
 
 import argparse
 import csv
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.request import urlopen
 
 import numpy as np
 
 from housemind.common.config import load_config
 from housemind.common.times import floor
+from housemind.connector.monitoring import get, post
 from housemind.forecaster.baseline import LEADS, baseline_forecast
 from housemind.forecaster.data import Home, build_inputs, weather_from_dict
 from housemind.forecaster.features import HOUR, table
@@ -162,6 +165,7 @@ def simulate(config, load, pv, start, end, method, weather=None):
 # default mode, is the baseline the saving is measured against.
 
 SAFETY_C = 1.0
+THERMOSTAT_BAND_C = 1.0  # a heat pump in automatic: full power this far from its setpoint
 DEHUMIDIFIER_ON, DEHUMIDIFIER_OFF = 60.0, 40.0
 STEP_H = 0.25
 TOLERANCE = 1e-4
@@ -212,11 +216,18 @@ class HomeResult:
     starts: dict  # (device, hour loaded) -> step it started
     measured: int = 0  # plans that started from the battery's measured charge
     soc_error_kwh: float = 0.0  # mean gap between the charge a plan started from and the true one
+    commands: list = field(default_factory=list)  # with a simulated Home Assistant: the planner's log (HOUSE-121)
+    modes: dict = field(default_factory=dict)
+    notifications: list = field(default_factory=list)
 
 
-def simulate_home(config, world, models, hours, planned=True, rules=None):
+def simulate_home(config, world, models, hours, planned=True, rules=None, home_assistant=None):
     """Closed loop of the whole home for ``hours`` hours: the planner of the service, or (``planned`` false) every
-    device on its own controller and the battery in its default mode."""
+    device on its own controller and the battery in its default mode.
+
+    With ``home_assistant`` (a SimulatedHomeAssistant, or a HomeAssistantLink to the test home, HOUSE-121) the
+    devices it names are in automatic mode: the planner's commands go through the connector's own Commander to the
+    entities, which drive the devices, and are read back at the end of each hour."""
     from zoneinfo import ZoneInfo
 
     from housemind.common.events import (
@@ -235,6 +246,7 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
     from housemind.common.store import open_store
     from housemind.planner.device_models import TANK_BELOW_C, WARM_C, rh_from, w_from
     from housemind.planner.job import Planner
+    from housemind.planner.modes import modes
     from housemind.planner.schema import MIGRATIONS
 
     tz = ZoneInfo(config.home.timezone)
@@ -249,6 +261,18 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
     planner.on_rules(service, SimpleNamespace(rules=rules, profile="balanced", presence=None, changed_by=None,
                                               comfort_level="balanced"))  # fmt: skip
     planner.on_devices(service, DevicesUpdated(source="forecaster", models=models))
+    ha = home_assistant
+    if ha is not None:
+        from housemind.connector.commands import Commander
+        from housemind.connector.schema import MIGRATIONS as CONNECTOR
+
+        with service.db:
+            service.db.executemany(
+                "INSERT INTO device_modes (device, mode) VALUES (?, 'automatic')", [(d,) for d in ha.automatic]
+            )
+        commander = Commander(ha, lambda: clock[0], opener=ha)  # its address and token, and its answers
+        connector = SimpleNamespace(name="connector", db=open_store(":memory:", CONNECTOR), config=config, bus=_Bus())
+        controls = {d.id: d.control for d in config.devices}
     soc = battery.capacity_kwh / 2 if battery else 0.0
     reserve = next((r["params"]["percent"] for r in rules if r["type"] == "battery_reserve"), 10.0) / 100
     tank = dict(world.tank or {})
@@ -263,6 +287,9 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
     measured = 0
     on_wh = dehum_on = False
     held_hp = 0.0
+    pressed = {  # cycle in automatic -> the last press of its button seen, from before the run
+        d.id: ha.state(d.control) for d in config.devices if ha is not None and d.id in ha.automatic and d.control
+    }
 
     def band(h):
         season = "cool" if np.mean(world.t_out[max(0, h - 23) : h + 1]) > WARM_C else "heat"
@@ -280,6 +307,11 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
                     planner.on_request(
                         service, CycleRequested(source="connector", device=device, finish_by=t0 + wait * HOUR)
                     )
+        if ha is not None:  # a change made by hand before the hour's plan, seen as the connector reads back
+            ha.by_hand(h)
+            commander.check(connector, t0)
+            for event in connector.bus.take("housemind/commands/result"):
+                planner.on_result(service, event)
         plan = None
         if planned:
             quarters = [t0 + k * timedelta(minutes=15) for k in range(96)]
@@ -335,6 +367,11 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
                 )
                 planner.on_forecast(service, event)
             plan = planner.last_plan
+            if ha is not None:  # the commands of this hour to the simulated Home Assistant
+                for event in service.bus.take("housemind/commands/request"):
+                    commander.on_command(connector, event)
+                for event in connector.bus.take("housemind/commands/result"):
+                    planner.on_result(service, event)
             if battery is not None:
                 measured += planner.state_source.get(battery.id, {}).get("source") == "measured"
                 soc_errors.append(abs(planner.last_start["soc_kwh"] - soc))
@@ -351,6 +388,8 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
                 if dehum_device.id in devices
                 else rh_now >= 55.0 or (dehum_on and rh_now > 53.0)
             )
+            if ha is not None and dehum_device.id in ha.automatic:  # what its switch says, not the plan
+                dehum_on = ha.state(controls[dehum_device.id]) == "on"
             dehum_on = (dehum_on or rh_now >= DEHUMIDIFIER_ON) and rh_now > DEHUMIDIFIER_OFF
         if hp_device is not None and world.thermal is not None:
             top = models.get(hp_device.id, {}).get("params", {}).get("max_kw", hp_device.max_kw or 2.0)
@@ -358,6 +397,11 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
                 held_hp = devices[hp_device.id]["hourly_kw"][0]
             else:  # its thermostat: full power below (heating) or above (cooling) the band, off inside
                 held_hp = top if (temp < low if season == "heat" else temp > high) else 0.0
+            if ha is not None and hp_device.id in ha.automatic:  # its own thermostat at the setpoint sent
+                target = ha.attribute(controls[hp_device.id], "temperature")
+                if target is not None:
+                    gap = target - temp if season == "heat" else temp - target
+                    held_hp = float(np.clip(top * gap / THERMOSTAT_BAND_C, 0.0, top))
             if (season == "cool" and temp > high + SAFETY_C) or (season == "heat" and temp < low - SAFETY_C):
                 held_hp = top
             if held_hp > top + TOLERANCE:
@@ -367,7 +411,11 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
             for i, (loaded, device) in enumerate(list(waiting)):
                 planned_starts = devices.get(device, {}).get("starts", {})
                 start = None
-                if not planned or device not in devices or not planned_starts:
+                if ha is not None and device in ha.automatic:  # started when its button is pressed
+                    if k == 0 and ha.state(controls[device]) not in (None, "unknown", pressed.get(device)):
+                        pressed[device] = ha.state(controls[device])
+                        start = t
+                elif not planned or device not in devices or not planned_starts:
                     start = t  # started when loaded
                 elif min(planned_starts.values()) == k:
                     start = t
@@ -380,7 +428,14 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
                         history[device][world.start + (t + j) * timedelta(minutes=15)] = float(kw)
             p_wh = 0.0
             if tank_device is not None and tank:
-                if tank_device.id in devices:
+                if ha is not None and tank_device.id in ha.automatic:
+                    # its own thermostat at the setpoint HouseMind sent
+                    target = ha.attribute(controls[tank_device.id], "temperature")
+                    if target is not None:
+                        target_heat = (target - world.tank_setpoint_c + TANK_BELOW_C) * tank["heat_per_c_kwh"]
+                        on_wh = heat < target_heat - 0.5 * tank["heat_per_c_kwh"] or (on_wh and heat < target_heat)
+                    p_wh = tank["heat_pump_kw"] if on_wh else 0.0
+                elif tank_device.id in devices:
                     p_wh = devices[tank_device.id]["kw"][k]
                 else:
                     on_wh = heat < tank["e_set_kwh"] - 1.5 * tank["heat_per_c_kwh"] or (
@@ -408,6 +463,9 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
             net = load - world.pv_kw[t]
             if battery is None:
                 charge = discharge = 0.0
+            elif ha is not None and battery.id in ha.automatic and ha.state(controls[battery.id]) is not None:
+                kw = float(ha.state(controls[battery.id]))  # the power its inverter was set to
+                charge, discharge = max(kw, 0.0), max(-kw, 0.0)
             elif plan is not None:
                 charge, discharge = plan.charge[k], plan.discharge[k]
             else:  # the default mode of a home battery: store any surplus, cover any deficit
@@ -429,6 +487,11 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
             cost += (price * max(grid, 0.0) - config.tariff.sell_eur_kwh * max(-grid, 0.0)) * STEP_H
         if tank and heat > tank["e_max_kwh"] + TOLERANCE:
             breaks.append(f"tank {heat:.2f} kWh at hour {h}")
+        if ha is not None:  # read back at the end of the hour: followed, not followed, changed by hand
+            clock[0] = t0 + HOUR
+            commander.check(connector, t0 + HOUR)
+            for event in connector.bus.take("housemind/commands/result"):
+                planner.on_result(service, event)
         # the hour is over: the house moves with its true physics
         sin_h, cos_h = np.sin(2 * np.pi * t0.astimezone(tz).hour / 24), np.cos(2 * np.pi * t0.astimezone(tz).hour / 24)
         occ = float(world.occupied[h])
@@ -457,15 +520,147 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
             comfort += max(low - temp, 0.0) + max(temp - high, 0.0)
         humid += int(rh_from(w, temp) > DEHUMIDIFIER_ON)
     error = float(np.mean(soc_errors)) if soc_errors else 0.0
-    return HomeResult(hours, cost, breaks, comfort, humid, cold, solve_s, fallbacks, starts, measured, error)
+    result = HomeResult(hours, cost, breaks, comfort, humid, cold, solve_s, fallbacks, starts, measured, error)
+    if ha is not None:
+        result.commands = [dict(r) for r in service.db.execute("SELECT * FROM commands ORDER BY id")]
+        result.modes = {d: m["mode"] for d, m in modes(service.db, config, clock[0]).items()}
+        result.notifications = [e for topic, e in service.bus.events if topic == "housemind/notifications/send"]
+    return result
 
 
 class _Bus:
     def __init__(self):
-        self.sent = []
+        self.sent, self.events, self.waiting = [], [], []
 
     def publish(self, topic, event, retain=False):
         self.sent.append(topic)
+        self.events.append((topic, event))
+        self.waiting.append((topic, event))
+
+    def take(self, topic):
+        """The events of ``topic`` published since the last take, oldest first."""
+        found = [e for t, e in self.waiting if t == topic]
+        self.waiting = [(t, e) for t, e in self.waiting if t != topic]
+        return found
+
+
+class SimulatedHomeAssistant:
+    """The entities of the devices in automatic mode, as Home Assistant's REST API (HOUSE-121).
+
+    A service call changes the entity, unless the device is ``deaf`` (it does not answer); ``manual`` changes an
+    entity by hand at the start of an hour, as a person would."""
+
+    ha_url, ha_token = "http://home-assistant", "simulated"  # noqa: S105 - no real Home Assistant
+
+    def __init__(self, automatic, deaf=(), manual=None):
+        self.automatic = set(automatic)
+        self.deaf = set(deaf)
+        self.manual = manual or {}  # hour -> (entity, state)
+        self.states = {}
+        self.calls = []
+
+    def state(self, entity):
+        return (self.states.get(entity) or {}).get("state")
+
+    def attribute(self, entity, name):
+        return ((self.states.get(entity) or {}).get("attributes") or {}).get(name)
+
+    def by_hand(self, hour):
+        if hour in self.manual:
+            entity, state = self.manual[hour]
+            self.states[entity] = {"state": str(state), "attributes": {}}
+
+    def __call__(self, request, timeout):
+        path = request.full_url.split("/api/", 1)[1]
+        if request.get_method() == "POST":
+            body = json.loads(request.data)
+            self.calls.append((path, body))
+            entity = body["entity_id"]
+            if entity not in self.deaf:
+                service = path.rsplit("/", 1)[1]
+                current = self.states.setdefault(entity, {"state": "unknown", "attributes": {}})
+                if service == "set_value":
+                    current["state"] = str(body["value"])
+                elif service == "select_option":
+                    current["state"] = body["option"]
+                elif service == "set_temperature":
+                    current["attributes"] = {**current["attributes"], "temperature": body["temperature"]}
+                elif service in ("turn_on", "turn_off"):
+                    current["state"] = service.split("_")[1]
+                elif service == "press":  # a button's state is the time of its last press
+                    current["state"] = f"press {len(self.calls)}"
+            return _Answer(b"[]")
+        return _Answer(json.dumps(self.states.get(path.split("/", 1)[1])).encode())
+
+
+class HomeAssistantLink:
+    """A real Home Assistant in place of the simulated one, such as the test home of deploy/test-home.yaml
+    (HOUSE-121): commands, read-backs and changes made by hand go through its REST API.
+
+    A ``deaf`` entity is a device that does not answer: its service calls are dropped before they reach Home
+    Assistant. ``manual`` changes an entity by hand at the start of an hour, through Home Assistant, as a person
+    would from its pages."""
+
+    BY_HAND = {"input_number": ("set_value", "value"), "number": ("set_value", "value"),
+               "climate": ("set_temperature", "temperature"), "water_heater": ("set_temperature", "temperature")}  # fmt: skip
+
+    def __init__(self, ha_url, ha_token, automatic, deaf=(), manual=None, opener=urlopen):
+        self.ha_url, self.ha_token = ha_url, ha_token
+        self.automatic = set(automatic)
+        self.deaf = set(deaf)
+        self.manual = manual or {}  # hour -> (entity, value)
+        self.opener = opener
+        self.calls = []
+
+    def read(self, entity):
+        try:
+            return get(self.ha_url, self.ha_token, f"states/{entity}", opener=self.opener)
+        except (OSError, ValueError):
+            return None
+
+    def state(self, entity):
+        return (self.read(entity) or {}).get("state")
+
+    def attribute(self, entity, name):
+        return ((self.read(entity) or {}).get("attributes") or {}).get(name)
+
+    def set(self, entity, value):
+        """Set an entity through its own service, as its page in Home Assistant does."""
+        domain = entity.split(".", 1)[0]
+        if domain in self.BY_HAND:
+            service, field_name = self.BY_HAND[domain]
+            body = {"entity_id": entity, field_name: value}
+        else:
+            service, body = ("turn_on" if value else "turn_off"), {"entity_id": entity}
+        post(self.ha_url, self.ha_token, f"services/{domain}/{service}", body, opener=self.opener)
+
+    def by_hand(self, hour):
+        if hour in self.manual:
+            self.set(*self.manual[hour])
+
+    def __call__(self, request, timeout):
+        if request.get_method() == "POST":
+            body = json.loads(request.data)
+            self.calls.append((request.full_url.split("/api/", 1)[1], body))
+            if body.get("entity_id") in self.deaf:
+                return _Answer(b"[]")
+        return self.opener(request, timeout=timeout)
+
+
+class _Answer:
+    status = 200
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self):
+        return self.payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
 
 
 def read_series(path, time_column, load_column, pv_column=None):

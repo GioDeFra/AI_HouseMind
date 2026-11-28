@@ -13,6 +13,7 @@ from housemind.common.settings import Settings
 from housemind.forecaster.data import weather_arrays
 from housemind.forecaster.features import present
 from housemind.testhome.check import compare_features, compare_series, monitoring_result, recent_result, series_result
+from housemind.testhome import devices
 from housemind.testhome.onboarding import OnboardingError, onboard
 from housemind.testhome.replay import (
     HOUR,
@@ -144,6 +145,43 @@ def test_a_restart_in_the_same_hour_does_not_import_again(config, tmp_path):
         clock = Clock(NOW, jump=timedelta(days=60))  # the first sleep goes past the end of the data
         replay(lambda: ha, lambda e, b: None, pairs, tmp_path / "replay.json", 2, clock, clock.sleep)
         assert bool(ha.calls) is expected
+
+
+@pytest.mark.requirement("RNF-07")
+def test_the_replay_adds_the_power_of_the_commanded_devices(config, tmp_path):
+    pairs = sensors_to_replay(config, series(30), series(30, value=0.4))
+    entities = {devices.BATTERY: {"state": "2.0"}}  # charging at 2 kW
+    clock, posted = Clock(NOW, jump=timedelta(days=60)), {}
+    replay(
+        RecordingHomeAssistant, lambda e, b: posted.setdefault(e, b), pairs, tmp_path / "replay.json", 2, clock,
+        clock.sleep, devices=devices.TestDevices(), read=entities.get,
+    )  # fmt: skip
+    assert posted["sensor.test_home_consumption"]["state"] == "3500.0"  # 1.5 kW recorded, 2 kW more from the grid
+    assert posted["sensor.test_home_pv"]["state"] == "400.0"
+    assert posted[devices.WATER_TEMPERATURE]["state"] == "55.0" and devices.INDOOR_TEMPERATURE in posted
+
+
+def test_each_commanded_device_moves_by_its_own_model():
+    home, states = devices.TestDevices(water_c=50.0, indoor_c=20.0), {}
+
+    def read(entity):
+        return {"state": states[entity]} if entity in states else None
+
+    def step(minutes):
+        return home.step(read, NOW + timedelta(minutes=minutes))[0]
+
+    assert step(0) == 0.0  # nothing on, nothing pressed yet
+    states.update({devices.BATTERY: "5", devices.WATER_HEATING: "on", devices.DEHUMIDIFIER: "on"})
+    assert step(60) == pytest.approx(5.0 + devices.WATER_KW + devices.DEHUMIDIFIER_KW)
+    assert home.soc_kwh == pytest.approx(10.0) and home.water_c > 55.0  # full after one hour; the water warmer
+    assert step(120) == pytest.approx(devices.WATER_KW + devices.DEHUMIDIFIER_KW)  # full: it takes nothing more
+    states.update({devices.BATTERY: "-5", devices.WATER_HEATING: "off", devices.DEHUMIDIFIER: "off"})
+    states[devices.CYCLES["washing_machine"]] = "2026-11-25T16:10:00+00:00"  # pressed
+    assert step(180) == pytest.approx(-5.0 + 1.0)
+    assert step(240) == pytest.approx(-4.0 + 1.0)  # down to the reserve: 1 kWh left; the cycle still runs
+    assert step(300) == pytest.approx(0.0)  # at the reserve, and the cycle is over
+    states[devices.HEAT_PUMP_RUNNING], before = "on", home.indoor_c
+    assert step(360) == pytest.approx(devices.HEAT_PUMP_KW) and home.indoor_c > before
 
 
 class FakeHttp:

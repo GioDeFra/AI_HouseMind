@@ -144,4 +144,30 @@ MIGRATIONS = [
         result TEXT NOT NULL
     );
     """,
+    # Automatic mode (HOUSE-118, HOUSE-119, HOUSE-120): every command with its plan, the call and what was read back;
+    # a device paused by a change made by hand goes back to the mode it had.
+    """
+    CREATE TABLE commands_new (
+        id INTEGER PRIMARY KEY,
+        sent_at TEXT NOT NULL,
+        device TEXT NOT NULL,
+        value REAL,
+        reason TEXT NOT NULL,
+        origin TEXT NOT NULL CHECK (origin IN ('plan', 'request', 'manual')),
+        result TEXT NOT NULL DEFAULT 'pending' CHECK (
+            result IN ('pending', 'sent', 'failed', 'confirmed', 'not_followed', 'overridden', 'refused', 'replaced')
+        ),
+        confirmed_at TEXT,
+        plan_id INTEGER,
+        entity TEXT,
+        call TEXT,
+        detail TEXT
+    );
+    INSERT INTO commands_new (id, sent_at, device, value, reason, origin, result, confirmed_at)
+        SELECT id, sent_at, device, value, reason, origin,
+            CASE result WHEN 'ok' THEN 'confirmed' ELSE result END, confirmed_at FROM commands;
+    DROP TABLE commands;
+    ALTER TABLE commands_new RENAME TO commands;
+    ALTER TABLE device_modes ADD COLUMN resume_mode TEXT;
+    """,
 ]

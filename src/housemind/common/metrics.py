@@ -46,6 +46,7 @@ PLAN_LAST_SECONDS = Gauge("housemind_plan_last_solve_seconds", "Time the latest 
 PLAN_DEVICES = Gauge("housemind_plan_devices", "Devices the latest plan moves, battery excluded")
 TRAINER_REQUESTS = Counter("housemind_trainer_requests_total", "Calls from a paired PC", ["path", "status"])
 NOTIFICATIONS = Counter("housemind_notifications_total", "Notifications sent to the family", ["service"])
+COMMANDS = Counter("housemind_commands_total", "Commands to the devices, by what became of them", ["device", "result"])
 
 
 def serve(port):

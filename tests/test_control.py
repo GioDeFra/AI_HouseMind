@@ -79,8 +79,14 @@ def test_automatic_comes_only_after_the_conditions_and_a_trial(planner_db, confi
     plans(planner_db, 8)
     washer = commanded.device("washing_machine")
     assert missing_for_automatic(planner_db, commanded.device("heat_pump"), True, NOW) == [
-        "nessun sensore di potenza proprio"  # without its own meter it stays in advice (D-42)
+        "nessun sensore di potenza proprio",  # without its own meter it stays in advice (D-42)
+        "il modello del dispositivo non è ancora pronto",  # nor without its model (HOUSE-118, D-69)
     ]
+    assert missing_for_automatic(planner_db, washer, True, NOW) == ["il modello del dispositivo non è ancora pronto"]
+    with planner_db:
+        planner_db.execute(
+            """INSERT INTO device_models (device, model) VALUES ('washing_machine', '{"ready": true}')"""
+        )
     assert missing_for_automatic(planner_db, washer, True, NOW) == []
     row = set_mode(planner_db, commanded, "battery", "trial", "Gio", True, NOW)
     assert row["mode"] == "trial" and row["trial_started_at"] == utc_text(NOW) and row["changed_by"] == "Gio"

@@ -76,12 +76,12 @@ class PlannerApi:
         try:
             now, in_use = self.clock(), self.model_in_use()
             devices = []
-            for device_id, row in modes(db, self.config).items():
+            for device_id, row in modes(db, self.config, now).items():
                 device = self.config.device(device_id)
                 trial = would_have_sent(db, device, row["trial_started_at"]) if row["mode"] == "trial" else []
                 missing = missing_for_automatic(db, device, in_use, now)
                 devices.append({**row, "kind": str(device.kind), "missing_for_automatic": missing, "trial": trial})
-            commands = [dict(r) for r in db.execute("SELECT * FROM commands ORDER BY id DESC LIMIT 50")]
+            commands = [dict(r) for r in db.execute("SELECT * FROM commands ORDER BY id DESC LIMIT 100")]
             return {"devices": devices, "commands": commands, "model_in_use": in_use, "plans": self.plans(db, now)}
         finally:
             db.close()
