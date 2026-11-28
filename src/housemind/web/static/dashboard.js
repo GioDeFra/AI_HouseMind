@@ -106,6 +106,22 @@ async function load() {
   }
 }
 
+// the assistant (HOUSE-112): the LLM the user set, or a plain answer from the plan
+$('chat').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('answer').textContent = '…';
+  try {
+    const response = await fetch('api/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: $('question').value }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    $('answer').textContent = data.answer + (data.source === 'template' ? ' (risposta semplice: nessun LLM disponibile)' : '');
+  } catch (e) {
+    $('answer').textContent = e.message;
+  }
+});
+
 $('refresh').addEventListener('click', load);
 load();
 setInterval(load, 5 * 60 * 1000);

@@ -34,9 +34,10 @@ STATIC = {
     "style.css": "text/css; charset=utf-8",
     "dashboard.html": "text/html; charset=utf-8",
     "dashboard.js": "text/javascript; charset=utf-8",
+    "llm.js": "text/javascript; charset=utf-8",
 }
 # what every user of Home Assistant may ask, not only the administrators: the dashboard of the home (HOUSE-111)
-FAMILY = {"/api/me", "/api/dashboard"}
+FAMILY = {"/api/me", "/api/dashboard", "/api/chat"}
 
 
 def static(name):
@@ -72,6 +73,9 @@ class Web(Api):
         self.route("POST", "/api/presence/preview", self.presence_preview)
         self.route("GET", "/api/control", self.control)
         self.route("GET", "/api/dashboard", self.dashboard)
+        self.route("POST", "/api/chat", lambda r: self.client("assistant").post("/chat", r.body))
+        self.route("GET", "/api/llm", lambda r: self.client("assistant").get("/llm"))
+        self.route("PUT", "/api/llm", lambda r: self.client("assistant").put("/llm", r.body))
         self.route("PUT", "/api/modes/{device}", self.change_mode)
         self.route("POST", "/api/modes/advice", self.all_to_advice)
         self.route("POST", "/api/training/{quantity}", self.training_decision)
