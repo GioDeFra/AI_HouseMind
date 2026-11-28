@@ -34,6 +34,8 @@ HISTORY_FROM = datetime(2000, 1, 1, tzinfo=UTC)
 RECENT = timedelta(days=12)  # Home Assistant keeps the 5-minute statistics for about ten days
 DEVICE_CLASSES = {"power": Kind.POWER, "energy": Kind.ENERGY, "temperature": Kind.TEMPERATURE}
 DEVICE_CLASSES["humidity"] = Kind.HUMIDITY
+# a battery's charge: as a share (device class battery) or as the energy stored (HOUSE-108)
+DEVICE_CLASSES["battery"] = DEVICE_CLASSES["energy_storage"] = Kind.STATE_OF_CHARGE
 
 
 class ReadOnly:

@@ -9,6 +9,8 @@
 6. Read the sources of home empty and night the people chose, and tell the planner and the forecaster (HOUSE-104).
 7. Read the time set on each cycle's input_datetime: a new one asks the planner to start it when convenient
    (HOUSE-105).
+8. Send the battery's charge and power and the tank's temperature as last read, when the home has those sensors
+   (HOUSE-108).
 
 Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
 reported in the service health.
@@ -38,7 +40,16 @@ from housemind.connector.monitoring import Monitor, newest_reading
 from housemind.connector.presence import Presence, choice_of
 from housemind.connector.privacy import RETENTION, apply_retention
 from housemind.connector.requests import watch_requests
-from housemind.connector.series import consumption, device_power, heat_pump, indoor, production
+from housemind.connector.series import (
+    battery_charge,
+    consumption,
+    device_power,
+    heat_pump,
+    indoor,
+    production,
+    tank_temperature,
+)
+from housemind.connector.state import send_state
 from housemind.connector.sync import sync_readings
 from housemind.connector.weather import (
     ARCHIVE_DAYS,
@@ -89,6 +100,7 @@ class Connector:
             self.past_weather,
             self.periods,
             self.home_empty,
+            self.device_state,
             self.retention,
         )
         for step in (*steps, self.monitoring):
@@ -145,6 +157,11 @@ class Connector:
                     continue
                 builders = [(quantity, None, build) for quantity, build in SERIES.items()]
                 builders += [("device", d.id, device_power(d)) for d in service.config.devices if d.power]
+                # the measured state of the battery and of the tank, for the device models (HOUSE-108)
+                builders += [("soc", d.id, battery_charge(d)) for d in service.config.devices if d.soc]
+                builders += [
+                    ("tank_temperature", d.id, tank_temperature(d)) for d in service.config.devices if d.temperature
+                ]
                 for quantity, device, build in builders:
                     points = build(service.db, service.config, resolution, start.isoformat(), last.isoformat())
                     if points:
@@ -176,6 +193,10 @@ class Connector:
         with self.home_assistant() as ha:
             self.presence(service, now, ha)
             watch_requests(service, now, ha)
+
+    def device_state(self, service, now):
+        """The battery's charge and power and the tank's temperature as read now, for the planner (HOUSE-108)."""
+        send_state(service, now)
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""

@@ -190,6 +190,13 @@ class World:
     rh0: float = 50.0
     noise: float = 0.1  # relative error of the consumption and solar forecasts
     seed: int = 0
+    # the battery's charge and the tank's temperature read by sensors, with their noise, and every
+    # ``stale_every`` hours a reading two hours old (HOUSE-108); without sensors the planner only estimates
+    measured: bool = False
+    soc_noise_kwh: float = 0.1
+    tank_noise_c: float = 0.5
+    stale_every: int = 0
+    tank_setpoint_c: float = 55.0
 
 
 @dataclass
@@ -203,6 +210,8 @@ class HomeResult:
     solve_s: list
     fallbacks: int
     starts: dict  # (device, hour loaded) -> step it started
+    measured: int = 0  # plans that started from the battery's measured charge
+    soc_error_kwh: float = 0.0  # mean gap between the charge a plan started from and the true one
 
 
 def simulate_home(config, world, models, hours, planned=True, rules=None):
@@ -212,17 +221,19 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
 
     from housemind.common.events import (
         CycleRequested,
+        DeviceState,
         DevicesUpdated,
         ForecastStep,
         ForecastsUpdated,
         SeriesPoint,
         SeriesUpdated,
+        StateUpdated,
         WeatherHour,
         WeatherUpdated,
     )
     from housemind.common.rules import default_rules
     from housemind.common.store import open_store
-    from housemind.planner.device_models import WARM_C, rh_from, w_from
+    from housemind.planner.device_models import TANK_BELOW_C, WARM_C, rh_from, w_from
     from housemind.planner.job import Planner
     from housemind.planner.schema import MIGRATIONS
 
@@ -248,7 +259,8 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
     waiting, starts = [], {}
     cost = comfort = cold = 0.0
     humid = fallbacks = 0
-    breaks, solve_s = [], []
+    breaks, solve_s, soc_errors = [], [], []
+    measured = 0
     on_wh = dehum_on = False
     held_hp = 0.0
 
@@ -291,6 +303,18 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
                 ],
             )
             planner.on_weather(service, weather)
+            if world.measured:  # what the sensors read: the true state with noise, sometimes stale
+                stale = world.stale_every and h % world.stale_every == world.stale_every - 1
+                at = t0 - (2 * HOUR if stale else timedelta(minutes=5))
+                states = []
+                if battery is not None:
+                    value = min(max(soc + rng.normal(0, world.soc_noise_kwh), 0.0), battery.capacity_kwh)
+                    states.append(DeviceState(device=battery.id, quantity="soc_kwh", value=value, measured_at=at))
+                if tank_device is not None and tank:
+                    temp_c = world.tank_setpoint_c - TANK_BELOW_C + heat / tank["heat_per_c_kwh"]
+                    temp_c += rng.normal(0, world.tank_noise_c)
+                    states.append(DeviceState(device=tank_device.id, quantity="tank_c", value=temp_c, measured_at=at))
+                planner.on_state(service, StateUpdated(source="connector", states=states))
             for device, series in history.items():  # the devices' own power of the hour just gone
                 points = [
                     SeriesPoint(start=t, kw=series.get(t, 0.0))
@@ -311,6 +335,9 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
                 )
                 planner.on_forecast(service, event)
             plan = planner.last_plan
+            if battery is not None:
+                measured += planner.state_source.get(battery.id, {}).get("source") == "measured"
+                soc_errors.append(abs(planner.last_start["soc_kwh"] - soc))
             solve_s.append(plan.solve_s)
             fallbacks += plan.fallback
             breaks += plan.violations
@@ -429,7 +456,8 @@ def simulate_home(config, world, models, hours, planned=True, rules=None):
         if occ and hp_device is not None and world.thermal is not None:
             comfort += max(low - temp, 0.0) + max(temp - high, 0.0)
         humid += int(rh_from(w, temp) > DEHUMIDIFIER_ON)
-    return HomeResult(hours, cost, breaks, comfort, humid, cold, solve_s, fallbacks, starts)
+    error = float(np.mean(soc_errors)) if soc_errors else 0.0
+    return HomeResult(hours, cost, breaks, comfort, humid, cold, solve_s, fallbacks, starts, measured, error)
 
 
 class _Bus:

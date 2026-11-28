@@ -21,7 +21,11 @@ def store_series(db, event):
     """Hourly series in ``observations``, 15-minute ones in ``observations_fine`` (HOUSE-95); a device's own
     power as ``device:<id>`` (HOUSE-101)."""
     table_name = "observations" if event.resolution == "1h" else "observations_fine"
-    quantity = device_quantity(event.device) if event.quantity == "device" else event.quantity
+    quantity = event.quantity
+    if event.quantity == "device":
+        quantity = device_quantity(event.device)
+    elif event.quantity in ("soc", "tank_temperature"):  # the measured state of a device (HOUSE-108)
+        quantity = f"{event.quantity}:{event.device}"
     with db:
         db.executemany(
             f"INSERT OR REPLACE INTO {table_name} (quantity, start, kw) VALUES (?, ?, ?)",  # noqa: S608 - one of two names

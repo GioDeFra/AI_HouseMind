@@ -21,14 +21,18 @@ const BOX_LABELS = {
   ev_charger: 'Auto elettrica',
   non_controllable: 'Non controllabili',
   environment: 'Ambiente (temperatura, umidità)',
+  battery_soc: 'Carica della batteria (% o kWh)',
+  battery_power: 'Potenza della batteria (positiva in carica)',
+  tank_temperature: 'Temperatura del serbatoio (una, o alto e basso)',
 };
 const ENERGY = ['power', 'counter', 'energy'];
 const BOX_KINDS = {
   grid_import: ENERGY, grid_export: ENERGY, pv: ENERGY, consumption: ENERGY, heat_pump: ENERGY,
   water_heater: ENERGY, shiftable_cycle: ENERGY, dehumidifier: ENERGY, ev_charger: ENERGY,
   non_controllable: ENERGY, environment: ['temperature', 'humidity'],
+  battery_soc: ['state_of_charge'], battery_power: ['power'], tank_temperature: ['temperature'],
 };
-const SINGLE_BOXES = ['grid_import', 'grid_export', 'consumption'];
+const SINGLE_BOXES = ['grid_import', 'grid_export', 'consumption', 'battery_soc', 'battery_power'];
 const DEVICE_BOXES = ['heat_pump', 'water_heater', 'shiftable_cycle', 'dehumidifier', 'ev_charger'];
 
 const $ = (id) => document.getElementById(id);
@@ -306,6 +310,12 @@ function fromCurrent(current) {
     if (!devicePower.has(m.source)) boxes.non_controllable.push(m.source);
   }
   for (const role of ['indoor_temperature', 'indoor_humidity']) if (s[role]) { boxes.environment.push(s[role].source); remember(s[role]); }
+  for (const st of s.states || []) remember(st);  // the state of battery and tank (HOUSE-108)
+  for (const d of current.devices) {
+    if (d.kind === 'battery' && d.soc) boxes.battery_soc.push(d.soc);
+    if (d.kind === 'battery' && d.power) boxes.battery_power.push(d.power);
+    if (d.kind === 'water_heater') boxes.tank_temperature.push(...[d.temperature || []].flat());
+  }
   return { boxes, sensors };
 }
 

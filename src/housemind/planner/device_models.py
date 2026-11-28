@@ -364,3 +364,87 @@ def fit_cycle(power_kw, threshold_kw=0.02, gap_steps=1, min_kwh=0.02, step_h=0.2
         "peak_kw": float(np.max(profile)),
     }
     return Fitted("cycle", True, params=params)
+
+
+def fit_tank_temperature(temp_c, power_kw, local_hour, tank_litres, max_kw=None, step_h=0.25):
+    """Tank model from its measured temperature and the water heater's power every 15 minutes (HOUSE-108).
+
+    In the small hours nobody draws water: there the tank cools only by its standing losses while the heater is
+    off, and warms by COP × electricity − losses while it runs. The setpoint is the temperature the tank reaches,
+    its 95th percentile, as in flexible/01.
+    """
+    temp, power = np.asarray(temp_c, dtype=float), np.asarray(power_kw, dtype=float)
+    known = np.isfinite(temp) & np.isfinite(power)
+    if known.sum() * step_h / 24 < MIN_DAYS:
+        return Fitted("tank", False, f"meno di {MIN_DAYS} giorni di temperatura del serbatoio e di potenza")
+    if not tank_litres:
+        return Fitted("tank", False, "capacità del serbatoio non dichiarata")
+    heat_per_c = tank_litres * WATER_KWH_PER_L_C
+    kw = float(max_kw) if max_kw else run_power(power)
+    rise = np.append(temp[1:] - temp[:-1], np.nan) * heat_per_c  # kWh gained by the water in each step
+    night = known & np.isfinite(rise) & (np.asarray(local_hour) >= 1) & (np.asarray(local_hour) < 5)
+    idle, heating = night & (power < 0.05 * max(kw, 0.1)), night & (power > 0.5 * kw)
+    if idle.sum() < 4 * MIN_DAYS:
+        return Fitted("tank", False, "troppe poche ore notturne con lo scaldabagno fermo")
+    loss_step = max(-float(np.mean(rise[idle])), 0.0)
+    if heating.sum() >= 8:
+        cop = float((rise[heating].sum() + loss_step * heating.sum()) / (power[heating].sum() * step_h))
+    else:
+        cop = 2.5 if kw < 2.0 else 1.0
+    loss = loss_step / step_h * 24
+    if not 0.8 <= cop <= 5.0:
+        return Fitted("tank", False, "rendimento fuori dall'intervallo fisico")
+    setpoint = float(np.nanpercentile(temp[known], 95))
+    electricity_a_day = float(np.nanmean(power)) * 24
+    params = {
+        "cop": cop,
+        "standing_loss_kwh_per_day": loss,
+        "drawn_kwh_per_day": max(cop * electricity_a_day - loss, 0.0),
+        "heat_pump_kw": kw,
+        "resistance_kw": 0.0,
+        "tank_litres": float(tank_litres),
+        "heat_per_c_kwh": heat_per_c,
+        "e_set_kwh": TANK_BELOW_C * heat_per_c,
+        "e_max_kwh": (TANK_BELOW_C + TANK_ABOVE_C) * heat_per_c,
+        "setpoint_c": setpoint,
+        "days": float(known.sum() * step_h / 24),
+        "measured": True,
+    }
+    return Fitted("tank", True, params=params)
+
+
+def fit_battery(soc_kwh, power_kw, capacity_kwh, step_h=0.25, hours=1):
+    """Capacity and efficiency of a battery from its measured charge and power, against the declared capacity.
+
+    Hour by hour: change of charge = k·(η · energy in − energy out / η), with k the declared over the true capacity
+    (a charge read as a share is turned into kWh with the declared capacity). So the two fitted slopes give
+    η = √(a/b) and the true capacity = declared / √(a·b).
+    """
+    soc, power = np.asarray(soc_kwh, dtype=float), np.asarray(power_kw, dtype=float)
+    n = hours * int(round(1 / step_h))
+    usable = len(soc) // n * n
+    if np.isfinite(soc).sum() * step_h / 24 < MIN_DAYS:
+        return Fitted("battery", False, f"meno di {MIN_DAYS} giorni di carica e potenza della batteria")
+    soc, power = soc[:usable].reshape(-1, n), power[:usable].reshape(-1, n)
+    change = soc[:, -1] - soc[:, 0]
+    # energy of the steps between the first and the last reading of each block
+    charge = np.nansum(np.maximum(power[:, :-1], 0), axis=1) * step_h
+    discharge = np.nansum(np.maximum(-power[:, :-1], 0), axis=1) * step_h
+    rows = np.isfinite(change) & np.isfinite(power).all(axis=1) & ((charge > 0.05) ^ (discharge > 0.05))
+    if (rows & (charge > 0.05)).sum() < 10 or (rows & (discharge > 0.05)).sum() < 10:
+        return Fitted("battery", False, "la batteria ha caricato o scaricato troppo poco per misurarla")
+    x = np.column_stack([charge[rows], -discharge[rows]])
+    (a, b), *_ = np.linalg.lstsq(x, change[rows], rcond=None)
+    if a <= 0 or b <= 0:
+        return Fitted("battery", False, "carica e potenza non si accordano")
+    efficiency, capacity = float(np.sqrt(a / b)), float(capacity_kwh / np.sqrt(a * b))
+    if not 0.7 <= efficiency <= 1.0 or not 0.5 * capacity_kwh <= capacity <= 1.2 * capacity_kwh:
+        return Fitted("battery", False, "capacità o rendimento lontani da quelli dichiarati")
+    params = {
+        "capacity_kwh": capacity,
+        "declared_capacity_kwh": float(capacity_kwh),
+        "efficiency": efficiency,  # each way
+        "capacity_as_declared": abs(capacity - capacity_kwh) <= 0.1 * capacity_kwh,
+        "hours": int(rows.sum()),
+    }
+    return Fitted("battery", True, params=params)

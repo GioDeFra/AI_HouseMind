@@ -26,7 +26,9 @@ from housemind.forecaster.data import (
 from housemind.planner.device_models import (
     Fitted,
     fit_cycle,
+    fit_battery,
     fit_humidity,
+    fit_tank_temperature,
     fit_thermal,
     fit_water_heater,
     w_from,
@@ -142,9 +144,18 @@ def fit_devices(db, config, now):
             power = on_grid(observations(db, device_quantity(device.id), QUARTER), quarters)
             if device.kind == DeviceKind.SHIFTABLE_CYCLE:
                 found[device.id] = fit_cycle(power)
-            else:
-                hours = np.array([t.astimezone(zone).hour for t in quarters], dtype=float)
-                found[device.id] = fit_water_heater(power, hours, device.tank_litres, device.max_kw, device.cop)
+                continue
+            hours = np.array([t.astimezone(zone).hour for t in quarters], dtype=float)
+            found[device.id] = fit_water_heater(power, hours, device.tank_litres, device.max_kw, device.cop)
+            if device.temperature:  # its tank measured: losses and COP from the data (HOUSE-108)
+                temp = on_grid(observations(db, f"tank_temperature:{device.id}", QUARTER), quarters)
+                measured = fit_tank_temperature(temp, power, hours, device.tank_litres, device.max_kw)
+                if measured.ready or not found[device.id].ready:
+                    found[device.id] = measured
+        elif device.kind == DeviceKind.BATTERY and device.soc and device.power:
+            soc = on_grid(observations(db, f"soc:{device.id}", QUARTER), quarters)
+            power = on_grid(observations(db, device_quantity(device.id), QUARTER), quarters)
+            found[device.id] = fit_battery(soc, power, device.capacity_kwh)
     return found
 
 
@@ -186,7 +197,11 @@ def due(db, config, now):
     if last is None:
         return True
     models = stored(db)
-    waiting = any(not models.get(d.id, {}).get("ready") for d in config.devices if d.kind != DeviceKind.BATTERY)
+    waiting = any(
+        not models.get(d.id, {}).get("ready")
+        for d in config.devices
+        if d.kind != DeviceKind.BATTERY or (d.soc and d.power)
+    )
     every = timedelta(days=1) if waiting else REFIT_EVERY
     return now - datetime.fromisoformat(last) >= every
 
