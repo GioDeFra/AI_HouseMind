@@ -7,6 +7,8 @@
 5. Once an hour, store a new weather forecast; for the history from before the installation, ask the archive
    of past forecasts, a month at a time (D-62).
 6. Read the sources of home empty and night the people chose, and tell the planner and the forecaster (HOUSE-104).
+7. Read the time set on each cycle's input_datetime: a new one asks the planner to start it when convenient
+   (HOUSE-105).
 
 Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
 reported in the service health.
@@ -35,6 +37,7 @@ from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
 from housemind.connector.presence import Presence, choice_of
 from housemind.connector.privacy import RETENTION, apply_retention
+from housemind.connector.requests import watch_requests
 from housemind.connector.series import consumption, device_power, heat_pump, indoor, production
 from housemind.connector.sync import sync_readings
 from housemind.connector.weather import (
@@ -165,11 +168,14 @@ class Connector:
         self.sent_periods = found
 
     def home_empty(self, service, now):
-        """Home empty and night now, from the chosen sources (D-41); nothing without a choice or Home Assistant."""
-        if not (self.settings.ha_url and self.settings.ha_token) or choice_of(service.db) is None:
+        """Home empty and night now, from the chosen sources (D-41); cycles to start when convenient (HOUSE-105).
+        Nothing without Home Assistant."""
+        wanted = choice_of(service.db) is not None or any(d.request for d in service.config.devices)
+        if not (self.settings.ha_url and self.settings.ha_token) or not wanted:
             return
         with self.home_assistant() as ha:
             self.presence(service, now, ha)
+            watch_requests(service, now, ha)
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""

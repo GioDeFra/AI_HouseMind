@@ -174,4 +174,5 @@ def test_small_savings_stay_silent(config, tmp_path):
     planner.on_forecast(service, forecast_event("consumption", issued, [0.3] * 24))
     planner.on_forecast(service, forecast_event("pv", issued, [0.0] * 24))
     assert [topic for topic, _ in service.bus.sent] == ["housemind/plan/updated"]
-    assert db.execute("SELECT COUNT(*) FROM advice").fetchone()[0] == 0
+    # the advice is kept for the pages, but nobody is notified
+    assert db.execute("SELECT COUNT(*) FROM advice WHERE notified_to IS NOT NULL").fetchone()[0] == 0

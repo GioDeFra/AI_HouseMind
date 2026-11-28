@@ -475,7 +475,7 @@ def idle(known, reason):
     return HomePlan(times, zero, zero, [soc] * STEPS, zero, 0.0, 0.0, True, reason, left_alone=left)
 
 
-def plan_home(known, attempts=((opt.TIME_LIMIT_S, 1e-3),)):
+def plan_home(known, attempts=opt.ATTEMPTS):
     """The plan of the home from ``known.start``: the optimizer, or the safe plans when it cannot be trusted."""
     began = time.perf_counter()
     problem, details = build(known)
@@ -502,7 +502,15 @@ def plan_home(known, attempts=((opt.TIME_LIMIT_S, 1e-3),)):
             kw = np.zeros(STEPS)
             for k in starts.values():
                 kw[k : k + len(profile)] += profile[: STEPS - k]
-            devices[device_id] = {"kind": kind, "kw": kw.tolist(), "starts": starts, "length": len(profile)}
+            options = {c.key: c.options.tolist() for c in problem.cycles if c.key in starts}
+            devices[device_id] = {
+                "kind": kind,
+                "kw": kw.tolist(),
+                "starts": starts,
+                "length": len(profile),
+                "profile": profile.tolist(),
+                "options": options,
+            }
         elif kind == "humidity":
             on = np.repeat(found.dehum_on, 4)[problem.offset : problem.offset + STEPS]
             kw = on * problem.dehumidifier.on_kw[0]

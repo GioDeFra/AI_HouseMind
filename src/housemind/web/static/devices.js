@@ -70,6 +70,8 @@ function deviceCard(device) {
       HM.el('label', {}, 'Entità di comando', input('control', { list: 'controls', placeholder: 'facoltativa' })),
       ...Object.entries(spec.fields).map(([key, unit]) => HM.el('label', {},
         `${NUMBER_LABELS[key] || key} (${unit})`, input(key, { type: 'number', step: 'any', min: '0' }))),
+      device.kind === 'shiftable_cycle' ? HM.el('label', {}, 'Avvia quando conviene: ora di fine da',  // HOUSE-105
+        input('request', { placeholder: 'input_datetime.lavatrice_fine' })) : null,
       device.kind === 'heat_pump' ? HM.el('label', {}, 'La pompa di calore',  // D-67: forecast unless chosen
         HM.el('select', { onchange: (e) => { device.mode = e.target.value; } },
           HEAT_PUMP_MODES.map(([value, label]) => HM.el('option', {

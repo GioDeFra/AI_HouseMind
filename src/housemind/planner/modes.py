@@ -79,13 +79,13 @@ def all_to_advice(db, config, user, now):
 
 
 def would_have_sent(db, device, since):
-    """During the trial: what the plans would have commanded, hour by hour, without sending it."""
-    if device.kind != DeviceKind.BATTERY:
-        return []  # only the battery is planned for now (D-50)
+    """During the trial: what the plans would have commanded at their first step, without sending it. Every
+    device the plan moves has its steps (HOUSE-105); the battery is kept under its own name."""
+    name = "battery" if device.kind == DeviceKind.BATTERY else device.id
     rows = db.execute(
         "SELECT s.ts, s.action, s.value FROM plan_steps s JOIN plans p ON p.id = s.plan_id"
-        " WHERE s.device = 'battery' AND s.ts = (SELECT MIN(ts) FROM plan_steps WHERE plan_id = p.id)"
+        " WHERE s.device = ? AND s.ts = (SELECT MIN(ts) FROM plan_steps WHERE plan_id = p.id)"
         " AND p.computed_at >= ? ORDER BY s.ts",
-        (since,),
+        (name, since),
     ).fetchall()
     return [dict(r) for r in rows]

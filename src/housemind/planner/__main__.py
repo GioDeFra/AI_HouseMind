@@ -1,12 +1,14 @@
 """Start the planner service: python -m housemind.planner"""
 
 from housemind.common.events import (
+    CYCLE_REQUESTED,
     DEVICES_UPDATED,
     FORECASTS_UPDATED,
     PRESENCE_UPDATED,
     RULES_CHANGED,
     SERIES_UPDATED,
     WEATHER_UPDATED,
+    CycleRequested,
     DevicesUpdated,
     ForecastsUpdated,
     PresenceUpdated,
@@ -30,6 +32,7 @@ def main():
     service.on(SERIES_UPDATED, SeriesUpdated, planner.on_series)
     service.on(WEATHER_UPDATED, WeatherUpdated, planner.on_weather)
     service.on(PRESENCE_UPDATED, PresenceUpdated, planner.on_presence)
+    service.on(CYCLE_REQUESTED, CycleRequested, planner.on_request)
     service.serve_api(PlannerApi(service.settings, service.config, planner).build(service.settings.api_key()))
     service.run()
 
