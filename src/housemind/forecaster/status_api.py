@@ -31,6 +31,7 @@ class StatusApi:
     def build(self, key):
         api = Api(key)
         api.route("GET", "/status", self.status)
+        api.route("GET", "/forecasts", self.forecasts)
         return api
 
     def quantity(self, db, quantity):
@@ -74,6 +75,24 @@ class StatusApi:
                 }
         pcs = [dict(r) for r in db.execute("SELECT name, created_at, last_seen_at FROM trainer_tokens ORDER BY name")]
         return {"due": due(db), "waiting_for_pc": bool(waiting_for_pc(db, self.clock())), "pcs": pcs, "last": last}
+
+    def forecasts(self, request):
+        """The latest 24-hour forecast of each quantity the planner gets, with its P10-P90 band (HOUSE-111)."""
+        db = self.db()
+        try:
+            found = {}
+            for quantity in self.quantities:
+                source = active_source(db, quantity)
+                rows = db.execute(
+                    "SELECT valid_at, p10, p50, p90 FROM forecasts WHERE quantity = ? AND horizon = '24h' AND source = ?"
+                    " AND issued_at = (SELECT MAX(issued_at) FROM forecasts WHERE quantity = ? AND horizon = '24h'"
+                    " AND source = ?) ORDER BY valid_at",
+                    (quantity, source, quantity, source),
+                ).fetchall()
+                found[quantity] = {"source": source, "steps": [dict(r) for r in rows]}
+            return {"forecasts": found}
+        finally:
+            db.close()
 
     def status(self, request):
         db = self.db()

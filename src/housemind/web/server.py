@@ -32,7 +32,11 @@ STATIC = {
     "admin.html": "text/html; charset=utf-8",
     "admin.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
+    "dashboard.html": "text/html; charset=utf-8",
+    "dashboard.js": "text/javascript; charset=utf-8",
 }
+# what every user of Home Assistant may ask, not only the administrators: the dashboard of the home (HOUSE-111)
+FAMILY = {"/api/me", "/api/dashboard"}
 
 
 def static(name):
@@ -67,6 +71,7 @@ class Web(Api):
         self.route("GET", "/api/presence/sources", lambda r: self.client("connector").get("/presence/sources"))
         self.route("POST", "/api/presence/preview", self.presence_preview)
         self.route("GET", "/api/control", self.control)
+        self.route("GET", "/api/dashboard", self.dashboard)
         self.route("PUT", "/api/modes/{device}", self.change_mode)
         self.route("POST", "/api/modes/advice", self.all_to_advice)
         self.route("POST", "/api/training/{quantity}", self.training_decision)
@@ -105,7 +110,7 @@ class Web(Api):
         changes = request.headers.get("content-length", "0") != "0"
         if changes and not request.headers.get("content-type", "").startswith(("application/json", "text/csv")):
             raise ApiError(415, "only JSON or CSV bodies")
-        if request.path.startswith("/api/") and request.path != "/api/me" and not request.user["is_admin"]:
+        if request.path.startswith("/api/") and request.path not in FAMILY and not request.user["is_admin"]:
             raise ApiError(403, "solo gli amministratori di Home Assistant")
 
     def me(self, request):
@@ -307,6 +312,14 @@ class Web(Api):
             "annotations": self.part("connector", "/annotations"),
             "imports": self.part("connector", "/imports"),
             "llm": self.part("assistant", "/spend"),
+        }
+
+    def dashboard(self, request):
+        """The home and its plan (HOUSE-111); a service that does not answer leaves only its part empty."""
+        return {
+            "plan": self.part("planner", "/dashboard"),
+            "forecasts": self.part("forecaster", "/forecasts"),
+            "today": self.part("connector", "/today"),
         }
 
     def change_mode(self, request):

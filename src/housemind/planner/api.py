@@ -7,9 +7,11 @@ again on its own thread. Modes are only rows of the planner's database and chang
 
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from housemind.common.api import Api
 from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS
+from housemind.planner.dashboard import view
 from housemind.planner.job import stored_comfort_level, stored_rules
 from housemind.planner.modes import all_to_advice, missing_for_automatic, modes, set_mode, would_have_sent
 
@@ -37,6 +39,7 @@ class PlannerApi:
         api.route("GET", "/modes", self.modes)
         api.route("PUT", "/modes/{device}", self.change_mode)
         api.route("POST", "/modes/advice", self.advice_all)
+        api.route("GET", "/dashboard", self.dashboard)
         return api
 
     def rules(self, request):
@@ -91,6 +94,16 @@ class PlannerApi:
             # measured or estimated, and the age of the last reading, for the battery and the tank (HOUSE-108)
             "state": getattr(self.planner, "state_source", {}),
         }
+
+    def dashboard(self, request):
+        """The plan, the advice, the saving of the day and of the month, the comfort (HOUSE-111)."""
+        db = self.db()
+        try:
+            plan = getattr(self.planner, "last_plan", None)
+            comfort = getattr(self.planner, "last_comfort", None)
+            return view(db, plan, comfort, self.clock(), ZoneInfo(self.config.home.timezone))
+        finally:
+            db.close()
 
     def change_mode(self, request):
         body = request.body or {}

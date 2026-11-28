@@ -121,7 +121,7 @@ def test_four_sensors_are_written_in_home_assistant():
             fallback=False,
         ),
     )
-    assert m.publish(NOW, NOW - timedelta(minutes=4)) == 4
+    assert m.publish(NOW, NOW - timedelta(minutes=4)) == 5  # the four, and the forecast of the dashboard
     states = {url.rsplit("/", 1)[1]: body for url, _, body in ha.calls}
     assert states["sensor.housemind_status"]["state"] == "ok"
     assert states["sensor.housemind_data_age"]["state"] == 4

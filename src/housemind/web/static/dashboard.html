@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HouseMind · la casa oggi</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>HouseMind · la casa oggi</h1>
+  <nav><a href="./">Configurazione</a><a href="admin.html">Controllo</a><button id="refresh" type="button">Aggiorna</button></nav>
+</header>
+<main>
+  <p id="message" hidden></p>
+  <section class="card">
+    <h2>Risparmio</h2>
+    <div id="savings" class="grid"></div>
+  </section>
+  <section class="card">
+    <h2>Consigli</h2>
+    <ul id="advice"></ul>
+  </section>
+  <section class="card">
+    <h2>Consumo e produzione, ultime 24 ore</h2>
+    <div id="today"></div>
+  </section>
+  <section class="card">
+    <h2>Previsioni, prossime 24 ore</h2>
+    <p class="hint">La linea è la previsione mediana; l'area chiara va dal 10° al 90° percentile.</p>
+    <div id="forecasts"></div>
+  </section>
+  <section class="card">
+    <h2>Piano dei dispositivi</h2>
+    <div id="plan"></div>
+  </section>
+  <section class="card">
+    <h2>Comfort</h2>
+    <div id="comfort"></div>
+  </section>
+</main>
+<script src="dashboard.js"></script>
+</body>
+</html>

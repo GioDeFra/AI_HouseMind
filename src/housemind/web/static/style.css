@@ -66,3 +66,19 @@ p.error { color: var(--error); }
 @media (max-width: 700px) {
   .sensors { grid-template-columns: 1fr; }
 }
+
+/* dashboard (HOUSE-111) */
+.chart { width: 100%; max-width: 680px; height: auto; }
+.chart .band { fill: #2b6cb0; opacity: 0.15; }
+.chart .line { fill: none; stroke-width: 2; }
+.chart .line-0 { stroke: #2b6cb0; }
+.chart .line-1 { stroke: #d69e2e; }
+.chart .line-2 { stroke: #38a169; }
+.chart .line-3 { stroke: #c53030; }
+.chart .line-4 { stroke: #805ad5; }
+.chart .axis { font-size: 11px; fill: #555; }
+.legend.line-0 { color: #2b6cb0; }
+.legend.line-1 { color: #d69e2e; }
+.legend.line-2 { color: #38a169; }
+.legend.line-3 { color: #c53030; }
+.legend.line-4 { color: #805ad5; }
