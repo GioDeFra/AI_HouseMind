@@ -103,7 +103,7 @@ def test_the_setup_page_writes_a_dated_change_for_the_quantity_touched(tmp_path)
 
 def test_the_connector_keeps_changes_and_sends_the_periods_once(tmp_path):
     config = load_config(EXAMPLE)
-    old = open_store(tmp_path / "old.sqlite", CONNECTOR[:-1])
+    old = open_store(tmp_path / "old.sqlite", CONNECTOR[:-2])
     with old:  # an annotation written before the change kind existed
         old.execute(
             "INSERT INTO annotations (kind, start, end, note, created_at) VALUES ('away', ?, ?, 'old', ?)",

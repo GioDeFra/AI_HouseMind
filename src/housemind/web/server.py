@@ -149,7 +149,8 @@ class Web(Api):
 
     def note_changes(self, changes, answer):
         """A dated "change in the home" for each quantity the new file touches (D-61), unless the new sensors
-        only continue the old ones."""
+        only continue the old ones; a switch of the heat pump between forecast and managed also marks the mode it
+        starts (D-67)."""
         when = datetime.fromisoformat(answer["date"]) if answer.get("date") else self.now()
         if when.tzinfo is None:
             raise ValueError("the date of the change needs its time zone")
@@ -168,6 +169,17 @@ class Web(Api):
                 },
             )
             noted.append(change["quantity"])
+            if change.get("mode"):  # the heat pump switched between forecast and managed (D-67)
+                self.client("connector").post(
+                    "/annotations",
+                    {
+                        "kind": "mode",
+                        "quantity": "heat_pump",
+                        "start": when.isoformat(),
+                        "end": (when + timedelta(hours=1)).isoformat(),
+                        "note": change["mode"],
+                    },
+                )
         return noted
 
     # devices and past readings (HOUSE-87) -------------------------------------------------------------------

@@ -72,16 +72,26 @@ def store_periods(db, event):
     return new
 
 
-def exceptional(db):
-    """[(start, end)] of the periods left out of training."""
-    rows = db.execute("SELECT start, end FROM periods WHERE kind = 'exceptional'").fetchall()
+def exceptional(db, quantity=None):
+    """[(start, end)] of the periods left out of training; for the heat pump also the periods it was managed by
+    the plan, so its reference model never learns the plan's choices (D-67)."""
+    kinds = ("exceptional", "managed") if quantity == "heat_pump" else ("exceptional",)
+    rows = db.execute(
+        f"SELECT start, end FROM periods WHERE kind IN ({','.join('?' * len(kinds))})",  # noqa: S608 - placeholders only
+        kinds,
+    ).fetchall()
     return [(datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"])) for r in rows]
 
 
 def since_change(db, quantity):
-    """Start of the latest change in the home that touched ``quantity``, or None."""
+    """Start of the latest change in the home that touched ``quantity``, or None.
+
+    A switch of the heat pump between forecast and managed puts it back on the baseline rule like any change,
+    but does not cut its history: the days before it are the unmanaged ones its reference model learns from."""
     row = db.execute(
-        "SELECT MAX(start) FROM periods WHERE kind = 'change' AND quantity = ?",
+        "SELECT MAX(start) FROM periods WHERE kind = 'change' AND quantity = ?"
+        " AND start NOT IN (SELECT start FROM periods WHERE kind = 'managed')"
+        " AND start NOT IN (SELECT end FROM periods WHERE kind = 'managed')",
         (KIND_OF_CHANGE.get(quantity, quantity),),
     ).fetchone()
     return datetime.fromisoformat(row[0]) if row[0] else None

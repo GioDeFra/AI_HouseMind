@@ -113,4 +113,23 @@ MIGRATIONS = [
     ALTER TABLE annotations_new RENAME TO annotations;
     CREATE INDEX annotations_by_time ON annotations (start, end);
     """,
+    # The heat pump forecast or managed (HOUSE-103, D-67): each switch is marked with the mode it starts, so the
+    # forecaster can leave the managed periods out of the heat pump's reference model.
+    """
+    CREATE TABLE annotations_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('fault', 'away', 'exceptional', 'change', 'mode')),
+        sensor TEXT,
+        start TEXT NOT NULL,
+        end TEXT NOT NULL CHECK (end > start),
+        note TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user', 'assistant', 'system')),
+        created_at TEXT NOT NULL,
+        quantity TEXT
+    );
+    INSERT INTO annotations_new SELECT * FROM annotations;
+    DROP TABLE annotations;
+    ALTER TABLE annotations_new RENAME TO annotations;
+    CREATE INDEX annotations_by_time ON annotations (start, end);
+    """,
 ]

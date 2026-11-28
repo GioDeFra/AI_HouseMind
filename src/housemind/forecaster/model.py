@@ -596,7 +596,7 @@ def home_inputs(db, quantity, home, start, end, horizon="24h", extra=None):
     series |= {role: observations(db, role, step) for role in home.indoor}
     series |= extra or {}
     leads = 24 * HORIZONS[horizon]
-    return build_inputs(home, series, weather_table(db), start, end, step, leads, exceptional(db))
+    return build_inputs(home, series, weather_table(db), start, end, step, leads, exceptional(db, quantity))
 
 
 def training_data(db, quantity, home, now, horizon="24h", since=None):

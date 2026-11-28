@@ -257,6 +257,10 @@ class Planner:
                 values[f"heat:{device_id}"] = planned["heat"][3]
             elif planned["kind"] == "humidity":
                 values[f"on:{device_id}"] = bool(planned["on"][0])
+            elif planned["kind"] == "heat_pump":
+                running, before = bool(planned["running"][0]), int(known.state.get(f"on_hours:{device_id}", 0))
+                values[f"held:{device_id}"] = planned["hourly_kw"][0]
+                values[f"on_hours:{device_id}"] = before + 1 if running and before else int(running)
         self.keep_state(db, values)
 
     def store(self, db, plan, reason="hourly"):

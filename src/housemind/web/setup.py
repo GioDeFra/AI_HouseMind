@@ -184,6 +184,10 @@ def built_from(home):
     }
 
 
+def heat_pump_modes(home):
+    return {d.get("id"): d.get("mode") or "forecast" for d in home.get("devices") or [] if d.get("kind") == "heat_pump"}
+
+
 def touched(old, new):
     """The changes in the home a new home file makes, one per quantity it touches (D-61).
 
@@ -193,6 +197,8 @@ def touched(old, new):
         return []
     before, after = built_from(old), built_from(new)
     found = []
+    was, now = heat_pump_modes(old), heat_pump_modes(new)
+    switched = {device: mode for device, mode in now.items() if device in was and was[device] != mode}
     for quantity, now in after.items():
         was = before[quantity]
         added, removed = now["sensors"] - was["sensors"], was["sensors"] - now["sensors"]
@@ -204,6 +210,15 @@ def touched(old, new):
         reasons += [f"dispositivo tolto {d}" for d, _ in sorted(old_devices)]
         replaced = len(added) == len(removed) > 0 and not new_devices and not old_devices
         found.append({"quantity": quantity, "reasons": reasons, "replaced": replaced})
+    for device, mode in sorted(switched.items()):  # a switch of the heat pump touches only the heat pump (D-67)
+        reason = f"{device} {'gestita da HouseMind' if mode == 'managed' else 'prevista, con il suo termostato'}"
+        change = next((c for c in found if c["quantity"] == "heat_pump"), None)
+        if change is None:
+            change = {"quantity": "heat_pump", "reasons": [], "replaced": False}
+            found.append(change)
+        change["reasons"].append(reason)
+        change["replaced"] = False
+        change["mode"] = mode
     return found
 
 
