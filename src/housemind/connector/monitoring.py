@@ -14,6 +14,8 @@ import logging
 from datetime import datetime, timedelta
 from urllib.request import Request, urlopen
 
+from housemind.common.api import ApiError, Client
+
 log = logging.getLogger(__name__)
 SERVICES = ("connector", "forecaster", "planner", "assistant", "web")
 SILENT_AFTER = timedelta(minutes=3)  # services report every minute
@@ -47,6 +49,8 @@ class Monitor:
         self.plan = None
         self.problems = set()
         self.forecasts = {}
+        url = settings.api_urls.get("assistant")
+        self.assistant = Client(url, settings.api_key(), timeout_s=10) if url else None
 
     # events --------------------------------------------------------------------------------------------
     def on_health(self, service, event):
@@ -61,8 +65,15 @@ class Monitor:
         self.plan = event
 
     def on_notification(self, service, event):
-        """Deliver a notification of the planner or the forecaster to the family's phones."""
-        self.notify(event.title, event.message)
+        """Deliver a notification of the planner or the forecaster to the family's phones; one the rules decided
+        is reworded by the assistant when it can (D-72), else sent as the rules wrote it."""
+        message = event.message
+        if event.facts is not None and self.assistant is not None:
+            try:
+                message = self.assistant.post("/write", {"template": event.message, "facts": event.facts})["text"]
+            except (ApiError, KeyError, TypeError):
+                log.info("the assistant did not reword a notification: sent as written")
+        self.notify(event.title, message)
 
     # checks --------------------------------------------------------------------------------------------
     def current_problems(self, now, newest_reading):

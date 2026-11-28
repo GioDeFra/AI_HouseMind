@@ -28,13 +28,13 @@ from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
 from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
+from housemind.planner.notify import THRESHOLD_EUR, quiet, to_send, triggers
 from housemind.planner.state import start_state
 from housemind.planner.tariff import buy_price
 
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
-NOTIFY_FROM_EUR = 0.30  # below this a day's plan is not worth a message
-NOTIFY_PER_DAY = 3  # RF-16
+NOTIFY_FROM_EUR = THRESHOLD_EUR  # an action worth a message (D-72)
 MIN_KW = 0.05
 KEEP = timedelta(days=8)  # readings kept: a week back for the usual power of each device, and the day under way
 READ = ("indoor_temperature", "indoor_humidity", "heat_pump", "device")
@@ -320,20 +320,18 @@ class Planner:
                 "UPDATE requests SET status = 'planned' WHERE status = 'open' AND device = ?",
                 [(device,) for device in plan.devices],
             )
-        if advice and plan.saving_eur >= NOTIFY_FROM_EUR and self.sent_today(service.db) < NOTIFY_PER_DAY:
-            text = " ".join(a.text for a in advice) + f" Risparmio stimato {plan.saving_eur:.2f} €."
-            with service.db:
-                service.db.execute("UPDATE advice SET notified_to = 'family' WHERE plan_id = ?", (plan_id,))
-            service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=text))
+        now = self.clock()
+        found = triggers(known, plan, advice, tz, NOTIFY_FROM_EUR)
+        for trigger in to_send(service.db, found, now, quiet(known, now, tz)):  # D-72
+            if trigger.kind == "action":
+                with service.db:
+                    service.db.execute("UPDATE advice SET notified_to = 'family' WHERE plan_id = ?", (plan_id,))
+            notification = Notification(
+                source=service.name, title="HouseMind", message=trigger.template, kind=trigger.kind, facts=trigger.facts
+            )
+            service.bus.publish(NOTIFICATIONS_SEND, notification)
             metrics.NOTIFICATIONS.labels(service.name).inc()
         return plan
-
-    def sent_today(self, db):
-        """Plans whose advice reached the family since midnight UTC of today."""
-        since = utc_text(floor(self.clock(), timedelta(days=1)))
-        return db.execute(
-            "SELECT COUNT(DISTINCT plan_id) FROM advice WHERE notified_to IS NOT NULL AND created_at >= ?", (since,)
-        ).fetchone()[0]
 
     def advance(self, db, known, plan):
         """The state after the first hour of the plan: where the next plan starts from."""
