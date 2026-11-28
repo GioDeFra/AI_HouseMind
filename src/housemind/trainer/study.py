@@ -83,6 +83,8 @@ SEARCHED = ["max_depth", "learning_rate", "subsample", "colsample_bytree", "min_
 def data_hash(payload):
     """Fingerprint of the data a study saw: the same data give the same hash, on any machine."""
     data = {k: payload.get(k) for k in ("quantity", "horizon", "observations", "weather", "extra", "excluded")}
+    if payload.get("presence") is not None:  # only homes with a source of home empty hash it (HOUSE-104)
+        data["presence"] = payload["presence"]
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -95,8 +97,13 @@ def unpack(payload):
     """The home's data from the server, as the forecaster's own code reads them."""
     horizon = payload.get("horizon", "24h")
     step = timedelta(hours=1) / HORIZONS[horizon]
+    presence = payload.get("presence")
     home = Home(
-        ZoneInfo(payload["timezone"]), payload.get("latitude"), payload.get("longitude"), payload.get("holidays")
+        ZoneInfo(payload["timezone"]),
+        payload.get("latitude"),
+        payload.get("longitude"),
+        payload.get("holidays"),
+        presence=presence is not None,
     )
     now = datetime.fromisoformat(payload["now"])
     obs = {datetime.fromisoformat(t): kw for t, kw in payload["observations"]}
@@ -118,6 +125,7 @@ def unpack(payload):
         step,
         24 * HORIZONS[horizon],
         excluded,
+        [(datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in presence or []],
     )
     change = payload.get("since_change")
     return inputs, home, now, datetime.fromisoformat(change) if change else None

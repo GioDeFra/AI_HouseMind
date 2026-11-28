@@ -15,6 +15,7 @@ import json
 import logging
 import sqlite3
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -22,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 from housemind.common import metrics
 from housemind.common.times import utc_text
 from housemind.common.times import utc_text as text
-from housemind.forecaster.data import Home, exceptional, since_change
+from housemind.forecaster.data import Home, exceptional, presence_declared, presence_periods, since_change
 from housemind.forecaster.model import clean_params
 from housemind.forecaster.pairing import known_token, pair
 from housemind.forecaster.studies import accept, due
@@ -97,7 +98,7 @@ def handler_for(db_path, home, clock, model_dir=None):
 
         def study(self, db, body):
             try:
-                model_id = accept(db, body, home, model_dir, clock())
+                model_id = accept(db, body, replace(home, presence=presence_declared(db)), model_dir, clock())
             except (KeyError, TypeError, ValueError) as e:
                 log.warning("a study was refused: %s", e)
                 return self.reply(400, {"error": str(e)})
@@ -175,6 +176,10 @@ def handler_for(db_path, home, clock, model_dir=None):
                         "extra": {role: series(db, role, horizon) for role in home.indoor},
                         "since_change": text(changed) if (changed := since_change(db, quantity)) else None,
                         "excluded": [[text(a), text(b)] for a, b in exceptional(db, quantity)],
+                        # the periods the home was empty, when the people chose a source of it (HOUSE-104)
+                        "presence": [[text(a), text(b)] for a, b in presence_periods(db)]
+                        if presence_declared(db)
+                        else None,
                     },
                 )
             finally:

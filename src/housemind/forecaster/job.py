@@ -39,8 +39,10 @@ from housemind.forecaster.data import (
     Home,
     has_data,
     observations,
+    presence_declared,
     since_change,
     store_periods,
+    store_presence,
     store_series,
     store_weather,
 )
@@ -91,6 +93,11 @@ def on_weather(service, event):
     store_weather(service.db, event)
 
 
+def on_presence(service, event):
+    """Home empty now and before (HOUSE-104): the alarm features of the notebooks read it in real time."""
+    store_presence(service.db, event)
+
+
 def on_periods(service, event):
     """Exceptional periods and changes in the home (D-61): a new change puts its quantity on the baseline rule."""
     for quantity, since in store_periods(service.db, event):
@@ -117,7 +124,7 @@ class Forecaster:
 
     def __call__(self, service):
         now = self.clock()
-        home = Home.of(service.config)
+        home = Home.of(service.config, presence=presence_declared(service.db))
         today, issue = floor(now, DAY), floor(now, HOUR)
         for quantity in self.quantities(service.config):
             if not has_data(service.db, quantity):
@@ -297,7 +304,8 @@ class Forecaster:
         )
         if not decided or not event.approve or event.kind == "change":
             return
-        self.retrain(service, event.quantity, Home.of(service.config), now, "approved by the admin")
+        home = Home.of(service.config, presence=presence_declared(service.db))
+        self.retrain(service, event.quantity, home, now, "approved by the admin")
         row = training_request(service.db, event.quantity, ["approved"])
         with service.db:
             service.db.execute("UPDATE training_requests SET status = 'done' WHERE id = ?", (row["id"],))

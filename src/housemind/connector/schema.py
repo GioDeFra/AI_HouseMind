@@ -132,4 +132,19 @@ MIGRATIONS = [
     ALTER TABLE annotations_new RENAME TO annotations;
     CREATE INDEX annotations_by_time ON annotations (start, end);
     """,
+    # Home empty and night in real time (HOUSE-104, D-41): the sources chosen with the rules and every change of
+    # what they say, kept a year for the alarm features.
+    """
+    CREATE TABLE presence_choice (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        choice TEXT NOT NULL
+    );
+    CREATE TABLE presence_log (
+        at TEXT PRIMARY KEY,
+        away INTEGER NOT NULL,
+        night INTEGER NOT NULL,
+        away_by TEXT,
+        night_by TEXT
+    );
+    """,
 ]

@@ -186,4 +186,15 @@ MIGRATIONS = [
     DROP TABLE periods;
     ALTER TABLE periods_new RENAME TO periods;
     """,
+    # Home empty (HOUSE-104, D-41): the periods the chosen source said so, for the alarm features of the notebooks.
+    """
+    CREATE TABLE presence (
+        start TEXT NOT NULL,
+        end TEXT NOT NULL
+    );
+    CREATE TABLE presence_source (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        declared INTEGER NOT NULL
+    );
+    """,
 ]
