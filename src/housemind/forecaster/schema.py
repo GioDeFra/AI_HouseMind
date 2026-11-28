@@ -197,4 +197,14 @@ MIGRATIONS = [
         declared INTEGER NOT NULL
     );
     """,
+    # Questions to the administrator the data raise (HOUSE-115): is there an electric car (D-44)?
+    """
+    CREATE TABLE questions (
+        kind TEXT PRIMARY KEY,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'yes', 'no', 'done')),
+        created_at TEXT NOT NULL,
+        answered_at TEXT,
+        details TEXT NOT NULL
+    );
+    """,
 ]

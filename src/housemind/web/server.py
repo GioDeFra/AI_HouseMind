@@ -82,6 +82,11 @@ class Web(Api):
         self.route("POST", "/api/modes/advice", self.all_to_advice)
         self.route("POST", "/api/training/{quantity}", self.training_decision)
         self.route(
+            "POST",
+            "/api/questions/{kind}",
+            lambda r: self.client("forecaster").post(f"/questions/{r.params['kind']}", r.body),
+        )
+        self.route(
             "POST", "/api/annotations/effect", lambda r: self.client("connector").post("/annotations/effect", r.body)
         )
         self.route("POST", "/api/annotations", lambda r: self.client("connector").post("/annotations", r.body))
@@ -138,7 +143,26 @@ class Web(Api):
             "example_tariff": setup.EXAMPLE_TARIFF,
             "kinds": kinds,
             "ha": ha,
+            "proposed": self.proposed_devices(),
         }
+
+    def proposed_devices(self):
+        """Devices the administrator said yes to (HOUSE-115): the car, with the power its charging showed."""
+        found = self.part("forecaster", "/questions")
+        proposed = []
+        for question in found.get("questions", []) if isinstance(found, dict) else []:
+            if question["kind"] == "ev" and question["status"] == "yes":
+                details = question["details"]
+                proposed.append(
+                    {
+                        "id": "auto_elettrica",
+                        "kind": "ev_charger",
+                        "max_kw": min(max(details.get("kw", 3.7), 1.4), 22.0),
+                        "capacity_kwh": 50.0,  # a typical car, to correct: the charging seen tells the power only
+                        "unconfirmed": True,
+                    }
+                )
+        return proposed
 
     def check(self, request):
         return setup.check(request.body or {}, setup.current(self.settings.house_config))
@@ -314,6 +338,7 @@ class Web(Api):
             "services": services,
             "modes": self.part("planner", "/modes"),
             "forecasts": self.part("forecaster", "/status"),
+            "questions": self.part("forecaster", "/questions"),
             "quality": self.part("connector", "/quality"),
             "annotations": self.part("connector", "/annotations"),
             "imports": self.part("connector", "/imports"),

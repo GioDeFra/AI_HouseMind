@@ -349,6 +349,10 @@ async function start() {
       HM.state.tariff = view.example_tariff;
       HM.state.boxes = { ...Object.fromEntries(Object.keys(BOX_LABELS).map((b) => [b, []])), ...(HM.ha.boxes || {}) };
     }
+    // a device the administrator confirmed from a question of the data, such as the car (HOUSE-115)
+    for (const device of view.proposed || []) {
+      if (!HM.state.devices.some((d) => d.kind === device.kind)) HM.state.devices.push(device);
+    }
     HM.current = 0;
     showStep();
   } catch (e) {
