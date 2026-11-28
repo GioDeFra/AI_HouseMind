@@ -33,10 +33,10 @@ from housemind.common.presence import check_presence
 from housemind.common.rules import base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
-from housemind.planner.commands import REPEAT_AFTER, command_for
+from housemind.planner.commands import REPEAT_AFTER, command_for, problems
 from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
-from housemind.planner.modes import modes
+from housemind.planner.modes import modes, pause, set_mode
 from housemind.planner.rule_savings import keep_inputs
 from housemind.planner.notify import THRESHOLD_EUR, quiet, to_send, triggers
 from housemind.planner.state import start_state
@@ -49,6 +49,7 @@ MIN_KW = 0.05
 KEEP = timedelta(days=8)  # readings kept: a week back for the usual power of each device, and the day under way
 READ = ("indoor_temperature", "indoor_humidity", "heat_pump", "device")
 STARTED_KW = 0.05  # a cycle has started when its own power rises above this
+BREAKER_AFTER = 3  # commands in a row not followed: the device goes back to advice (HOUSE-119)
 
 
 def battery_of(config):
@@ -359,7 +360,7 @@ class Planner:
             command = command_for(device, plan, model)
             if command is None or self.repeated(service.db, device_id, command, now):
                 continue
-            refused = []
+            refused = problems(device, command, plan, known.rules, model)
             call = {k: command[k] for k in ("domain", "service", "data", "expect")}
             with service.db:
                 command_id = service.db.execute(
@@ -400,13 +401,42 @@ class Planner:
         return json.loads(last["call"] or "{}") == json.loads(json.dumps(call))
 
     def on_result(self, service, event):
-        """What the connector read back: sent, failed, confirmed or not followed, kept with the command."""
+        """What the connector read back (HOUSE-119): a change made by hand pauses the device, repeated failures
+        bring it back to advice and the administrator is told."""
         now = self.clock()
         with service.db:
             service.db.execute(
                 "UPDATE commands SET result = ?, detail = COALESCE(?, detail), confirmed_at = ? WHERE id = ?",
                 (event.result, event.detail, utc_text(now), event.command_id),
             )
+        if event.result == "overridden":
+            hours = getattr(getattr(service, "settings", None), "override_pause_h", 4.0)
+            if pause(service.db, event.device, now + timedelta(hours=hours), now, "cambio a mano"):
+                log.info("%s changed by hand: automatic mode paused for %g hours", event.device, hours)
+            return
+        if event.result not in ("failed", "not_followed"):
+            return
+        last = [
+            r["result"]
+            for r in service.db.execute(
+                "SELECT result FROM commands WHERE device = ? AND result NOT IN ('pending', 'refused', 'sent', 'replaced')"
+                " ORDER BY id DESC LIMIT ?",
+                (event.device, BREAKER_AFTER),
+            )
+        ]
+        if len(last) == BREAKER_AFTER and all(r in ("failed", "not_followed") for r in last):
+            set_mode(service.db, service.config, event.device, "advice", "interruttore di sicurezza", False, now)
+            message = (
+                f"{event.device} non ha seguito gli ultimi {BREAKER_AFTER} comandi ({event.detail or event.result}): "
+                "torna in consigli. Controlla il dispositivo e la sua entità in Home Assistant, poi riprova dalla "
+                "pagina di controllo."
+            )
+            service.bus.publish(
+                NOTIFICATIONS_SEND,
+                Notification(source=service.name, title="HouseMind: automatico sospeso", message=message),
+            )
+            metrics.NOTIFICATIONS.labels(service.name).inc()
+            log.warning("%s back to advice after %d failed commands", event.device, BREAKER_AFTER)
 
     def advance(self, db, known, plan):
         """The state after the first hour of the plan: where the next plan starts from."""

@@ -37,6 +37,7 @@ class Settings:
     web_port: int = 0
     ingress_proxy: str = "172.30.32.2"
     web_dev_admin: bool = False
+    override_pause_h: float = 4.0  # a change made by hand pauses automatic mode on that device this long (HOUSE-119)
 
     @classmethod
     def from_env(cls, env=None):
@@ -66,6 +67,7 @@ class Settings:
             ingress_proxy=env.get("INGRESS_PROXY", "172.30.32.2"),
             # development only: a browser on the PC counts as an administrator, without Ingress
             web_dev_admin=env.get("WEB_DEV_ADMIN", "") == "1",
+            override_pause_h=float(env.get("OVERRIDE_PAUSE_H", "4")),
         )
 
     def mqtt_password(self, service):
