@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from housemind.common.config import DeviceKind
+from housemind.common.presence import asleep
 from housemind.planner import optimizer as opt
 from housemind.planner.battery import EFFICIENCY, RESERVE, plan_battery
 from housemind.planner.device_models import BACKUP_BELOW_C, WARM_C, hour_terms, hp_effect, occupancy_terms, w_from
@@ -31,6 +32,9 @@ HOUR = timedelta(hours=1)
 SHORT = 8  # steps taken from the 2-hour forecasts
 THERMOSTAT_DEADBAND_C = 1.5  # the water heater's own thermostat switches on this far below its setpoint
 HUMIDITY_LOW, HUMIDITY_HIGH, HUMIDITY_LIMIT = 45.0, 55.0, 60.0  # % relative humidity (flexible/01)
+AWAY_HUMIDITY = 3.0  # the top of the humidity band rises this much with the home empty (58 % in flexible/01)
+AWAY_WIDEN_C = 1.5  # the comfort band widens this much with the home empty, unless a rule says otherwise
+HOT_WATER_DAYS = 3  # days of the water heater's own power the hot water forecast needs
 TOLERANCE = 1e-4
 
 
@@ -50,6 +54,7 @@ class Known:
         default_factory=list
     )  # open "start when convenient" requests: dicts with id, device, finish_by
     state: dict = field(default_factory=dict)
+    presence: dict | None = None  # home empty and night now, the periods the home was empty, the sleep schedule
 
 
 @dataclass
@@ -139,6 +144,44 @@ def is_cooling(known):
             v[0] for t, v in known.weather.items() if known.start <= t < known.start + 24 * HOUR and v[0] is not None
         ]
     return bool(past) and float(np.mean(past)) > WARM_C
+
+
+def away_hours(known, hours):
+    """Whether the home is empty in each hour: measured for the hour under way, then as on the same hour a week
+    before (optimizer/01); never without a source of home empty (HOUSE-104)."""
+    presence = known.presence
+    if not presence or not presence.get("declared"):
+        return np.zeros(len(hours), dtype=bool)
+    empty = presence.get("empty", [])
+
+    def empty_at(t):
+        return any(a <= t < b for a, b in empty)
+
+    return np.array([presence["away"] if i == 0 else empty_at(t - timedelta(days=7)) for i, t in enumerate(hours)])
+
+
+def night_steps(known, local):
+    """Whether each step falls in the night: measured now for the first hour, then the sleep schedule (D-41)."""
+    presence = known.presence
+    if not presence:
+        return np.zeros(len(local), dtype=bool)
+    schedule = presence.get("schedule")
+    return np.array(
+        [presence["night"] if k < 4 else bool(schedule) and asleep(schedule, t) for k, t in enumerate(local)]
+    )
+
+
+def hot_water(series, times, cop, loss_per_step, fallback):
+    """Heat drawn from the tank at each step, kWh: what the water heater put back on the same step of the last
+    7 days, less the standing losses; flat at ``fallback`` with fewer than HOT_WATER_DAYS days of its power."""
+    days = [[series.get(t - timedelta(days=d)) for t in times] for d in range(1, 8)]
+    days = [day for day in days if sum(v is not None for v in day) > 0.9 * len(times)]
+    if len(days) < HOT_WATER_DAYS:
+        return np.full(len(times), fallback)
+    put_back = np.array([[cop * (v or 0.0) * STEP_H for v in day] for day in days]).mean(axis=0)
+    total = put_back.sum()
+    # the losses are spread over the day: what is left of the heat put back was drawn, at the times it was put back
+    return put_back * (max(total - loss_per_step * len(times), 0.0) / total) if total > 0 else put_back
 
 
 def ready_models(known):
@@ -232,6 +275,9 @@ def build(known):
     hours = [start - timedelta(minutes=start.minute) + i * HOUR for i in range(problem.hours)]
     sin_h, cos_h = hour_terms([t.astimezone(tz).hour for t in hours])
     t_out, sun, rh_out = weather_hours(known, hours)
+    away = away_hours(known, hours)
+    occupied = (~away).astype(float)
+    night = night_steps(known, local)
     cooling = problem.cooling
     details = {"times": times, "buy_eur": buy_eur, "sell_eur": sell_eur, "mean_buy": mean_buy, "in_plan": {}}
     details["left_alone"] = left
@@ -254,7 +300,13 @@ def build(known):
                 e_set,
                 e_set - THERMOSTAT_DEADBAND_C * heat_per_c,
                 min(max(state.get(f"heat:{device_id}", e_set), 0.0), params["e_max_kwh"]),
-                np.full(STEPS, params["drawn_kwh_per_day"] / 96),
+                hot_water(
+                    known.series.get(f"device:{device_id}", {}),
+                    times,
+                    params["cop"],
+                    params["standing_loss_kwh_per_day"] / 96,
+                    params["drawn_kwh_per_day"] / 96,
+                ),
                 ready_steps=[k for k, t in enumerate(local) if at is not None and t.hour * 60 + t.minute == at],
             )
             details["in_plan"][device_id] = "tank"
@@ -267,11 +319,11 @@ def build(known):
                 last = max(min(finish - length, STEPS - length), 0)
                 spans = [(minutes(quiet["from"]), minutes(quiet["to"]))] if quiet else []
 
-                def quiet_at(k, spans=spans):
+                def quiet_at(k, spans=spans):  # its quiet hours, and the night of the home (D-41)
                     t = local[min(k, STEPS - 1)]
-                    return any(inside(t.hour * 60 + t.minute, a, b) for a, b in spans)
+                    return night[min(k, STEPS - 1)] or any(inside(t.hour * 60 + t.minute, a, b) for a, b in spans)
 
-                options = opt.cycle_options(0, last, length, quiet=quiet_at if spans else None)
+                options = opt.cycle_options(0, last, length, quiet=quiet_at if spans or night.any() else None)
                 after = None
                 if device.after:
                     after = next((r["id"] for r in known.requests if r["device"] == device.after), None)
@@ -290,13 +342,13 @@ def build(known):
                 ]
             )
             top = rule(known.rules, "humidity_max", device_id)
-            high = top["percent"] if top else HUMIDITY_HIGH
+            high = (top["percent"] if top else HUMIDITY_HIGH) + AWAY_HUMIDITY * away
             problem.dehumidifier = opt.Dehumidifier(
                 coef,
                 np.full(problem.hours, params["on_kw"]),
                 float(w_from(rh_now, temp_now)),
                 w_from(rh_out, t_out),
-                occupancy_terms(np.ones(problem.hours), sin_h, cos_h).dot(coef[4:]),
+                occupancy_terms(occupied, sin_h, cos_h).dot(coef[4:]),
                 w_from(high, temp_ref),
                 w_from(HUMIDITY_LIMIT, temp_ref),
                 w_from(HUMIDITY_LOW, temp_ref),
@@ -315,6 +367,8 @@ def build(known):
                 details["left_alone"][device_id] = "il modello termico non conosce ancora questa stagione"
                 continue
             band = rule(known.rules, f"comfort_{season}", device_id) or {"min_c": 20.0, "max_c": 22.0}
+            widen = rule(known.rules, "away_widen", device_id)
+            wider = (widen["degrees"] if widen else AWAY_WIDEN_C) * away  # the home empty: a wider band
             min_on = rule(known.rules, "heat_pump_min_on", device_id)
             temp_now = latest(known.series["indoor_temperature"], start)
             on_hours = int(state.get(f"on_hours:{device_id}", 0))
@@ -323,9 +377,9 @@ def build(known):
                 hp_effect(coef, slopes, cooling, t_out),
                 t_out,
                 sun,
-                occupancy_terms(np.ones(problem.hours), sin_h, cos_h).dot(coef[5:]),
-                np.full(problem.hours, band["min_c"]),
-                np.full(problem.hours, band["max_c"]),
+                occupancy_terms(occupied, sin_h, cos_h).dot(coef[5:]),
+                band["min_c"] - wider,
+                band["max_c"] + wider,
                 float(temp_now),
                 params["max_kw"],
                 params["compressor_kw"],

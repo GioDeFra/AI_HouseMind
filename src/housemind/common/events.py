@@ -22,6 +22,7 @@ SERIES_UPDATED = f"{PREFIX}/series/updated"
 WEATHER_UPDATED = f"{PREFIX}/weather/updated"
 TRAINING_DECISION = f"{PREFIX}/training/decision"
 PERIODS_CHANGED = f"{PREFIX}/periods/changed"
+PRESENCE_UPDATED = f"{PREFIX}/presence/updated"
 DEVICES_UPDATED = f"{PREFIX}/devices/models"
 
 
@@ -166,6 +167,29 @@ class DevicesUpdated(Event):
     not ready stays out of the plan, on its own controller."""
 
     models: dict[str, dict]
+
+
+class Span(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    start: datetime
+    end: datetime
+
+
+class PresenceUpdated(Event):
+    """Home empty and night now, from the sources the people chose (D-41), and the periods the home was empty
+    (the latest still open ends far ahead). Published retained, on every change and every hour (HOUSE-104).
+
+    ``declared`` is false when no source of home empty is enabled: then nothing reads the alarm features."""
+
+    at: datetime
+    declared: bool
+    away: bool
+    night: bool
+    away_by: str | None = None
+    night_by: str | None = None
+    empty: list[Span] = []
+    schedule: dict | None = None  # the sleep schedule, the last source of the night
 
 
 class RulesChanged(Event):

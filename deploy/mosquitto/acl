@@ -6,6 +6,7 @@ topic write housemind/readings/ready
 topic write housemind/series/updated
 topic write housemind/weather/updated
 topic write housemind/periods/changed
+topic write housemind/presence/updated
 topic write housemind/commands/result
 topic write housemind/health/connector
 topic read housemind/commands/request
@@ -13,6 +14,7 @@ topic read housemind/notifications/send
 topic read housemind/health/+
 topic read housemind/forecasts/updated
 topic read housemind/plan/updated
+topic read housemind/rules/changed
 
 user forecaster
 topic read housemind/series/updated
@@ -20,6 +22,7 @@ topic read housemind/weather/updated
 topic read housemind/readings/ready
 topic read housemind/training/decision
 topic read housemind/periods/changed
+topic read housemind/presence/updated
 topic write housemind/forecasts/updated
 topic write housemind/devices/models
 topic write housemind/notifications/send
@@ -30,6 +33,7 @@ topic read housemind/forecasts/updated
 topic read housemind/devices/models
 topic read housemind/series/updated
 topic read housemind/weather/updated
+topic read housemind/presence/updated
 topic read housemind/rules/changed
 topic read housemind/commands/result
 topic write housemind/plan/updated

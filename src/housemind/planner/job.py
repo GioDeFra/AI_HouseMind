@@ -176,6 +176,11 @@ class Planner:
             )
             service.db.execute("DELETE FROM weather WHERE valid_at < ?", (utc_text(self.clock() - KEEP),))
 
+    def on_presence(self, service, event):
+        """Home empty and night now, from the sources the people chose (HOUSE-104): kept for the next plans."""
+        value = event.model_dump(mode="json", include={"declared", "away", "night", "empty", "schedule"})
+        self.keep_state(service.db, {"presence": value})
+
     def known(self, service, start):
         """Everything the plan reads, from the planner's own copy."""
         db = service.db
@@ -188,6 +193,11 @@ class Planner:
         }
         models = {r["device"]: json.loads(r["model"]) for r in db.execute("SELECT * FROM device_models")}
         state = {r["name"]: json.loads(r["value"]) for r in db.execute("SELECT * FROM state")}
+        presence = state.pop("presence", None)
+        if presence is not None:
+            presence["empty"] = [
+                (datetime.fromisoformat(p["start"]), datetime.fromisoformat(p["end"])) for p in presence["empty"]
+            ]
         requests = [
             {"id": r["id"], "device": r["device"], "finish_by": datetime.fromisoformat(r["finish_by"])}
             for r in db.execute("SELECT * FROM requests WHERE status IN ('open', 'planned') ORDER BY id")
@@ -203,6 +213,7 @@ class Planner:
             weather=weather,
             requests=requests,
             state=state,
+            presence=presence,
         )
 
     def keep_state(self, db, values):

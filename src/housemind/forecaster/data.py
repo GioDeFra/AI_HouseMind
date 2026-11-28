@@ -122,10 +122,12 @@ class Home:
     longitude: float | None = None
     country: str | None = None
     indoor: tuple = ()  # the indoor sensors the home declares, read by the heat pump model
+    presence: bool = False  # the home has chosen a source of "home empty" (D-41): the alarm features (HOUSE-104)
 
     @classmethod
-    def of(cls, config_or_tz):
-        """From a home configuration, or a bare time zone (a home without place and holidays)."""
+    def of(cls, config_or_tz, presence=False):
+        """From a home configuration, or a bare time zone (a home without place and holidays). ``presence`` tells
+        whether the people at home have chosen a source of home empty: it lives with the rules, not in the file."""
         if isinstance(config_or_tz, Home):
             return config_or_tz
         if isinstance(config_or_tz, str):
@@ -135,7 +137,7 @@ class Home:
             return cls(config_or_tz)
         sensors = config_or_tz.sensors
         indoor = tuple(role for role in EXTRA_SERIES if getattr(sensors, role, None) is not None)
-        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor)
+        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor, presence)
 
     def sources(self, extra=()):
         """The feature sources a forecast of this home has: the same set ``build_inputs`` produces."""
@@ -144,6 +146,8 @@ class Home:
             found.add("site")
         if known_country(self.country):
             found.add("holidays")
+        if self.presence:
+            found.add("presence")
         return found
 
 
@@ -201,8 +205,9 @@ def pick(table, name, index):
     )
 
 
-def build_inputs(home, series, weather, start, end, step, leads, excluded=None):
-    """Inputs on the grid [start, end) of ``step``: ``series`` maps a source to {start: value}.
+def build_inputs(home, series, weather, start, end, step, leads, excluded=None, presence=None):
+    """Inputs on the grid [start, end) of ``step``: ``series`` maps a source to {start: value}; ``presence`` is the
+    list of (start, end) periods the home was empty, read by the alarm features when the home has a source.
 
     The weather forecasts become, for each position, the forecast of each lead issued by then; the irradiance
     and outdoor temperature of the intervals that have ended come from the forecast issued for them, since the
@@ -246,4 +251,32 @@ def build_inputs(home, series, weather, start, end, step, leads, excluded=None):
         latitude=home.latitude,
         longitude=home.longitude,
         excluded=mask,
+        presence=presence_array(presence) if home.presence else None,
     )
+
+
+def presence_array(periods):
+    """(start, end) periods as the feature module reads them: UTC seconds, sorted."""
+    rows = sorted((int(a.timestamp()), int(b.timestamp())) for a, b in periods or [])
+    return np.array(rows, dtype=float).reshape(-1, 2)
+
+
+def store_presence(db, event):
+    """The periods the home was empty and whether the home has a source of it (HOUSE-104)."""
+    with db:
+        db.execute("DELETE FROM presence")
+        db.executemany(
+            "INSERT INTO presence (start, end) VALUES (?, ?)",
+            [(utc_text(p.start), utc_text(p.end)) for p in event.empty],
+        )
+        db.execute("INSERT OR REPLACE INTO presence_source (id, declared) VALUES (1, ?)", (int(event.declared),))
+
+
+def presence_periods(db):
+    rows = db.execute("SELECT start, end FROM presence ORDER BY start").fetchall()
+    return [(datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"])) for r in rows]
+
+
+def presence_declared(db):
+    row = db.execute("SELECT declared FROM presence_source WHERE id = 1").fetchone()
+    return bool(row and row["declared"])

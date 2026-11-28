@@ -16,7 +16,13 @@ import numpy as np
 from housemind.common.config import DeviceKind
 from housemind.common.events import DEVICES_UPDATED, DevicesUpdated
 from housemind.common.times import floor, utc_text
-from housemind.forecaster.data import device_quantity, exceptional, observations
+from housemind.forecaster.data import (
+    device_quantity,
+    exceptional,
+    observations,
+    presence_declared,
+    presence_periods,
+)
 from housemind.planner.device_models import (
     Fitted,
     fit_cycle,
@@ -64,8 +70,14 @@ def excluded_mask(db, times):
 
 
 def occupied_hours(db, times):
-    """1 where someone is at home, from the presence the planner sends (HOUSE-104); ones without it."""
-    return np.ones(len(times))
+    """1 where someone is at home, 0 where the chosen source said the home was empty (HOUSE-104); ones without
+    a source."""
+    occupied = np.ones(len(times))
+    if presence_declared(db):
+        middle = np.array([t.timestamp() for t in times]) + 1800
+        for a, b in presence_periods(db):
+            occupied[(middle >= a.timestamp()) & (middle < b.timestamp())] = 0.0
+    return occupied
 
 
 def fit_devices(db, config, now):

@@ -6,6 +6,7 @@
 4. Rebuild and send again the periods a change from the pages touched (a CSV import, D-31, D-40).
 5. Once an hour, store a new weather forecast; for the history from before the installation, ask the archive
    of past forecasts, a month at a time (D-62).
+6. Read the sources of home empty and night the people chose, and tell the planner and the forecaster (HOUSE-104).
 
 Home Assistant and the weather are independent: if one fails, the other still runs, and the error is
 reported in the service health.
@@ -32,6 +33,7 @@ from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
+from housemind.connector.presence import Presence, choice_of
 from housemind.connector.privacy import RETENTION, apply_retention
 from housemind.connector.series import consumption, device_power, heat_pump, indoor, production
 from housemind.connector.sync import sync_readings
@@ -72,11 +74,20 @@ class Connector:
         self.retention_day = None
         self.monitor = Monitor(settings)
         self.sent_periods = None
+        self.presence = Presence()
 
     def __call__(self, service):
         now = self.clock()
         errors = []
-        steps = (self.readings, self.rebuilds, self.forecast, self.past_weather, self.periods, self.retention)
+        steps = (
+            self.readings,
+            self.rebuilds,
+            self.forecast,
+            self.past_weather,
+            self.periods,
+            self.home_empty,
+            self.retention,
+        )
         for step in (*steps, self.monitoring):
             try:
                 step(service, now)
@@ -152,6 +163,13 @@ class Connector:
         event = PeriodsChanged(source=service.name, periods=[Period(**p) for p in found])
         service.bus.publish(PERIODS_CHANGED, event, retain=True)
         self.sent_periods = found
+
+    def home_empty(self, service, now):
+        """Home empty and night now, from the chosen sources (D-41); nothing without a choice or Home Assistant."""
+        if not (self.settings.ha_url and self.settings.ha_token) or choice_of(service.db) is None:
+            return
+        with self.home_assistant() as ha:
+            self.presence(service, now, ha)
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""
