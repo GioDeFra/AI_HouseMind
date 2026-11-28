@@ -84,6 +84,11 @@
       poi si può cambiare ogni valore. A ogni modifica salvata il piano si ricalcola.</p>
     <div id="profiles" class="actions"></div>
     <div id="rule-list"></div>
+    <h3>Quanto costa ogni regola</h3>
+    <p class="hint">HouseMind rifà un piano al giorno delle ultime due settimane senza ciascuna regola: la differenza
+      della bolletta, su un mese, è quanto costa tenerla (negativa: quanto fa risparmiare).</p>
+    <button id="rule-costs-run" type="button">Stima</button>
+    <div id="rule-costs"></div>
     <h3>Peso del comfort nel piano</h3>
     <p class="hint">Quanto il piano rinuncia al risparmio per restare nelle fasce di temperatura e umidità e per non far
       mancare l'acqua calda. Le fasce restano quelle delle regole.</p>
@@ -105,6 +110,19 @@
     <div id="summary"></div>
     <button id="save" type="button">Salva il file della casa</button>
     <a id="download" hidden download="home.yaml">Scarica il file della casa</a>
+    <h3>Assistente (facoltativo)</h3>
+    <p class="hint">Un LLM a scelta, con un'API compatibile con le chat completions (un fornitore o un server locale).
+      La chiave resta tra i segreti dell'add-on, non nel file della casa. Senza LLM HouseMind funziona lo stesso e
+      risponde con testi semplici.</p>
+    <div class="grid">
+      <label>Indirizzo dell'API <input id="llm-url" placeholder="https://…/v1"></label>
+      <label>Modello <input id="llm-model"></label>
+      <label>Chiave <input id="llm-key" type="password" autocomplete="off"></label>
+      <label>Prezzo per 1000 token (€) <input id="llm-price" type="number" step="0.0001" min="0"></label>
+      <label>Limite di spesa al mese (€) <input id="llm-limit" type="number" step="0.5" min="0"></label>
+    </div>
+    <p id="llm-state" class="hint"></p>
+    <button id="llm-save" type="button">Salva l'assistente</button>
   </section>
 
   <section id="step-history" class="step" hidden>
@@ -126,5 +144,6 @@
 <script src="setup.js"></script>
 <script src="devices.js"></script>
 <script src="rules.js"></script>
+<script src="llm.js"></script>
 </body>
 </html>

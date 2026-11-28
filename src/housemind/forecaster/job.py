@@ -48,6 +48,7 @@ from housemind.forecaster.data import (
     store_weather,
 )
 from housemind.forecaster.devices import refresh
+from housemind.forecaster.ev import check_ev
 from housemind.forecaster.features import HOUR
 from housemind.forecaster.model import (
     PARAMS,
@@ -197,6 +198,8 @@ class Forecaster:
                 len(service.db.execute("SELECT id FROM training_requests WHERE status = 'pending'").fetchall())
             )
             return
+        if quantity == "consumption":  # not while a sudden change waits for the administrator
+            self.ask_about_car(service, now, home)
         changed_on = undeclared_change(service.db, quantity)
         if changed_on is not None:
             self.ask_about_change(service, quantity, changed_on, now)
@@ -209,6 +212,19 @@ class Forecaster:
         reason = retraining_due(service.db, quantity, drift, now, self.sources_of(service, quantity, home))
         if reason:
             self.retrain(service, quantity, home, now, reason)
+
+    def ask_about_car(self, service, now, home):
+        """Long blocks of 3-7 kW in the consumption: the administrator is asked about a car (D-44, HOUSE-115)."""
+        found = check_ev(service.db, service.config, now, home.tz)
+        if found is None:
+            return
+        log.info("the consumption shows a car charging: the administrator is asked (%s)", found)
+        message = (
+            f"Negli ultimi 30 giorni il consumo è salito di circa {found['kw']} kW per ore di fila, in "
+            f"{found['days']} giorni: c'è un'auto elettrica che si carica in casa? Rispondi dalla pagina di controllo."
+        )
+        service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message))
+        metrics.NOTIFICATIONS.labels(service.name).inc()
 
     def retrain(self, service, quantity, home, now, reason):
         """A light training on the server, with the hyperparameters, trees, window and band of the last study."""

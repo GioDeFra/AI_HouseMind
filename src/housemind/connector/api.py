@@ -20,6 +20,7 @@ from housemind.connector.annotations import add_annotation, annotations_between,
 from housemind.connector.csv_match import propose_mapping
 from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
+from housemind.connector.series import consumption, production
 from housemind.connector.setup import SetupReads, home_assistant_view, presence_sources, state_history, users
 
 UPLOAD_FOR_S = 24 * 3600
@@ -56,6 +57,7 @@ class ConnectorApi:
         api.route("GET", "/presence/sources", self.presence_sources)
         api.route("GET", "/presence/history", self.presence_history)
         api.route("GET", "/quality", self.quality)
+        api.route("GET", "/today", self.today)
         api.route("GET", "/annotations", self.annotations)
         api.route("POST", "/annotations/effect", self.annotation_effect)
         api.route("POST", "/annotations", self.annotate)
@@ -70,6 +72,23 @@ class ConnectorApi:
         db = self.db()
         try:
             return {"sensors": quality(db, config, self.clock(), int(request.arg("days", 7)))}
+        finally:
+            db.close()
+
+    def today(self, request):
+        """Consumption and solar production of the last 24 hours, hour by hour, in kW (HOUSE-111)."""
+        config = self.configured()
+        db = self.db()
+        try:
+            until = self.clock().replace(minute=0, second=0, microsecond=0)
+            since = until - timedelta(hours=24)
+            found = {}
+            for name, build in (("consumption", consumption), ("pv", production)):
+                found[name] = [
+                    {"start": p.start, "kw": p.kw}
+                    for p in build(db, config, "1h", since.isoformat(), until.isoformat())
+                ]
+            return found
         finally:
             db.close()
 

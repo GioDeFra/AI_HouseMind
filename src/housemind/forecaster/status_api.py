@@ -10,6 +10,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 from housemind.common.api import Api
+from housemind.forecaster.ev import answer
 from housemind.forecaster.model import champion
 from housemind.forecaster.monitor import BASELINE, active_source, model_source
 from housemind.forecaster.studies import due, last_study, waiting_for_pc
@@ -31,6 +32,9 @@ class StatusApi:
     def build(self, key):
         api = Api(key)
         api.route("GET", "/status", self.status)
+        api.route("GET", "/forecasts", self.forecasts)
+        api.route("GET", "/questions", self.questions)
+        api.route("POST", "/questions/{kind}", self.answer)
         return api
 
     def quantity(self, db, quantity):
@@ -74,6 +78,41 @@ class StatusApi:
                 }
         pcs = [dict(r) for r in db.execute("SELECT name, created_at, last_seen_at FROM trainer_tokens ORDER BY name")]
         return {"due": due(db), "waiting_for_pc": bool(waiting_for_pc(db, self.clock())), "pcs": pcs, "last": last}
+
+    def questions(self, request):
+        """The questions the data raise for the administrator, and their answers (HOUSE-115)."""
+        db = self.db()
+        try:
+            rows = db.execute("SELECT * FROM questions ORDER BY created_at").fetchall()
+            return {"questions": [{**dict(r), "details": json.loads(r["details"])} for r in rows]}
+        finally:
+            db.close()
+
+    def answer(self, request):
+        db = self.db()
+        try:
+            found = answer(db, request.params["kind"], bool((request.body or {}).get("yes")), self.clock())
+            return {**found, "details": json.loads(found["details"])}
+        finally:
+            db.close()
+
+    def forecasts(self, request):
+        """The latest 24-hour forecast of each quantity the planner gets, with its P10-P90 band (HOUSE-111)."""
+        db = self.db()
+        try:
+            found = {}
+            for quantity in self.quantities:
+                source = active_source(db, quantity)
+                rows = db.execute(
+                    "SELECT valid_at, p10, p50, p90 FROM forecasts WHERE quantity = ? AND horizon = '24h' AND source = ?"
+                    " AND issued_at = (SELECT MAX(issued_at) FROM forecasts WHERE quantity = ? AND horizon = '24h'"
+                    " AND source = ?) ORDER BY valid_at",
+                    (quantity, source, quantity, source),
+                ).fetchall()
+                found[quantity] = {"source": source, "steps": [dict(r) for r in rows]}
+            return {"forecasts": found}
+        finally:
+            db.close()
 
     def status(self, request):
         db = self.db()

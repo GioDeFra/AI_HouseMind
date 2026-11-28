@@ -32,7 +32,12 @@ STATIC = {
     "admin.html": "text/html; charset=utf-8",
     "admin.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
+    "dashboard.html": "text/html; charset=utf-8",
+    "dashboard.js": "text/javascript; charset=utf-8",
+    "llm.js": "text/javascript; charset=utf-8",
 }
+# what every user of Home Assistant may ask, not only the administrators: the dashboard of the home (HOUSE-111)
+FAMILY = {"/api/me", "/api/dashboard", "/api/chat"}
 
 
 def static(name):
@@ -64,12 +69,23 @@ class Web(Api):
         self.route("GET", "/api/rules", self.rules)
         self.route("POST", "/api/rules/defaults", self.rule_defaults)
         self.route("PUT", "/api/rules", self.change_rules)
+        self.route("GET", "/api/rules/costs", lambda r: self.client("planner").get("/rules/costs"))
+        self.route("POST", "/api/rules/costs", lambda r: self.client("planner").post("/rules/costs", {}))
         self.route("GET", "/api/presence/sources", lambda r: self.client("connector").get("/presence/sources"))
         self.route("POST", "/api/presence/preview", self.presence_preview)
         self.route("GET", "/api/control", self.control)
+        self.route("GET", "/api/dashboard", self.dashboard)
+        self.route("POST", "/api/chat", lambda r: self.client("assistant").post("/chat", r.body))
+        self.route("GET", "/api/llm", lambda r: self.client("assistant").get("/llm"))
+        self.route("PUT", "/api/llm", lambda r: self.client("assistant").put("/llm", r.body))
         self.route("PUT", "/api/modes/{device}", self.change_mode)
         self.route("POST", "/api/modes/advice", self.all_to_advice)
         self.route("POST", "/api/training/{quantity}", self.training_decision)
+        self.route(
+            "POST",
+            "/api/questions/{kind}",
+            lambda r: self.client("forecaster").post(f"/questions/{r.params['kind']}", r.body),
+        )
         self.route(
             "POST", "/api/annotations/effect", lambda r: self.client("connector").post("/annotations/effect", r.body)
         )
@@ -105,7 +121,7 @@ class Web(Api):
         changes = request.headers.get("content-length", "0") != "0"
         if changes and not request.headers.get("content-type", "").startswith(("application/json", "text/csv")):
             raise ApiError(415, "only JSON or CSV bodies")
-        if request.path.startswith("/api/") and request.path != "/api/me" and not request.user["is_admin"]:
+        if request.path.startswith("/api/") and request.path not in FAMILY and not request.user["is_admin"]:
             raise ApiError(403, "solo gli amministratori di Home Assistant")
 
     def me(self, request):
@@ -127,7 +143,26 @@ class Web(Api):
             "example_tariff": setup.EXAMPLE_TARIFF,
             "kinds": kinds,
             "ha": ha,
+            "proposed": self.proposed_devices(),
         }
+
+    def proposed_devices(self):
+        """Devices the administrator said yes to (HOUSE-115): the car, with the power its charging showed."""
+        found = self.part("forecaster", "/questions")
+        proposed = []
+        for question in found.get("questions", []) if isinstance(found, dict) else []:
+            if question["kind"] == "ev" and question["status"] == "yes":
+                details = question["details"]
+                proposed.append(
+                    {
+                        "id": "auto_elettrica",
+                        "kind": "ev_charger",
+                        "max_kw": min(max(details.get("kw", 3.7), 1.4), 22.0),
+                        "capacity_kwh": 50.0,  # a typical car, to correct: the charging seen tells the power only
+                        "unconfirmed": True,
+                    }
+                )
+        return proposed
 
     def check(self, request):
         return setup.check(request.body or {}, setup.current(self.settings.house_config))
@@ -303,10 +338,19 @@ class Web(Api):
             "services": services,
             "modes": self.part("planner", "/modes"),
             "forecasts": self.part("forecaster", "/status"),
+            "questions": self.part("forecaster", "/questions"),
             "quality": self.part("connector", "/quality"),
             "annotations": self.part("connector", "/annotations"),
             "imports": self.part("connector", "/imports"),
             "llm": self.part("assistant", "/spend"),
+        }
+
+    def dashboard(self, request):
+        """The home and its plan (HOUSE-111); a service that does not answer leaves only its part empty."""
+        return {
+            "plan": self.part("planner", "/dashboard"),
+            "forecasts": self.part("forecaster", "/forecasts"),
+            "today": self.part("connector", "/today"),
         }
 
     def change_mode(self, request):

@@ -115,4 +115,33 @@ MIGRATIONS = [
     ALTER TABLE plans_new RENAME TO plans;
     PRAGMA foreign_keys = ON;
     """,
+    # The saving of every hour carried out (HOUSE-111): the first hour of each hourly plan against every device on
+    # its own controller, for the saving of the day and of the month.
+    """
+    CREATE TABLE savings (
+        hour TEXT PRIMARY KEY,
+        eur REAL NOT NULL
+    );
+    """,
+    # Proactive notifications (HOUSE-113, D-72): what went out and when, for the pause before the same one again.
+    """
+    CREATE TABLE notified (
+        key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        sent_at TEXT NOT NULL
+    );
+    """,
+    # What each rule costs (HOUSE-114, D-37): the inputs of the hourly plans of the last four weeks, to make them
+    # again with each rule relaxed, and the latest result.
+    """
+    CREATE TABLE plan_inputs (
+        plan_id INTEGER PRIMARY KEY,
+        start TEXT NOT NULL,
+        inputs TEXT NOT NULL
+    );
+    CREATE TABLE rule_costs (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        result TEXT NOT NULL
+    );
+    """,
 ]
