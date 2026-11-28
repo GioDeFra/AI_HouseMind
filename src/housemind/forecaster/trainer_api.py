@@ -173,7 +173,11 @@ def handler_for(db_path, home, clock, model_dir=None):
                         "now": utc_text(clock()),
                         "observations": observations,
                         "weather": weather,
-                        "extra": {role: series(db, role, horizon) for role in home.indoor},
+                        "extra": {
+                            **{role: series(db, role, horizon) for role in home.indoor},
+                            # every extra sensor of the home: the study decides which help (HOUSE-109)
+                            **{f"extra:{name}": series(db, f"extra:{name}", horizon) for name in home.extras},
+                        },
                         "since_change": text(changed) if (changed := since_change(db, quantity)) else None,
                         "excluded": [[text(a), text(b)] for a, b in exceptional(db, quantity)],
                         # the periods the home was empty, when the people chose a source of it (HOUSE-104)

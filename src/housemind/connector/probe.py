@@ -75,6 +75,18 @@ def candidates(states):
     found = []
     for s in states:
         attributes = s.get("attributes", {})
+        if s["entity_id"].startswith("binary_sensor."):  # on or off: an extra input of the models (HOUSE-109)
+            found.append(
+                Candidate(
+                    entity=s["entity_id"],
+                    name=attributes.get("friendly_name", s["entity_id"]),
+                    kind=Kind.ON_OFF,
+                    unit="on/off",
+                    state=s.get("state", ""),
+                    state_class=None,
+                )
+            )
+            continue
         if not s["entity_id"].startswith("sensor."):
             continue
         kind = DEVICE_CLASSES.get(attributes.get("device_class"))
@@ -96,6 +108,8 @@ def candidates(states):
 def problems_of(c):
     """What keeps HouseMind from using a sensor, and how to fix it."""
     found = []
+    if c.kind == Kind.ON_OFF:  # read from its state every five minutes, no statistics needed (HOUSE-109)
+        return ["state is unavailable right now"] if c.state in ("unavailable", "unknown", "") else []
     if c.state_class is None:
         found.append("no state_class: Home Assistant keeps no statistics of it, set state_class in its integration")
     if c.unit not in UNITS[c.config_kind]:

@@ -24,6 +24,7 @@ const BOX_LABELS = {
   battery_soc: 'Carica della batteria (% o kWh)',
   battery_power: 'Potenza della batteria (positiva in carica)',
   tank_temperature: 'Temperatura del serbatoio (una, o alto e basso)',
+  extras: 'Altri sensori da provare nelle previsioni (lo studio tiene solo quelli utili)',
 };
 const ENERGY = ['power', 'counter', 'energy'];
 const BOX_KINDS = {
@@ -31,6 +32,7 @@ const BOX_KINDS = {
   water_heater: ENERGY, shiftable_cycle: ENERGY, dehumidifier: ENERGY, ev_charger: ENERGY,
   non_controllable: ENERGY, environment: ['temperature', 'humidity'],
   battery_soc: ['state_of_charge'], battery_power: ['power'], tank_temperature: ['temperature'],
+  extras: ['power', 'temperature', 'humidity', 'on_off'],
 };
 const SINGLE_BOXES = ['grid_import', 'grid_export', 'consumption', 'battery_soc', 'battery_power'];
 const DEVICE_BOXES = ['heat_pump', 'water_heater', 'shiftable_cycle', 'dehumidifier', 'ev_charger'];
@@ -311,6 +313,10 @@ function fromCurrent(current) {
   }
   for (const role of ['indoor_temperature', 'indoor_humidity']) if (s[role]) { boxes.environment.push(s[role].source); remember(s[role]); }
   for (const st of s.states || []) remember(st);  // the state of battery and tank (HOUSE-108)
+  for (const e of s.extras || []) {  // the extra inputs of the models (HOUSE-109)
+    boxes.extras.push(e.source);
+    sensors[e.source] = { kind: e.kind === 'presence' ? 'on_off' : e.kind, unit: e.unit, name: e.source };
+  }
   for (const d of current.devices) {
     if (d.kind === 'battery' && d.soc) boxes.battery_soc.push(d.soc);
     if (d.kind === 'battery' && d.power) boxes.battery_power.push(d.power);

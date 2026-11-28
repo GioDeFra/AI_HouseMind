@@ -31,6 +31,7 @@ from housemind.forecaster.data import (
     Home,
     build_inputs,
     exceptional,
+    kept_extras,
     observations,
     presence_periods,
     since_change,
@@ -595,6 +596,7 @@ def home_inputs(db, quantity, home, start, end, horizon="24h", extra=None):
     step = timedelta(hours=1) / HORIZONS[horizon]
     series = {"target": observations(db, quantity, step)}
     series |= {role: observations(db, role, step) for role in home.indoor}
+    series |= {name: observations(db, name, step) for name in kept_extras(db, quantity, home, horizon)}
     series |= extra or {}
     leads = 24 * HORIZONS[horizon]
     presence = presence_periods(db) if home.presence else None

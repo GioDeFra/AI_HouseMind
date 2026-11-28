@@ -1,5 +1,6 @@
 """The forecaster's copy of the data, received with the connector's events (D-29)."""
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -24,7 +25,7 @@ def store_series(db, event):
     quantity = event.quantity
     if event.quantity == "device":
         quantity = device_quantity(event.device)
-    elif event.quantity in ("soc", "tank_temperature"):  # the measured state of a device (HOUSE-108)
+    elif event.quantity in ("soc", "tank_temperature", "extra"):  # a device's state (HOUSE-108), an extra (HOUSE-109)
         quantity = f"{event.quantity}:{event.device}"
     with db:
         db.executemany(
@@ -127,6 +128,7 @@ class Home:
     country: str | None = None
     indoor: tuple = ()  # the indoor sensors the home declares, read by the heat pump model
     presence: bool = False  # the home has chosen a source of "home empty" (D-41): the alarm features (HOUSE-104)
+    extras: tuple = ()  # names of the extra sensors the home declares (HOUSE-109); a model reads only those kept
 
     @classmethod
     def of(cls, config_or_tz, presence=False):
@@ -141,7 +143,8 @@ class Home:
             return cls(config_or_tz)
         sensors = config_or_tz.sensors
         indoor = tuple(role for role in EXTRA_SERIES if getattr(sensors, role, None) is not None)
-        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor, presence)
+        extras = tuple(e.name for e in sensors.extras)
+        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor, presence, extras)
 
     def sources(self, extra=()):
         """The feature sources a forecast of this home has: the same set ``build_inputs`` produces."""
@@ -284,3 +287,17 @@ def presence_periods(db):
 def presence_declared(db):
     row = db.execute("SELECT declared FROM presence_source WHERE id = 1").fetchone()
     return bool(row and row["declared"])
+
+
+def kept_extras(db, quantity, home, horizon="24h"):
+    """Sources of the extra sensors the last study of ``quantity`` kept and the home still declares (HOUSE-109).
+
+    An extra the home no longer has drops out here: the model that read it no longer fits the home's inputs and
+    is put aside, as when any source disappears (HOUSE-96)."""
+    row = db.execute(
+        "SELECT settings FROM studies WHERE quantity = ? AND horizon = ? AND status = 'done' AND settings IS NOT NULL"
+        " ORDER BY id DESC LIMIT 1",
+        (quantity, horizon),
+    ).fetchone()
+    kept = json.loads(row["settings"]).get("extras", []) if row else []
+    return [f"extra:{name}" for name in kept if name in Home.of(home).extras]

@@ -57,6 +57,27 @@ def devices_of(draft):
     return devices
 
 
+PRESENCE_WORDS = ("presence", "presenza", "occupancy", "occupato", "motion", "movimento")
+
+
+def extras_of(entities, sensors, kinds):
+    """The extra inputs of the models (HOUSE-109): a short name, the kind (chosen on the page, or from the
+    sensor; an on/off sensor that speaks of people is a presence) and the unit."""
+    found, names = [], set()
+    for entity in entities:
+        info = sensors.get(entity, {})
+        kind = kinds.get(entity) or info.get("kind")
+        if kind == "on_off" and any(w in entity.lower() for w in PRESENCE_WORDS):
+            kind = "presence"
+        base = device_id(entity)
+        name, n = base, 2
+        while name in names:
+            name, n = f"{base}_{n}", n + 1
+        names.add(name)
+        found.append({"name": name, "source": entity, "kind": kind, "unit": info.get("unit") or "on/off"})
+    return found
+
+
 def attach_states(devices, boxes):
     """The measured state goes to the battery and to the water heater of the home (HOUSE-108)."""
     battery = next((d for d in devices if d.get("kind") == "battery"), None)
@@ -103,6 +124,8 @@ def home_file(draft):
         section["submeters"] = submeters
     if states:
         section["states"] = [sensor_entry(e, sensors) for e in states]
+    if boxes.get("extras"):
+        section["extras"] = extras_of(boxes["extras"], sensors, draft.get("extra_kinds") or {})
     for entity in boxes.get("environment", []):
         role = {"temperature": "indoor_temperature", "humidity": "indoor_humidity"}.get(
             sensors.get(entity, {}).get("kind")

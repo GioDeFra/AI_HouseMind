@@ -24,6 +24,8 @@ BOXES = {
     "battery_soc": {"kinds": {"state_of_charge"}, "many": False},
     "battery_power": {"kinds": POWER_KINDS - {"counter", "energy"}, "many": False},
     "tank_temperature": {"kinds": {"temperature"}, "many": True},
+    # any other sensor the user wants the forecasts to try; the study keeps it only if it helps (HOUSE-109)
+    "extras": {"kinds": {"power", "temperature", "humidity", "on_off"}, "many": True},
 }
 DEVICE_BOXES = [box for box, rule in BOXES.items() if "device" in rule]
 

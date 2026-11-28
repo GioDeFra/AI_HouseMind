@@ -35,6 +35,7 @@ from housemind.common.events import (
 )
 from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
+from housemind.connector.extras import binary_extras, read_binary
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
 from housemind.connector.presence import Presence, choice_of
@@ -44,6 +45,7 @@ from housemind.connector.series import (
     battery_charge,
     consumption,
     device_power,
+    extra_series,
     heat_pump,
     indoor,
     production,
@@ -162,6 +164,8 @@ class Connector:
                 builders += [
                     ("tank_temperature", d.id, tank_temperature(d)) for d in service.config.devices if d.temperature
                 ]
+                # the extra inputs of the models, by their name (HOUSE-109)
+                builders += [("extra", e.name, extra_series(e)) for e in service.config.sensors.extras]
                 for quantity, device, build in builders:
                     points = build(service.db, service.config, resolution, start.isoformat(), last.isoformat())
                     if points:
@@ -188,11 +192,13 @@ class Connector:
         """Home empty and night now, from the chosen sources (D-41); cycles to start when convenient (HOUSE-105).
         Nothing without Home Assistant."""
         wanted = choice_of(service.db) is not None or any(d.request for d in service.config.devices)
+        wanted = wanted or bool(binary_extras(service.config))
         if not (self.settings.ha_url and self.settings.ha_token) or not wanted:
             return
         with self.home_assistant() as ha:
             self.presence(service, now, ha)
             watch_requests(service, now, ha)
+            read_binary(service, now, ha)  # the on/off extras, which have no statistics (HOUSE-109)
 
     def device_state(self, service, now):
         """The battery's charge and power and the tank's temperature as read now, for the planner (HOUSE-108)."""

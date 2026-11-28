@@ -27,6 +27,7 @@ class Kind(StrEnum):
     TEMPERATURE = "temperature"
     HUMIDITY = "humidity"
     STATE_OF_CHARGE = "state_of_charge"  # the charge of a battery, as a share or as energy (HOUSE-108)
+    ON_OFF = "on_off"  # a binary sensor: 1 when on, 0 when off; its intervals hold the share of time on (HOUSE-109)
 
 
 # Units accepted for each kind of sensor; anything else is a setup mistake.
@@ -37,6 +38,15 @@ UNITS = {
     Kind.TEMPERATURE: {"°C"},
     Kind.HUMIDITY: {"%"},
     Kind.STATE_OF_CHARGE: {"%", "kWh"},
+    Kind.ON_OFF: {"on/off"},
+}
+# Kinds of an extra sensor the user may add as an input of the models (HOUSE-109), and the kind it is read as
+EXTRA_KINDS = {
+    "temperature": Kind.TEMPERATURE,
+    "humidity": Kind.HUMIDITY,
+    "power": Kind.POWER,
+    "on_off": Kind.ON_OFF,
+    "presence": Kind.ON_OFF,
 }
 
 
@@ -56,6 +66,25 @@ class Sensor(Model):
         return self
 
 
+class Extra(Model):
+    """A sensor the user adds as an input of the forecasts (HOUSE-109): kept only if the study finds it helps."""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,30}$")
+    source: str = Field(min_length=1)
+    kind: Literal["temperature", "humidity", "power", "on_off", "presence"]
+    unit: str = "on/off"
+
+    @model_validator(mode="after")
+    def unit_matches_kind(self):
+        if self.unit not in UNITS[EXTRA_KINDS[self.kind]]:
+            raise ValueError(f"{self.source}: unit {self.unit!r} does not fit an extra of kind {self.kind}")
+        return self
+
+    def sensor(self):
+        """The extra as the connector reads it."""
+        return Sensor(source=self.source, kind=EXTRA_KINDS[self.kind], unit=self.unit)
+
+
 class Derived(Model):
     """Consumption computed by HouseMind: the sum of the submeters, or the balance
     grid import + PV production - grid export (D-34)."""
@@ -73,6 +102,8 @@ class Sensors(Model):
     indoor_humidity: Sensor | None = None
     # the state of the devices the plan moves: battery charge and power, tank temperature (HOUSE-108)
     states: list[Sensor] = []
+    # sensors the user adds as inputs of the models (HOUSE-109)
+    extras: list[Extra] = []
 
     def all(self):
         """Every declared sensor with its role."""
@@ -86,6 +117,7 @@ class Sensors(Model):
         found = [(role, s) for role, s in single.items() if isinstance(s, Sensor)]
         found += [("pv", s) for s in self.pv] + [("submeter", s) for s in self.submeters]
         found += [("state", s) for s in self.states]
+        found += [("extra", e.sensor()) for e in self.extras]
         return found
 
     @model_validator(mode="after")
@@ -95,6 +127,9 @@ class Sensors(Model):
             if sensor.source in seen:
                 raise ValueError(f"{sensor.source} is both {seen[sensor.source]} and {role}: one role per sensor")
             seen[sensor.source] = role
+        names = [e.name for e in self.extras]
+        if len(names) != len(set(names)):
+            raise ValueError("two extra sensors have the same name")
         derived = self.consumption.from_ if isinstance(self.consumption, Derived) else None
         if derived == "submeters" and not self.submeters:
             raise ValueError("consumption comes from submeters, but no submeter is declared")
