@@ -75,7 +75,8 @@ class SeriesPoint(BaseModel):
 class SeriesUpdated(Event):
     """Series of one quantity, hourly or every 15 minutes, as the connector rebuilt it: kW for consumption,
     production and heat pump; °C and % for the indoor temperature and humidity the heat pump model reads.
-    ``device`` names the device whose own power a "device" series is, for the device models (D-69)."""
+    ``device`` names the device whose own power a "device" series is, for the device models (D-69), or the extra
+    sensor an "extra" series is (HOUSE-109)."""
 
     quantity: Literal[
         "consumption",
@@ -87,6 +88,7 @@ class SeriesUpdated(Event):
         "device",
         "soc",
         "tank_temperature",
+        "extra",
     ]
     resolution: Literal["15min", "1h"]
     points: list[SeriesPoint]

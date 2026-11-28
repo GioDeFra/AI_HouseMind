@@ -212,3 +212,22 @@ def tank_temperature(device):
         return [Point(p.start, None if p.kw is None else p.kw / len(parts), p.complete) for p in points]
 
     return build
+
+
+def extra_series(extra):
+    """An extra input of the models (HOUSE-109): kW for a power, °C or % for the others, the share of time on for
+    an on/off sensor; the mean over each interval."""
+
+    def build(db, config, resolution, since, until):
+        sensor = extra.sensor()
+        if extra.kind == "power":
+            values = sensor_kw(db, sensor, resolution, since, until)
+            return [Point(start, values.get(start)) for start in grid(db, resolution, since, until)]
+        rows = db.execute(
+            "SELECT start, value FROM intervals WHERE sensor = ? AND resolution = ? AND start >= ? AND start < ?"
+            " ORDER BY start",
+            (sensor.source, resolution, since, until),
+        ).fetchall()
+        return [Point(r["start"], r["value"], r["value"] is not None) for r in rows]
+
+    return build

@@ -38,6 +38,7 @@ from housemind.forecaster.baseline import baseline_forecast
 from housemind.forecaster.data import (
     Home,
     has_data,
+    kept_extras,
     observations,
     presence_declared,
     since_change,
@@ -129,7 +130,7 @@ class Forecaster:
         for quantity in self.quantities(service.config):
             if not has_data(service.db, quantity):
                 continue
-            expected = spec_for(quantity, "24h", home.sources())
+            expected = spec_for(quantity, "24h", self.sources_of(service, quantity, home))
             if self.last_day.get(quantity) != today:
                 self.daily(service, quantity, home, now, today)
                 self.last_day[quantity], self.last_try[quantity] = today, issue
@@ -149,6 +150,11 @@ class Forecaster:
             except Exception:
                 log.exception("device models not fitted")
             self.last_devices = today
+
+    def sources_of(self, service, quantity, home, horizon="24h"):
+        """The sources a model of ``quantity`` reads here: the home's, with the extra sensors its study kept."""
+        home = Home.of(home)
+        return home.sources(kept_extras(service.db, quantity, home, horizon))
 
     def daily(self, service, quantity, home, now, today):
         home = Home.of(home)
@@ -194,13 +200,13 @@ class Forecaster:
         changed_on = undeclared_change(service.db, quantity)
         if changed_on is not None:
             self.ask_about_change(service, quantity, changed_on, now)
-        expected = spec_for(quantity, "24h", Home.of(home).sources())
+        expected = spec_for(quantity, "24h", self.sources_of(service, quantity, home))
         study = due_reason(
             service.db, quantity, now, since_change=since_change(service.db, quantity), expected=expected
         )
         if study and request(service.db, quantity, study, now):
             log.info("%s: a study is due on the paired PC (%s)", quantity, study)
-        reason = retraining_due(service.db, quantity, drift, now, Home.of(home).sources())
+        reason = retraining_due(service.db, quantity, drift, now, self.sources_of(service, quantity, home))
         if reason:
             self.retrain(service, quantity, home, now, reason)
 
@@ -233,7 +239,7 @@ class Forecaster:
     def daily_2h(self, service, quantity, home, now):
         """The 2-hour model: trained once there are four weeks of 15-minute data, then every week (D-60)."""
         row = champion(service.db, quantity, "2h")
-        expected = spec_for(quantity, "2h", home.sources())
+        expected = spec_for(quantity, "2h", self.sources_of(service, quantity, home, "2h"))
         last = service.db.execute(
             "SELECT MAX(trained_at) FROM models WHERE quantity = ? AND horizon = '2h'", (quantity,)
         ).fetchone()[0]
@@ -248,7 +254,7 @@ class Forecaster:
         """Every 15 minutes, the next 2 hours: the 2-hour model, or the 24-hour forecast in use until it exists."""
         row = champion(service.db, quantity, "2h")
         steps, method = [], "24h"
-        if usable(row, spec_for(quantity, "2h", home.sources())):
+        if usable(row, spec_for(quantity, "2h", self.sources_of(service, quantity, home, "2h"))):
             steps, method = model_forecast(service.db, quantity, issue, home, "2h", row=row), model_source(row)
         if not steps:
             method = "24h"
@@ -314,7 +320,7 @@ class Forecaster:
         """Forecast from ``issue``; False if the recent data are not there yet, to try again at the next run."""
         steps = {BASELINE: baseline_forecast(observations(service.db, quantity), issue, home.tz)}
         row = champion(service.db, quantity)
-        expected = spec_for(quantity, "24h", home.sources())
+        expected = spec_for(quantity, "24h", self.sources_of(service, quantity, home))
         if usable(row, expected):
             steps[model_source(row)] = model_forecast(service.db, quantity, issue, home, row=row)
         study = challenger(service.db, quantity)
