@@ -3,6 +3,11 @@
 
 const $ = (id) => document.getElementById(id);
 const MODE_LABELS = { manual: 'manuale', advice: 'consigli', trial: 'prova', automatic: 'automatico', paused: 'in pausa' };
+// what became of each command (HOUSE-120): read back from Home Assistant
+const RESULT_LABELS = {
+  pending: 'in attesa', sent: 'inviato', failed: 'non inviato', confirmed: 'confermato', not_followed: 'non seguito',
+  overridden: 'cambiato a mano', refused: 'rifiutato dai controlli', replaced: 'sostituito da uno più recente',
+};
 const STATUS_LABELS = { ok: 'ok', error: 'in errore', starting: 'in avvio', stopping: 'in arresto', unknown: 'non risponde' };
 
 async function api(method, path, body) {
@@ -104,8 +109,9 @@ function showDevices(modes) {
       return [d.device, MODE_LABELS[d.mode] || d.mode, when(d.since), el('div', { class: 'actions' }, buttons),
         el('div', {}, d.missing_for_automatic.length ? d.missing_for_automatic.join('; ') : 'pronto', trial)];
     })));
-  $('commands').replaceChildren(table(['Ora', 'Dispositivo', 'Valore', 'Motivo', 'Origine', 'Esito'],
-    modes.commands.map((c) => [when(c.sent_at), c.device, number(c.value, 2), c.reason, c.origin, c.result])));
+  $('commands').replaceChildren(table(['Ora', 'Dispositivo', 'Valore', 'Piano', 'Motivo', 'Esito', 'Dettaglio'],
+    modes.commands.map((c) => [when(c.sent_at), c.device, number(c.value, 2), c.plan_id ?? '-', c.reason,
+      RESULT_LABELS[c.result] || c.result, c.detail || ''])));
 }
 
 function showForecasts(status) {

@@ -50,6 +50,7 @@ KEEP = timedelta(days=8)  # readings kept: a week back for the usual power of ea
 READ = ("indoor_temperature", "indoor_humidity", "heat_pump", "device")
 STARTED_KW = 0.05  # a cycle has started when its own power rises above this
 BREAKER_AFTER = 3  # commands in a row not followed: the device goes back to advice (HOUSE-119)
+LOG_KEEP = timedelta(days=90)
 
 
 def battery_of(config):
@@ -348,9 +349,11 @@ class Planner:
 
     def send_commands(self, service, plan, plan_id, known):
         """The first hour of the plan to every device in automatic mode, each command checked first (HOUSE-118)."""
+        now = self.clock()
+        with service.db:  # the log of the commands keeps three months (HOUSE-120)
+            service.db.execute("DELETE FROM commands WHERE sent_at < ?", (utc_text(now - LOG_KEEP),))
         if plan.fallback:
             return []  # a safe plan leaves every device on its own controller
-        now = self.clock()
         sent = []
         for device_id, row in modes(service.db, service.config, now).items():
             if row["mode"] != "automatic":
@@ -380,6 +383,7 @@ class Planner:
                 ).lastrowid
             if refused:
                 log.warning("command to %s refused: %s", device_id, "; ".join(refused))
+                metrics.COMMANDS.labels(device_id, "refused").inc()
                 continue
             event = CommandRequest(
                 source=service.name, command_id=command_id, device=device_id, entity=device.control, **call
@@ -404,6 +408,7 @@ class Planner:
         """What the connector read back (HOUSE-119): a change made by hand pauses the device, repeated failures
         bring it back to advice and the administrator is told."""
         now = self.clock()
+        metrics.COMMANDS.labels(event.device, event.result).inc()
         with service.db:
             service.db.execute(
                 "UPDATE commands SET result = ?, detail = COALESCE(?, detail), confirmed_at = ? WHERE id = ?",
