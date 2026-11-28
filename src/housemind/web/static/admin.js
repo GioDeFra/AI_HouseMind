@@ -124,6 +124,17 @@ function showForecasts(status) {
   $('forecasts').replaceChildren(...pending, ...parts, ...showStudies(status.studies));
 }
 
+function showQuestions(found) {
+  // D-44: the consumption shows long blocks of a few kW; yes proposes the car in the setup
+  const asked = ((found && found.questions) || []).filter((q) => q.kind === 'ev' && q.status === 'pending');
+  $('questions').replaceChildren(...asked.map((q) => el('div', { class: 'card proposed' },
+    el('p', {}, `Negli ultimi 30 giorni il consumo è salito di circa ${number(q.details.kw, 1)} kW per ore di fila in `
+      + `${q.details.days} giorni: c'è un'auto elettrica che si carica in casa?`),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'primary', onclick: () => act(api('POST', 'api/questions/ev', { yes: true }), 'Auto proposta nella configurazione: controllala e salva') }, 'Sì'),
+      el('button', { type: 'button', onclick: () => act(api('POST', 'api/questions/ev', { yes: false }), 'Va bene: non lo chiediamo per tre mesi') }, 'No')))));
+}
+
 function askChange(p) {
   // an undeclared change (D-61): yes becomes a dated change, no marks the days as exceptional
   const answer = (approve, done) => act(api('POST', `api/training/${p.quantity}`, { approve, kind: 'change', since: p.since }), done);
@@ -215,6 +226,7 @@ async function load() {
   showServices(control.services);
   showDevices(control.modes);
   showForecasts(control.forecasts);
+  showQuestions(control.questions);
   showQuality(control.quality);
   showAnnotations(control.annotations);
   showImports(control.imports);
