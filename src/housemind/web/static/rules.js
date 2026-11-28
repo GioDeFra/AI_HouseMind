@@ -142,6 +142,35 @@ async function preview() {
   }
 }
 
+// what each rule costs over a month, from the plans of the last weeks made again without it (D-37, HOUSE-114)
+function eur(v) {
+  return `${Math.abs(v).toFixed(2).replace('.', ',')} €`;
+}
+
+async function showRuleCosts() {
+  try {
+    const found = await HM.api('GET', 'api/rules/costs');
+    const result = found.result;
+    if (found.running) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'Stima in corso…'));
+    else if (!result || !result.plans) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'Nessuna stima ancora.'));
+    else {
+      $('rule-costs').replaceChildren(HM.el('ul', {}, result.rules.map((r) => HM.el('li', {},
+        `${r.device}, ${(RULE_LABELS[r.type] || [r.type])[0]}: `,
+        r.cost_eur_month >= 0 ? `costa ${eur(r.cost_eur_month)} al mese` : `fa risparmiare ${eur(r.cost_eur_month)} al mese`,
+        ` (confronto: ${r.relaxed})`))),
+        HM.el('p', { class: 'hint' }, `Su ${result.plans} piani di ${result.days} giorni.`));
+    }
+    if (found.running) setTimeout(showRuleCosts, 5000);
+  } catch (e) {
+    $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, e.message));
+  }
+}
+
+$('rule-costs-run').addEventListener('click', async () => {
+  await HM.api('POST', 'api/rules/costs', {});
+  showRuleCosts();
+});
+
 HM.saveRules = async function () {
   await HM.api('PUT', 'api/rules', {
     profile: HM.state.profile, rules: HM.state.rules, presence: HM.state.presence, comfort_level: HM.state.comfortLevel,
@@ -153,6 +182,7 @@ async function showRules() {
   await loadRules();
   showRuleList();
   showPresence();
+  showRuleCosts();
 }
 
 HM.afterSave = async function (result) {

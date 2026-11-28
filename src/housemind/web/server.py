@@ -69,6 +69,8 @@ class Web(Api):
         self.route("GET", "/api/rules", self.rules)
         self.route("POST", "/api/rules/defaults", self.rule_defaults)
         self.route("PUT", "/api/rules", self.change_rules)
+        self.route("GET", "/api/rules/costs", lambda r: self.client("planner").get("/rules/costs"))
+        self.route("POST", "/api/rules/costs", lambda r: self.client("planner").post("/rules/costs", {}))
         self.route("GET", "/api/presence/sources", lambda r: self.client("connector").get("/presence/sources"))
         self.route("POST", "/api/presence/preview", self.presence_preview)
         self.route("GET", "/api/control", self.control)

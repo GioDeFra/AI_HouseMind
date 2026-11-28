@@ -131,4 +131,17 @@ MIGRATIONS = [
         sent_at TEXT NOT NULL
     );
     """,
+    # What each rule costs (HOUSE-114, D-37): the inputs of the hourly plans of the last four weeks, to make them
+    # again with each rule relaxed, and the latest result.
+    """
+    CREATE TABLE plan_inputs (
+        plan_id INTEGER PRIMARY KEY,
+        start TEXT NOT NULL,
+        inputs TEXT NOT NULL
+    );
+    CREATE TABLE rule_costs (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        result TEXT NOT NULL
+    );
+    """,
 ]

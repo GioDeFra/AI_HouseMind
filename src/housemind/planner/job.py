@@ -28,6 +28,7 @@ from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
 from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
+from housemind.planner.rule_savings import keep_inputs
 from housemind.planner.notify import THRESHOLD_EUR, quiet, to_send, triggers
 from housemind.planner.state import start_state
 from housemind.planner.tariff import buy_price
@@ -296,6 +297,7 @@ class Planner:
         self.keep_advice(service.db, plan_id, advice)
         if reason == "hourly":  # the hour the plan starts is the one carried out (HOUSE-111)
             keep_saving(service.db, plan, buy, sell)
+            keep_inputs(service.db, plan_id, known, self.clock())  # to make it again for the rule costs (HOUSE-114)
         self.last_comfort = comfort_of(known, plan)
         today, month = savings(service.db, self.clock(), tz)
         service.bus.publish(

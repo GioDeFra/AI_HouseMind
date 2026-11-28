@@ -5,7 +5,10 @@ Rule changes do not come through here: they arrive as an event (housemind/rules/
 again on its own thread. Modes are only rows of the planner's database and change here.
 """
 
+import json
+import logging
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -13,11 +16,16 @@ from housemind.common.api import Api
 from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS
 from housemind.planner.dashboard import view
 from housemind.planner.job import stored_comfort_level, stored_rules
+from housemind.planner.rule_savings import rule_costs
 from housemind.planner.modes import all_to_advice, missing_for_automatic, modes, set_mode, would_have_sent
+
+
+log = logging.getLogger(__name__)
 
 
 class PlannerApi:
     def __init__(self, settings, config, planner=None, clock=None):
+        self.computing = threading.Event()
         self.settings = settings
         self.config = config
         self.planner = planner
@@ -40,6 +48,8 @@ class PlannerApi:
         api.route("PUT", "/modes/{device}", self.change_mode)
         api.route("POST", "/modes/advice", self.advice_all)
         api.route("GET", "/dashboard", self.dashboard)
+        api.route("GET", "/rules/costs", self.rule_costs)
+        api.route("POST", "/rules/costs", self.compute_rule_costs)
         return api
 
     def rules(self, request):
@@ -104,6 +114,40 @@ class PlannerApi:
             return view(db, plan, comfort, self.clock(), ZoneInfo(self.config.home.timezone))
         finally:
             db.close()
+
+    def rule_costs(self, request):
+        """The latest estimate of what each rule costs, and whether a new one is being made (HOUSE-114)."""
+        db = self.db()
+        try:
+            row = db.execute("SELECT result FROM rule_costs WHERE id = 1").fetchone()
+            return {"result": json.loads(row["result"]) if row else None, "running": self.computing.is_set()}
+        finally:
+            db.close()
+
+    def compute_rule_costs(self, request):
+        """Start a new estimate in the background: it makes some hundred plans again."""
+        if self.computing.is_set():
+            return {"started": False, "running": True}
+        self.computing.set()
+        threading.Thread(target=self.costs_now, daemon=True).start()
+        return {"started": True, "running": True}
+
+    def costs_now(self):
+        db = self.db()
+        try:
+            series = {}
+            for row in db.execute("SELECT quantity, start, value FROM readings"):
+                series.setdefault(row["quantity"], {})[datetime.fromisoformat(row["start"])] = row["value"]
+            models = {r["device"]: json.loads(r["model"]) for r in db.execute("SELECT * FROM device_models")}
+            rules = self.planner.rules if self.planner else stored_rules(db, self.config.devices)[1]
+            result = rule_costs(db, self.config, models, rules, series, self.clock())
+            with db:
+                db.execute("INSERT OR REPLACE INTO rule_costs (id, result) VALUES (1, ?)", (json.dumps(result),))
+        except Exception:
+            log.exception("rule costs not computed")
+        finally:
+            db.close()
+            self.computing.clear()
 
     def change_mode(self, request):
         body = request.body or {}
