@@ -43,7 +43,7 @@ TANK_COP, TANK_LOSS_KWH_DAY, TANK_KW, TANK_LITRES = 2.5, 2.0, 0.8, 150.0
 WASHER = [0.5, 2.0, 0.3, 0.2]
 
 
-def device_home(days, seed=0, start=START, rome_offset=1):
+def device_home(days, seed=0, start=START, rome_offset=1, humid=70.0):
     """Hourly indoor and outdoor data, heat pump and dehumidifier on their own controllers, and every 15 minutes
     a water heater on its thermostat and a washer: what the connector would send of a home with these devices.
 
@@ -58,7 +58,7 @@ def device_home(days, seed=0, start=START, rome_offset=1):
     day = np.arange(hours) / 24
     t_out = 6 + 24 * day / days + 5 * np.sin(2 * np.pi * (local_hour - 9) / 24) + rng.normal(0, 1, hours)
     sun = np.clip(np.sin(np.pi * (local_hour - 6) / 13), 0, None) * rng.uniform(0.3, 0.9, days).repeat(24)
-    rh_out = np.clip(70 + 15 * np.cos(2 * np.pi * local_hour / 24) + rng.normal(0, 5, hours), 20, 100)
+    rh_out = np.clip(humid + 15 * np.cos(2 * np.pi * local_hour / 24) + rng.normal(0, 5, hours), 20, 100)
     occupied = ~((local_hour >= 9) & (local_hour < 17) & (np.arange(hours) // 24 % 7 < 5))
     sin_h, cos_h = np.sin(2 * np.pi * local_hour / 24), np.cos(2 * np.pi * local_hour / 24)
     mean_24 = np.array([t_out[max(0, h - 23) : h + 1].mean() for h in range(hours)])

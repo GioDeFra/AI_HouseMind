@@ -254,6 +254,8 @@ class Planner:
             known.state["soc_kwh"] = battery.capacity_kwh / 2  # no battery sensor yet: start half full
         plan = plan_home(known)
         metrics.PLAN_SECONDS.observe(plan.solve_s)
+        metrics.PLAN_LAST_SECONDS.set(plan.solve_s)
+        metrics.PLAN_DEVICES.set(len(plan.devices))
         metrics.PLANS.labels("fallback" if plan.fallback else "optimal").inc()
         metrics.PLAN_COST.set(plan.cost_eur)
         metrics.PLAN_SAVING.set(plan.saving_eur)

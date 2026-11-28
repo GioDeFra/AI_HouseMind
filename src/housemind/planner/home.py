@@ -96,11 +96,13 @@ def inside(minute, a, b):
 
 def per_step(known, quantity):
     """p50 of ``quantity`` for each step: the 2-hour forecast for the first steps, then the 24-hour one; None where
-    neither covers the step."""
+    neither covers the step. A plan made again within the hour reaches past the end of the 24-hour forecast: its
+    last steps take the forecast of the same hour a day earlier."""
     times = [known.start + k * STEP for k in range(STEPS)]
     long = known.forecasts.get((quantity, "24h"))
     hourly = {s.valid_at: s.p50 for s in long.steps} if long else {}
-    values = [hourly.get(t - timedelta(minutes=t.minute)) for t in times]
+    hours = [t - timedelta(minutes=t.minute) for t in times]
+    values = [hourly.get(h, hourly.get(h - timedelta(days=1))) for h in hours]
     short = known.forecasts.get((quantity, "2h"))
     if short is not None and short.issued_at <= known.start:
         fine = {s.valid_at: s.p50 for s in short.steps}
@@ -203,6 +205,8 @@ def ready_models(known):
             and latest(known.series.get("indoor_temperature", {}), known.start) is None
         ):
             left[device.id] = "manca la temperatura interna di adesso"
+        elif device.kind == DeviceKind.HEAT_PUMP and season_of(known) not in model["params"].get("seasons", []):
+            left[device.id] = "il modello termico non conosce ancora questa stagione"
         elif device.kind == DeviceKind.SHIFTABLE_CYCLE and device.id not in open_cycles:
             left[device.id] = "nessun ciclo da avviare"
         elif device.kind == DeviceKind.DEHUMIDIFIER and not readings_for_humidity(known):
@@ -212,6 +216,10 @@ def ready_models(known):
         else:
             in_plan[device.id] = model
     return in_plan, left
+
+
+def season_of(known):
+    return "cool" if is_cooling(known) else "heat"
 
 
 def readings_for_humidity(known):
@@ -363,9 +371,6 @@ def build(known):
         elif device.kind == DeviceKind.HEAT_PUMP:
             coef, slopes = np.array(params["coefficients"]), np.array(params["slopes"])
             season = "cool" if cooling else "heat"
-            if season not in params["seasons"]:  # the model has not seen this season yet
-                details["left_alone"][device_id] = "il modello termico non conosce ancora questa stagione"
-                continue
             band = rule(known.rules, f"comfort_{season}", device_id) or {"min_c": 20.0, "max_c": 22.0}
             widen = rule(known.rules, "away_widen", device_id)
             wider = (widen["degrees"] if widen else AWAY_WIDEN_C) * away  # the home empty: a wider band
