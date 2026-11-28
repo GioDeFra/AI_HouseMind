@@ -20,3 +20,55 @@ logbook:
 notify:                         # notify.persistent_notification: HouseMind's alerts in the bell
 person:
 recorder:
+
+# The devices HouseMind can command in automatic mode (HOUSE-121). The replay reads them every 5 minutes and adds
+# their power to the recorded consumption (housemind/testhome/devices.py), so the import follows the commands.
+input_number:
+  test_home_battery_power:      # kW, positive when charging: a battery inverter set by power
+    name: Test home battery power
+    min: -5
+    max: 5
+    step: 0.01
+    initial: 0
+    unit_of_measurement: kW
+    mode: box
+
+input_boolean:
+  test_home_water_heater_heating:   # the heating element, switched by its thermostat below
+    name: Test home water heater heating
+  test_home_heat_pump_running:      # the compressor, switched by its thermostat below
+    name: Test home heat pump running
+  test_home_dehumidifier:
+    name: Test home dehumidifier
+
+input_button:                   # the start of a cycle: the replay runs it once for each press
+  test_home_washing_machine_start:
+    name: Test home washing machine start
+  test_home_dishwasher_start:
+    name: Test home dishwasher start
+
+climate:                        # setpoints: the water in the tank, the air in the living room
+  - platform: generic_thermostat
+    name: Test home water heater
+    heater: input_boolean.test_home_water_heater_heating
+    target_sensor: sensor.test_home_water_temperature
+    min_temp: 30
+    max_temp: 80
+    target_temp: 55
+    cold_tolerance: 1
+    hot_tolerance: 1
+    precision: 1.0
+    target_temp_step: 1
+    initial_hvac_mode: heat
+  - platform: generic_thermostat
+    name: Test home heat pump
+    heater: input_boolean.test_home_heat_pump_running
+    target_sensor: sensor.test_home_indoor_temperature
+    min_temp: 10
+    max_temp: 30
+    target_temp: 21
+    cold_tolerance: 0.3
+    hot_tolerance: 0.3
+    precision: 0.5
+    target_temp_step: 0.5
+    initial_hvac_mode: heat

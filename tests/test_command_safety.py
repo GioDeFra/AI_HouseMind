@@ -40,9 +40,9 @@ def test_a_command_beyond_the_limits_or_the_comfort_band_is_refused():
             }
         }
     )
-    assert problems(heat_pump, command_for(heat_pump, hot, None), hot, rules, None)[0].startswith(
-        "temperatura 25.0 °C fuori"
-    )
+    found = command_for(heat_pump, hot, None)
+    assert found["value"] == 22.0 and problems(heat_pump, found, hot, rules, None) == []  # kept inside the band
+    assert problems(heat_pump, {**found, "value": 25.0}, hot, rules, None)[0].startswith("temperatura 25.0 °C fuori")
     boiler = config.devices[0].model_copy(update={"id": "boiler", "kind": "water_heater", "control": "water_heater.b"})
     tank = {"kind": "tank", "kw": [0.8] * 96, "heat": [9.0] * 96}  # the command is clipped to the band: it passes
     found = command_for(boiler, plan_with({"boiler": tank}), {"params": {"heat_per_c_kwh": 0.174, "setpoint_c": 55}})

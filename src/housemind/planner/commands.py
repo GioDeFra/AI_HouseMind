@@ -98,7 +98,8 @@ def command_for(device, plan, model):
             "reason": "acqua calda secondo il piano",
         }
     if device.kind == DeviceKind.HEAT_PUMP:
-        setpoint = round(planned["temp"][0] * 2) / 2  # thermostats take half degrees
+        # inside the comfort band of the hour, then in half degrees as thermostats take them
+        setpoint = round(min(max(planned["temp"][0], planned["low"][0]), planned["high"][0]) * 2) / 2
         call = set_temperature(entity, setpoint) or on_off(entity, bool(planned["running"][0]))
         return call and {**call, "value": setpoint, "reason": "temperatura secondo il piano"}
     if device.kind == DeviceKind.DEHUMIDIFIER:
@@ -108,8 +109,8 @@ def command_for(device, plan, model):
     if device.kind == DeviceKind.SHIFTABLE_CYCLE:
         if not any(start == 0 for start in planned["starts"].values()):
             return None  # its start is later: nothing to do now
-        if domain_of(entity) == "button":
-            call = {"domain": "button", "service": "press", "data": {}, "expect": {}}
+        if domain_of(entity) in ("button", "input_button"):
+            call = {"domain": domain_of(entity), "service": "press", "data": {}, "expect": {}}
         else:
             call = on_off(entity, True)
         return call and {**call, "value": 1.0, "reason": "avvio del ciclo secondo il piano"}
