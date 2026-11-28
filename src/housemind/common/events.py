@@ -22,6 +22,7 @@ SERIES_UPDATED = f"{PREFIX}/series/updated"
 WEATHER_UPDATED = f"{PREFIX}/weather/updated"
 TRAINING_DECISION = f"{PREFIX}/training/decision"
 PERIODS_CHANGED = f"{PREFIX}/periods/changed"
+DEVICES_UPDATED = f"{PREFIX}/devices/models"
 
 
 def health_topic(service):
@@ -70,11 +71,15 @@ class SeriesPoint(BaseModel):
 
 class SeriesUpdated(Event):
     """Series of one quantity, hourly or every 15 minutes, as the connector rebuilt it: kW for consumption,
-    production and heat pump; °C and % for the indoor temperature and humidity the heat pump model reads."""
+    production and heat pump; °C and % for the indoor temperature and humidity the heat pump model reads.
+    ``device`` names the device whose own power a "device" series is, for the device models (D-69)."""
 
-    quantity: Literal["consumption", "non_controllable", "pv", "heat_pump", "indoor_temperature", "indoor_humidity"]
+    quantity: Literal[
+        "consumption", "non_controllable", "pv", "heat_pump", "indoor_temperature", "indoor_humidity", "device"
+    ]
     resolution: Literal["15min", "1h"]
     points: list[SeriesPoint]
+    device: str | None = None
 
 
 class WeatherHour(BaseModel):
@@ -152,6 +157,15 @@ class PeriodsChanged(Event):
     """Every exceptional period and change in the home, from the annotations (D-61). Published retained."""
 
     periods: list[Period]
+
+
+class DevicesUpdated(Event):
+    """The model of every device the plan may control, fitted on the home's history (D-69). Published retained.
+
+    ``models`` maps a device id to {"kind", "ready", "reason", "fitted_at", "params"}: a device whose model is
+    not ready stays out of the plan, on its own controller."""
+
+    models: dict[str, dict]
 
 
 class RulesChanged(Event):

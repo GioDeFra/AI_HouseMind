@@ -33,7 +33,7 @@ from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.intervals import RESOLUTIONS, build_intervals, floor
 from housemind.connector.monitoring import Monitor, newest_reading
 from housemind.connector.privacy import RETENTION, apply_retention
-from housemind.connector.series import consumption, heat_pump, indoor, production
+from housemind.connector.series import consumption, device_power, heat_pump, indoor, production
 from housemind.connector.sync import sync_readings
 from housemind.connector.weather import (
     ARCHIVE_DAYS,
@@ -50,7 +50,8 @@ from housemind.connector.weather import (
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 CHUNK = timedelta(days=7)  # keeps each message small, even when a year of history is sent the first time
-# What the forecaster keeps a copy of: the quantities it forecasts and the indoor data the heat pump reads (D-60)
+# What the forecaster keeps a copy of: the quantities it forecasts and the indoor data the heat pump reads (D-60);
+# besides these, the own power of every device with a sensor, for the device models (D-69)
 SERIES = {
     "consumption": consumption,
     "pv": production,
@@ -128,7 +129,9 @@ class Connector:
             for resolution, last in (("1h", end), ("15min", min(floor(now, FINE), end + HOUR))):
                 if resolution == "15min" and start < now - RETENTION:
                     continue
-                for quantity, build in SERIES.items():
+                builders = [(quantity, None, build) for quantity, build in SERIES.items()]
+                builders += [("device", d.id, device_power(d)) for d in service.config.devices if d.power]
+                for quantity, device, build in builders:
                     points = build(service.db, service.config, resolution, start.isoformat(), last.isoformat())
                     if points:
                         event = SeriesUpdated(
@@ -136,6 +139,7 @@ class Connector:
                             quantity=quantity,
                             resolution=resolution,
                             points=[SeriesPoint(start=p.start, kw=p.kw) for p in points],
+                            device=device,
                         )
                         service.bus.publish(SERIES_UPDATED, event)
             start = end

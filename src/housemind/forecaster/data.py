@@ -12,13 +12,20 @@ from housemind.common.times import utc_text
 from housemind.forecaster.features import Inputs
 
 
+def device_quantity(device_id):
+    """Name under which a device's own power is kept with the other series."""
+    return f"device:{device_id}"
+
+
 def store_series(db, event):
-    """Hourly series in ``observations``, 15-minute ones in ``observations_fine`` (HOUSE-95)."""
+    """Hourly series in ``observations``, 15-minute ones in ``observations_fine`` (HOUSE-95); a device's own
+    power as ``device:<id>`` (HOUSE-101)."""
     table_name = "observations" if event.resolution == "1h" else "observations_fine"
+    quantity = device_quantity(event.device) if event.quantity == "device" else event.quantity
     with db:
         db.executemany(
             f"INSERT OR REPLACE INTO {table_name} (quantity, start, kw) VALUES (?, ?, ?)",  # noqa: S608 - one of two names
-            [(event.quantity, utc_text(p.start), p.kw) for p in event.points],
+            [(quantity, utc_text(p.start), p.kw) for p in event.points],
         )
 
 

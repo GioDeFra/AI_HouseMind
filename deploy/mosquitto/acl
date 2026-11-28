@@ -21,11 +21,13 @@ topic read housemind/readings/ready
 topic read housemind/training/decision
 topic read housemind/periods/changed
 topic write housemind/forecasts/updated
+topic write housemind/devices/models
 topic write housemind/notifications/send
 topic write housemind/health/forecaster
 
 user planner
 topic read housemind/forecasts/updated
+topic read housemind/devices/models
 topic read housemind/rules/changed
 topic read housemind/commands/result
 topic write housemind/plan/updated

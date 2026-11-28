@@ -175,8 +175,10 @@ def test_a_run_reads_builds_announces_and_stores_the_weather(db, config, tmp_pat
     assert weather_calls == [(41.9, 12.5)]
     # the series travel to the forecaster inside the events, a week at a time
     series = [p for topic, p in svc.bus.sent if topic == "housemind/series/updated"]
-    # what the forecasts read: consumption, production and the indoor temperature the heat pump model reads
-    assert {p["quantity"] for p in series} == {"consumption", "pv", "indoor_temperature"}
+    # what the forecasts read: consumption, production and the indoor temperature the heat pump model reads, and
+    # the own power of each device with a sensor, for the device models (HOUSE-101)
+    assert {p["quantity"] for p in series} == {"consumption", "pv", "indoor_temperature", "device"}
+    assert {p["device"] for p in series if p["quantity"] == "device"} == {"washing_machine", "dishwasher"}
     # no inverter readings in this fake home: the solar series is sent as missing, never as zero (Q1)
     assert all(pt["kw"] is None for p in series if p["quantity"] == "pv" for pt in p["points"])
     last = [p for p in series if p["quantity"] == "consumption" and p["resolution"] == "1h"][-1]["points"][-1]

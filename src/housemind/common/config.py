@@ -121,6 +121,8 @@ class Device(Model):
     capacity_kwh: float | None = Field(default=None, gt=0)
     max_charge_kw: float | None = Field(default=None, gt=0)
     max_discharge_kw: float | None = Field(default=None, gt=0)
+    tank_litres: float | None = Field(default=None, gt=0)  # water heater: size of the tank (D-69)
+    cop: float | None = Field(default=None, gt=0)  # water heater: efficiency on the nameplate, if known
 
     @model_validator(mode="after")
     def has_its_limits(self):
