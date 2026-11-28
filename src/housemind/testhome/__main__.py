@@ -7,7 +7,8 @@
 ``csv`` writes the hourly series of the NIST home in the plain form the replay reads (time in UTC, kW), so
 the services image does not need the libraries that read the study's files. Any other home can be replayed
 from a CSV of the same form. ``run`` prepares Home Assistant (HA_URL) and replays the home declared in
-HOUSE_CONFIG; the token, the owner's password and the replay state stay in TESTHOME_DIR.
+HOUSE_CONFIG, with the power of the devices HouseMind commands (devices.py); the token, the owner's password
+and the replay state stay in TESTHOME_DIR.
 """
 
 import argparse
@@ -20,9 +21,10 @@ from pathlib import Path
 from housemind.common.config import load_config
 from housemind.common.settings import Settings
 from housemind.connector.homeassistant import HomeAssistant
-from housemind.connector.monitoring import post
+from housemind.connector.monitoring import get, post
 from housemind.simulation import read_nist, read_series
 from housemind.testhome.check import report, run_check
+from housemind.testhome.devices import TestDevices
 from housemind.testhome.onboarding import TOKEN_FILE, onboard
 from housemind.testhome.replay import replay, sensors_to_replay
 
@@ -60,7 +62,21 @@ def run(args):
     def write_state(entity, body):
         post(base_url, token, f"states/{entity}", body)
 
-    replay(lambda: HomeAssistant(base_url, token), write_state, pairs, folder() / "replay.json", args.live_days)
+    def read_state(entity):
+        try:
+            return get(base_url, token, f"states/{entity}")
+        except (OSError, ValueError):  # not there yet, or Home Assistant restarting
+            return None
+
+    replay(
+        lambda: HomeAssistant(base_url, token),
+        write_state,
+        pairs,
+        folder() / "replay.json",
+        args.live_days,
+        devices=TestDevices(),
+        read=read_state,
+    )
 
 
 def main():

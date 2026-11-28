@@ -8,6 +8,9 @@
 # End-to-end check against the replayed data (waits until everything holds, at most 25 minutes):
 #   docker compose -f deploy/compose.yaml -f deploy/test-home.yaml run --rm check
 # To start again from scratch: ... down -v (removes the volumes of the services too).
+# Closed loop with real commands on the devices of the test home (HOUSE-121), from the repository root, with the
+# token copied out of the testhome volume (exec replay cat /run/housemind/testhome/homeassistant > a local file):
+#   TEST_HOME_URL=http://127.0.0.1:8123 TEST_HOME_TOKEN_FILE=<that file> pytest tests/test_closed_loop_commands.py
 services:
   homeassistant:
     image: ghcr.io/home-assistant/home-assistant:2026.10.4

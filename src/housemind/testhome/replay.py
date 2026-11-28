@@ -6,7 +6,9 @@ imported once as long-term statistics, the history a real home would have. From 
 replay writes each sensor's state, as the sensor would, and Home Assistant builds its own 5-minute and hourly
 statistics from it. The shift is kept in a small file, so a restart goes on from where it was.
 
-The sensors are the ones the home file declares for consumption and production, as power in W or kW.
+The sensors are the ones the home file declares for consumption and production, as power in W or kW. With
+``devices`` (devices.TestDevices, HOUSE-121) the replay also reads the entities HouseMind commands and adds their
+power to the recorded consumption, and writes the temperatures their thermostats read.
 """
 
 import json
@@ -119,10 +121,10 @@ def wait_until_stored(ha, last, sleep=time.sleep, timeout_s=600):
             waited += 2
 
 
-def state_of(sensor, series, shift, now):
-    """The state body of a sensor for the hour that contains ``now``."""
+def state_of(sensor, series, shift, now, extra_kw=0.0):
+    """The state body of a sensor for the hour that contains ``now``, plus ``extra_kw`` of commanded devices."""
     value = series.get(floor(now, HOUR) - shift)
-    state = "unavailable" if value is None else f"{value * TO_UNIT[sensor.unit]:.1f}"
+    state = "unavailable" if value is None else f"{(value + extra_kw) * TO_UNIT[sensor.unit]:.1f}"
     attributes = {
         "unit_of_measurement": sensor.unit,
         "device_class": "power",
@@ -140,6 +142,8 @@ def replay(
     live_days=28,
     clock=lambda: datetime.now(UTC),
     sleep=time.sleep,
+    devices=None,
+    read=None,
 ):
     """Import what is missing of the past, then write the live readings until the data are over."""
     times = sorted({t for _, series in pairs for t in series})
@@ -153,7 +157,10 @@ def replay(
         save_shift(state_path, first, end, shift, current)  # from here the test home counts as ready
     log.info("live from %s; data until %s", utc_text(current), utc_text(end + shift))
     while (now := clock()) < end + shift:
-        for sensor, series in pairs:
-            post(sensor.source, state_of(sensor, series, shift, now))
+        extra_kw, sensors = devices.step(read, now) if devices is not None else (0.0, {})
+        for i, (sensor, series) in enumerate(pairs):  # the first is the consumption
+            post(sensor.source, state_of(sensor, series, shift, now, extra_kw if i == 0 else 0.0))
+        for entity, body in sensors.items():
+            post(entity, body)
         sleep(max((floor(now, EVERY) + EVERY - clock()).total_seconds(), 1))
     log.info("the dataset is over: remove the test home volumes to start again")

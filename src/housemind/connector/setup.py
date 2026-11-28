@@ -151,6 +151,7 @@ CONTROL_DOMAINS = (
     "input_boolean",
     "humidifier",
     "button",
+    "input_button",
 )
 
 
