@@ -184,11 +184,12 @@ def test_platt_moves_a_probability_that_runs_too_high():
     assert abs(calibrated.mean() - outcome.mean()) < abs(reported.mean() - outcome.mean()) / 3
 
 
-def test_the_planner_keeps_the_24_hour_plan_on_the_2_hour_forecasts():
+def test_the_planner_plans_on_the_24_hour_forecasts_and_reads_the_2_hour_ones():
     planner = Planner(clock=lambda: START)
     service = SimpleNamespace(name="planner", config=load_config(EXAMPLE), bus=FakeBus())
     event = ForecastsUpdated(
         source="forecaster", issued_at=START, quantity="consumption", horizon="2h", method="24h", steps=[]
     )
     planner.on_forecast(service, event)
-    assert planner.forecasts == {}
+    assert service.bus.sent == []  # no plan from a 2-hour forecast: the next hourly plan reads it (HOUSE-102)
+    assert planner.forecasts == {("consumption", "2h"): event}

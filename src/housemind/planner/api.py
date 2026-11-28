@@ -9,8 +9,8 @@ import sqlite3
 from datetime import UTC, datetime
 
 from housemind.common.api import Api
-from housemind.common.rules import PROFILE_LABELS
-from housemind.planner.job import stored_rules
+from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS
+from housemind.planner.job import stored_comfort_level, stored_rules
 from housemind.planner.modes import all_to_advice, missing_for_automatic, modes, set_mode, would_have_sent
 
 
@@ -43,6 +43,7 @@ class PlannerApi:
         db = self.db()
         try:
             profile, rules, presence = stored_rules(db, self.config.devices)
+            level = stored_comfort_level(db)
             changed = db.execute("SELECT MAX(changed_at) AS at, MAX(changed_by) AS by FROM rules").fetchone()
         finally:
             db.close()
@@ -51,6 +52,8 @@ class PlannerApi:
             "profiles": PROFILE_LABELS,
             "rules": rules,
             "presence": presence,
+            "comfort_level": level,
+            "comfort_levels": COMFORT_LABELS,
             "changed_at": changed["at"],
             "changed_by": changed["by"],
         }

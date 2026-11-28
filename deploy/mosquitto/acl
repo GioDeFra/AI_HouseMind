@@ -28,6 +28,8 @@ topic write housemind/health/forecaster
 user planner
 topic read housemind/forecasts/updated
 topic read housemind/devices/models
+topic read housemind/series/updated
+topic read housemind/weather/updated
 topic read housemind/rules/changed
 topic read housemind/commands/result
 topic write housemind/plan/updated

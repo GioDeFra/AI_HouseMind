@@ -169,12 +169,14 @@ class DevicesUpdated(Event):
 
 
 class RulesChanged(Event):
-    """Every rule of the home at once, from the pages (D-37), and the presence and night sources (D-41).
+    """Every rule of the home at once, from the pages (D-37), the presence and night sources (D-41) and how much
+    comfort weighs in the plan (D-68).
 
     Published retained: a planner that starts later, or again after a new home file, still receives it.
     """
 
     profile: Literal["saving", "balanced", "comfort"]
     rules: list[dict]
+    comfort_level: Literal["saving", "balanced", "comfort"] = "balanced"
     presence: dict | None = None
     changed_by: str | None = None
