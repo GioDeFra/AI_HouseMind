@@ -6,7 +6,7 @@ HouseMind reads the home's sensors and controls its devices through Home Assista
 
 It is installed as a **Home Assistant add-on**.
 
-> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.8.0): five services read a home through Home Assistant, check and store its data, forecast consumption, solar production and the heat pump 24 hours and 2 hours ahead, plan the battery and give advice, with tests, security checks and monitoring. The forecasts use the same inputs as the study, and the study itself (cross-validation, tuning, calibrated band) runs on each home from a paired PC of the family. A guided setup page writes the configuration of the home, with its devices, rules and past readings, and a control page lets the administrator follow and correct HouseMind. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
+> **Early stage.** On the development house (NIST) the data are prepared and the method is studied end to end: forecasts of solar production, heat pump and household consumption, 24 hours and 2 hours ahead, and an optimizer that plans the battery, heat pump, water heater, appliances and dehumidifier. The production code has started (v0.9.0): five services read a home through Home Assistant, check and store its data, forecast consumption, solar production and the heat pump 24 hours and 2 hours ahead, plan the battery, heat pump, water heater, appliances and dehumidifier with the study's own optimizer and give advice for each device, starting each plan from the measured charge of a real battery and the measured temperature of the water heater's tank when the home has those sensors, with tests, security checks and monitoring. The forecasts use the same inputs as the study, and the study itself (cross-validation, tuning, calibrated band) runs on each home from a paired PC of the family; the models of the devices are learned on each home's history, and any other sensor the family adds is tried as an input and kept only if the study finds it lowers the error. A guided setup page writes the configuration of the home, with its devices, rules and past readings, and a control page lets the administrator follow and correct HouseMind. A recorded home replayed in a real Home Assistant is checked end to end every week, and a read-only probe looks at the Home Assistant of a real home; HouseMind has not yet run on a real home, and there is no installable add-on yet. Progress is tracked in the [roadmap](#roadmap) below and on Jira.
 
 ## Results on the development house
 
@@ -28,7 +28,13 @@ The study that the trainer repeats on each home gives the same scores as the not
 | Solar production | 25.42 / 25.41 % | 21.62 / 21.58 % |
 | Heat pump | 33.60 / 31.95 % | 32.71 / 32.08 % |
 
-The P10–P90 coverage is within 3 points everywhere. The heat pump at 24 h is 5 % above the notebook, which also reads the simulated alarm; that input does not reach the forecaster yet.
+The P10–P90 coverage is within 3 points everywhere. The heat pump at 24 h is 5 % above the notebook, which also reads the simulated alarm; from v0.9.0 the alarm, or any source of home empty the family chooses, reaches the forecaster too.
+
+The planner and the notebook plan with the same program (`src/housemind/planner/optimizer.py`): replayed with it, the
+notebook gives the same results to the last digit on the summer week and the same steps as its saved year on the first
+week. A closed loop with every device on a synthetic home, run in CI, never goes beyond a limit and costs less than the
+same home with every device on its own controller; on one efficiency core, the size of a small home server, a plan of
+the whole home takes about 1 s in the median and 12.5 s at worst on the NIST summer week, 0.1 s in winter.
 
 ## Demo
 
@@ -91,7 +97,8 @@ flowchart LR
 | **M3** · Test home | Simulator of the NIST home inside Home Assistant, and a first read-only connection to a real Home Assistant | Done: test home replayed in Home Assistant, end-to-end check against the replayed data, feature list kept with each model, read-only probe (v0.6.0) |
 | **M4** · Setup | Guided setup, preferences and roles | Done: setup page for home, contract and sensors, devices with limits proposed from brand and model, CSV history, rules with three profiles, presence and night sources, control page for administrators (v0.7.0) |
 | **M5** · Forecasts | The study of the notebooks run on each home (cross-validation, tuning, calibration) on a paired PC or the user's own cloud; the same features in study and production; 2-hour models; heat pump | Done: one feature module shared by notebooks and services, the study on a paired PC in Docker (time folds, window chosen by the folds, Optuna, calibrated band, MLflow and Evidently reports, past weather from the Open-Meteo archive), 2-hour models every 15 minutes, heat pump forecast, changes in the home declared or found, quality checks in CI (v0.8.0) |
-| **M6** · Advice | Full optimizer (heat pump, water heater, appliances), dashboard, assistant | To do |
+| **M6a** · Optimizer | The study's optimizer in the planner, for every device of the home | Done: device models learned on each home (tank, thermal and humidity models, cycle profiles), one optimizer for notebook and planner, three comfort levels, heat pump forecast or managed, home empty and night in real time, hot water forecast, real battery and tank state from their sensors, extra sensors tried by the study and kept only when they help, advice for every device and "start when convenient" from Home Assistant, closed-loop check of every device, solve time on the control page (v0.9.0) |
+| **M6b** · Advice | Dashboard, assistant, proactive notifications | To do |
 | **M7** · Automatic | Device control, one device at a time | To do |
 | **M8** · Release | Installable add-on; dress rehearsal on a real home and server | To do |
 
@@ -104,7 +111,7 @@ database, and they talk through MQTT events (a Mosquitto broker inside the add-o
 |---|---|
 | `connector` | The only contact with Home Assistant: readings, history, commands, notifications; weather and prices |
 | `forecaster` | Baseline rules and quantile XGBoost for solar, consumption and heat pump, 24 h and 2 h; nightly comparison, weekly retraining, drift, changes in the home |
-| `planner` | 24-hour plan every hour and on events; advice, device modes, commands in automatic mode, notifications |
+| `planner` | 24-hour plan of every device in 15-minute steps, every hour and when something changes; advice, device modes, commands in automatic mode, notifications |
 | `assistant` | Chat with the LLM via API; the only service holding the API key; read-only |
 | `web` | Dashboard, setup, rules and chat through Ingress |
 
@@ -170,7 +177,7 @@ docker compose -f deploy/compose.yaml up -d --build
 
 The connector reads Home Assistant with `HA_URL` and `HA_TOKEN` from `.env` (in the add-on the Supervisor provides both): the first time it imports the hourly history (`HISTORY_DAYS`, default 365), then the 5-minute statistics every 5 minutes, and once an hour a weather forecast from Open-Meteo.
 
-The services pass data to each other inside MQTT events: the connector sends the hourly series and the weather, the forecaster sends the forecast in use (baseline rule or model, chosen by a nightly comparison), the planner plans the battery and writes advice. To run the closed loop (forecast, plan, act, again every hour) on an hourly CSV in kW:
+The services pass data to each other inside MQTT events: the connector sends the hourly series and the weather, the forecaster sends the forecast in use (baseline rule or model, chosen by a nightly comparison), the planner plans every device whose model is ready and writes advice. To run the closed loop (forecast, plan, act, again every hour) on an hourly CSV in kW:
 
 ```bash
 python -m housemind.simulation --house houses/nist.yaml --nist ./data --test-days 28
