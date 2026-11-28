@@ -169,6 +169,8 @@ def test_the_plan_changes_when_the_home_is_left_empty(planning):
 def test_at_most_three_messages_a_day(planning, monkeypatch):
     planner, service, issued = planning
     monkeypatch.setattr("housemind.planner.job.NOTIFY_FROM_EUR", -1e9)  # every plan worth a message
+    monkeypatch.setattr("housemind.planner.notify.COOLDOWN", timedelta(0))  # and no pause between the same ones
+    monkeypatch.setattr("housemind.planner.job.quiet", lambda known, now, tz: False)  # nor quiet hours
     for _ in range(5):
         planner.plan(service, issued, reason="rules")
     sent = [t for t, *_ in service.bus.sent if t == "housemind/notifications/send"]

@@ -123,4 +123,12 @@ MIGRATIONS = [
         eur REAL NOT NULL
     );
     """,
+    # Proactive notifications (HOUSE-113, D-72): what went out and when, for the pause before the same one again.
+    """
+    CREATE TABLE notified (
+        key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        sent_at TEXT NOT NULL
+    );
+    """,
 ]

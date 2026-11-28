@@ -153,8 +153,13 @@ class PlanUpdated(Event):
 
 
 class Notification(Event):
+    """A message for the family. One the planner's rules decided (D-72) carries its ``kind`` and ``facts``: the
+    connector may have the assistant reword it, and sends the message itself when the assistant cannot."""
+
     title: str
     message: str
+    kind: str | None = None
+    facts: dict | None = None
 
 
 class TrainingDecision(Event):
