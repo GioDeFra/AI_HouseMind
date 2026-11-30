@@ -43,6 +43,20 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -q --cov
 
+  browser:
+    name: Pages in a browser (Playwright)
+    # Playwright 1.56 has no Chromium build for ubuntu-latest (26.04) yet
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -e ".[dev]" playwright==1.56.0
+      - run: playwright install --with-deps chromium
+      # the same tests are skipped in the job above, which has no browser
+      - run: pytest -q tests/test_browser.py
+
   dependencies:
     name: Known vulnerabilities (pip-audit)
     runs-on: ubuntu-latest
