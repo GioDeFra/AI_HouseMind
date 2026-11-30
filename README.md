@@ -266,7 +266,7 @@ The PC downloads the data over the home network, searches the hyperparameters wi
 1. **Environment.** `conda env create -f environment.yml`, then `pip install -e ".[dev]"`. Package versions are pinned in `environment.yml` and `requirements.txt`; models and synthetic data use fixed seeds.
 2. **Data.** Download the NIST NZERTF Year 2 data (see `notebooks/dataset_selection.ipynb` and `documents/NIST/`) into `DATA_DIR`. Datasets are never committed.
 3. **Study.** Run the notebooks in the order their first cell gives, starting from `csv_to_parquet` and `eda/01_metadata_selection`. Every model run is logged to MLflow (see above) with its metrics and files.
-4. **Product.** `pytest` runs every test on synthetic data, as the CI does; `DATA_DIR=./data pytest tests/test_real_data.py` adds the closed loop on the NIST home; the simulation command above prints the full table.
+4. **Product.** `pytest` runs every test on synthetic data, as the CI does (the browser tests need `pip install playwright` and `playwright install chromium`, otherwise they are skipped); `DATA_DIR=./data pytest tests/test_real_data.py` adds the closed loop on the NIST home; the simulation command above prints the full table.
 
 ## Repository layout
 
@@ -289,7 +289,7 @@ The PC downloads the data over the home network, searches the hyperparameters wi
 | `tests/` | Tests of the services, run with pytest |
 | `houses/` | Configuration of each home: sensors, devices, tariff |
 | `deploy/` | Docker Compose for the services; `deploy/mosquitto/` broker settings, users and topic permissions; `deploy/monitoring/` Prometheus, alert rules and the Grafana dashboard; `deploy/test-home.yaml` and `deploy/homeassistant/` the test home |
-| `.github/` | CI: repository checks, ruff, pytest and the Docker images |
+| `.github/` | CI: repository checks, ruff, pytest, the pages in a browser (Playwright) and the Docker images |
 
 Each notebook lists in its first cell the notebooks to run before it.
 
