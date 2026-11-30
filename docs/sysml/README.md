@@ -1,7 +1,7 @@
 # HouseMind system model (SysML v2)
 
 HouseMind in four views, from the model in [`housemind.sysml`](housemind.sysml). The complete list of requirements is
-on Confluence (02 · Requirements); the detailed architecture on 03 · Architettura.
+on Confluence (02 · Requirements); the detailed architecture on 03 · Architecture.
 
 ## 1. What HouseMind must achieve
 

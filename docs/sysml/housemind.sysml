@@ -1,6 +1,6 @@
 package HouseMind {
     doc /* System model of HouseMind in four views: requirements, blocks, hourly cycle, device states.
-     * The full list of requirements is on Confluence (02 · Requirements), the detailed architecture on 03 · Architettura.
+     * The full list of requirements is on Confluence (02 · Requirements), the detailed architecture on 03 · Architecture.
      */
 
     private import ScalarValues::*;
