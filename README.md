@@ -121,7 +121,7 @@ The heavy study of each home runs outside the add-on, on a PC of the family pair
 once the study is sent.
 
 In development each service runs in its own container with Docker Compose, next to Home Assistant and the simulator.
-Details are on Confluence, page *03 · Architettura*.
+Details are on Confluence, page *03 · Architecture*.
 
 ## Privacy
 
@@ -135,7 +135,7 @@ Details are on Confluence, page *03 · Architettura*.
 - Without internet, forecasts, plan and commands keep working. Only the assistant stops.
 - Raw readings are kept **90 days**; the user can **export or delete** all the data.
 - Every service has its own user on the MQTT broker and may use only its own topics. Threats, risks and the
-  ALTAI checklist are on Confluence, page *11 · Sicurezza, privacy e rischi*.
+  ALTAI checklist are on Confluence, page *11 · Security, privacy and risks*.
 
 ## Development environment
 

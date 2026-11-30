@@ -1,6 +1,6 @@
 # Data contract for the sensor readings HouseMind receives from a home.
 # Format: Open Data Contract Standard (ODCS) v3.2.0, https://bitol-io.github.io/open-data-contract-standard/
-# The rules referenced by id (T1, Q3, A2...) are explained on Confluence, page 10 · Contratto dati e regole dati.
+# The rules referenced by id (T1, Q3, A2...) are explained on Confluence, page 10 · Data contract and data rules.
 
 apiVersion: v3.2.0
 kind: DataContract

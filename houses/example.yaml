@@ -1,5 +1,5 @@
 # Example home configuration. Copy it to houses/<your-home>.yaml and replace the values with your own.
-# Format: Confluence page 09 · Configurazione della casa (D-26).
+# Format: Confluence page 09 · Home configuration (D-26).
 # Every source is a Home Assistant entity id; HouseMind reads only the sensors listed here.
 # Only home, tariff, sensors.consumption and one device are required; everything else can be left out.
 

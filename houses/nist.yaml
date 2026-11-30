@@ -1,5 +1,5 @@
 # Home configuration of the NIST Net-Zero Energy Residential Test Facility (development home).
-# Format: Confluence page 09 · Configurazione della casa (D-26). The sources are the dataset column names;
+# Format: Confluence page 09 · Home configuration (D-26). The sources are the dataset column names;
 # in a real home they are Home Assistant entity ids, written by the setup.
 
 version: 1
