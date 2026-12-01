@@ -41,7 +41,7 @@ class Services:
             return {
                 "saving_today_eur": 0.42,
                 "saving_month_eur": 6.1,
-                "advice": [{"text": "Avvia la lavatrice alle 13:00"}],
+                "advice": [{"device": "lavatrice", "text": "Start the washing machine at 13:00", "at": HOURS[13]}],
                 "plan": {"hours": HOURS, "devices": {"lavatrice": [0.0] * 24}, "saving_eur": 0.55},
                 "comfort": None,
             }
@@ -57,7 +57,7 @@ class Services:
     def post(self, path, body):
         self.changes.append(("POST", path, body))
         if path == "/chat":
-            return {"answer": f"Hai chiesto: {body['question']}. Oggi risparmi 0,42 €.", "source": "llm"}
+            return {"answer": f"You asked: {body['question']} Today you save €0.42.", "source": "llm"}
         if path == "/modes/advice":
             return {"changed": ["lavatrice"]}
         raise ApiError(404, path)
@@ -94,7 +94,7 @@ def open_as(browser, home):
     contexts = []
 
     def open_page(user, path=""):
-        context = browser.new_context(extra_http_headers={"X-Remote-User-Id": user}, locale="it-IT")
+        context = browser.new_context(extra_http_headers={"X-Remote-User-Id": user}, locale="en-GB")
         contexts.append(context)
         page = context.new_page()
         page.goto(url + path)
@@ -111,23 +111,23 @@ def test_an_administrator_goes_through_the_setup_and_saves_the_home(open_as, hom
     page = open_as(ADMIN)
     expect(page.locator("#user")).to_have_text("Gio")
     expect(page.locator("#home-name")).to_be_visible()
-    page.fill("#home-name", "Casa di prova")
+    page.fill("#home-name", "Test home")
     steps = page.locator("#steps button")
-    expect(steps.first).to_have_text("1. Casa e contratto")
-    steps.filter(has_text="Riepilogo").click()
+    expect(steps.first).to_have_text("1. Home and contract")
+    steps.filter(has_text="Summary").click()
     expect(page.locator("#step-summary")).to_be_visible()
     page.click("#save")
-    expect(page.locator("#message")).to_contain_text("File della casa salvato")
-    assert load_config(path).home.name == "Casa di prova"
+    expect(page.locator("#message")).to_contain_text("Home file saved")
+    assert load_config(path).home.name == "Test home"
 
 
 def test_a_family_member_cannot_open_the_setup_or_the_control_page(open_as, home):
     url, services, path = home
     page = open_as(FAMILY)
-    expect(page.locator("#message")).to_have_text("La configurazione è solo per gli amministratori di Home Assistant.")
+    expect(page.locator("#message")).to_have_text("The setup is for Home Assistant administrators only.")
     expect(page.locator("footer")).to_be_hidden()
     page.goto(url + "admin.html")
-    expect(page.locator("#message")).to_have_text("Questa pagina è solo per gli amministratori di Home Assistant.")
+    expect(page.locator("#message")).to_have_text("This page is for Home Assistant administrators only.")
     expect(page.locator("#all-advice")).to_be_hidden()
     # and asking the API by hand from the same browser gives the same answer
     for method, api in (("GET", "api/control"), ("GET", "api/setup"), ("POST", "api/modes/advice")):
@@ -154,7 +154,7 @@ def test_the_control_page_sends_every_device_back_to_advice(open_as, home):
     expect(page.locator("#devices")).to_contain_text("lavatrice")
     expect(page.locator("#forecasts")).to_contain_text("not in this test")  # one part down, the page still opens
     page.click("#all-advice")
-    expect(page.locator("#message")).to_have_text("Tutti i dispositivi sono in consigli.")
+    expect(page.locator("#message")).to_have_text("All devices are in advice.")
     assert ("POST", "/modes/advice", {"user": "Gio"}) in services.changes
 
 
@@ -162,12 +162,18 @@ def test_the_control_page_sends_every_device_back_to_advice(open_as, home):
 def test_a_family_member_sees_the_dashboard_and_asks_the_assistant(open_as, home):
     _, services, _ = home
     page = open_as(FAMILY, "dashboard.html")
-    expect(page.locator("#savings")).to_contain_text("0,42 €")
-    expect(page.locator("#advice")).to_have_text("Avvia la lavatrice alle 13:00")
+    expect(page.locator("#saving-today")).to_have_text("€0.42")
+    expect(page.locator("#advice")).to_contain_text("Start the washing machine at 13:00")
+    expect(page.locator("#scene svg")).to_have_count(1)
     expect(page.locator("#today svg")).to_have_count(1)
     expect(page.locator("#plan svg")).to_have_count(1)
-    expect(page.locator("#forecasts")).to_contain_text("Non disponibile ora")
-    page.fill("#question", "Quanto risparmio oggi?")
+    expect(page.locator("#forecasts")).to_contain_text("Not available now")  # one part down, the page still opens
+    expect(page.locator("#map")).to_contain_text("No devices in the home file")
+    expect(page.locator("#rules")).to_contain_text("not in this test")
+    page.fill("#question", "How much do I save today?")
     page.click("#chat button")
-    expect(page.locator("#answer")).to_have_text("Hai chiesto: Quanto risparmio oggi?. Oggi risparmi 0,42 €.")
-    assert services.changes == [("POST", "/chat", {"question": "Quanto risparmio oggi?"})]
+    expect(page.locator("#chat-log .msg.user")).to_have_text("How much do I save today?")
+    expect(page.locator("#chat-log .msg.assistant")).to_have_text(
+        "You asked: How much do I save today? Today you save €0.42."
+    )
+    assert services.changes == [("POST", "/chat", {"question": "How much do I save today?"})]

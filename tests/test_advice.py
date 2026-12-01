@@ -53,12 +53,12 @@ def test_every_device_gets_a_concrete_sentence(config, models, house):  # noqa: 
     assert set(advice) == {"battery", "washing_machine", "boiler", "dehumidifier"}
     start = f"{(START + plan.devices['washing_machine']['starts'][7] * STEP).astimezone(ROME):%H:%M}"
     text = advice["washing_machine"].text
-    assert text.startswith("Avvia washing machine ")
+    assert text.startswith("Start the washing machine ")
     found = [w.rstrip(".") for w in text.split() if ":" in w]
     assert found[0] <= start <= found[-1]  # the planned start, or a span around it that costs about the same
-    assert advice["boiler"].text.startswith(("Scalda l'acqua (boiler)", "Non serve scaldare"))
-    assert advice["dehumidifier"].text.startswith(("Accendi dehumidifier", "Tieni spento dehumidifier"))
-    assert advice["battery"].text.startswith(("Carica la batteria", "Usa la batteria"))
+    assert advice["boiler"].text.startswith(("Heat the water (boiler)", "No need to heat"))
+    assert advice["dehumidifier"].text.startswith(("Turn on the dehumidifier", "Keep the dehumidifier off"))
+    assert advice["battery"].text.startswith(("Charge the battery", "Use the battery"))
     safe = copy.copy(plan)
     safe.fallback = True
     assert advise(safe, config, ROME, *prices(plan, config)) == []  # a safe plan leaves every device alone
@@ -70,8 +70,8 @@ def test_the_heat_pump_advice_is_the_thermostat_setpoint(house, thermal):  # noq
     k.series["indoor_temperature"] = {START - n * STEP: 23.0 for n in range(1, 8)}
     plan = plan_home(k)
     (advice,) = [a for a in advise(plan, cfg, ROME, *prices(plan, cfg)) if a.device == "heat_pump"]
-    setpoint = f"{plan.devices['heat_pump']['temp'][0]:.1f}".replace(".", ",")
-    assert advice.text.startswith(f"Porta il termostato (heat pump) a {setpoint} °C") and advice.now
+    setpoint = f"{plan.devices['heat_pump']['temp'][0]:.1f}"
+    assert advice.text.startswith(f"Set the thermostat (heat pump) to {setpoint} °C") and advice.now
 
 
 def test_a_plan_made_within_the_hour_also_advises_the_heat_pump(house, thermal):  # noqa: F811
@@ -151,7 +151,7 @@ def test_a_request_plans_again_at_once_and_ends_when_the_cycle_starts(planning):
     reasons = [r["reason"] for r in db.execute("SELECT reason FROM plans ORDER BY id")]
     assert reasons == ["hourly", "cycle"]
     texts = [r["text"] for r in db.execute("SELECT text FROM advice WHERE device = 'washing_machine'")]
-    assert len(texts) == 1 and texts[0].startswith("Avvia washing machine")
+    assert len(texts) == 1 and texts[0].startswith("Start the washing machine")
     assert db.execute("SELECT status FROM requests").fetchone()[0] == "planned"
     # the family pressed start: its own power says so, and the next plan no longer places it
     point = SeriesPoint(start=issued + 2 * HOUR, kw=0.5)
@@ -161,7 +161,7 @@ def test_a_request_plans_again_at_once_and_ends_when_the_cycle_starts(planning):
     planner.on_series(service, series)
     planner.plan(service, issued)
     assert db.execute("SELECT status FROM requests").fetchone()[0] == "done"
-    assert planner.last_plan.devices == {} and "nessun ciclo" in planner.last_plan.left_alone["washing_machine"]
+    assert planner.last_plan.devices == {} and "no cycle" in planner.last_plan.left_alone["washing_machine"]
     # a request for a time already past is not kept
     planner.on_request(service, CycleRequested(source="connector", device="washing_machine", finish_by=issued - HOUR))
     assert db.execute("SELECT COUNT(*) FROM requests").fetchone()[0] == 1

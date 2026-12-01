@@ -268,7 +268,7 @@ def test_a_sudden_change_waits_for_the_administrator(db, tmp_path):
     forecaster.daily(service, "consumption", TZ, now, now)
     forecaster.daily(service, "consumption", TZ, now, now)  # asked once, not every night
     notes = [e for topic, e in service.bus.sent if topic == "housemind/notifications/send"]
-    assert len(notes) == 1 and "volte" in notes[0].message
+    assert len(notes) == 1 and "times the usual" in notes[0].message
     assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == versions  # nothing trained
     forecaster.on_decision(service, TrainingDecision(source="web", quantity="consumption", approve=True))
     assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == versions + 1

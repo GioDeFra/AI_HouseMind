@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 
 from housemind.common.api import Api, ApiError, Raw
 from housemind.common.times import utc_text
-from housemind.connector.csv_import import CsvMapping, import_csv, preview, remove_import
+from housemind.connector.csv_import import CsvMapping, import_csv, interval_of, preview, remove_import, times_of
 from housemind.connector.annotations import KINDS as ANNOTATIONS
 from housemind.connector.annotations import add_annotation, annotations_between, remove_annotation
 from housemind.connector.csv_match import propose_mapping
@@ -25,7 +25,7 @@ from housemind.connector.setup import SetupReads, home_assistant_view, presence_
 
 UPLOAD_FOR_S = 24 * 3600
 TRAINING_WINDOW = timedelta(days=365)  # D-54
-DELETE_WORD = "CANCELLA"  # typed by the user: deleting everything cannot be undone
+DELETE_WORD = "DELETE"  # typed by the user: deleting everything cannot be undone
 UPLOAD_NAME = "^[0-9a-f]{32}$"
 
 
@@ -194,7 +194,7 @@ class ConnectorApi:
 
     def configured(self):
         if self.config is None:
-            raise ApiError(409, "la casa non è ancora configurata: salva prima il file della casa")
+            raise ApiError(409, "the home is not set up yet: save the home file first")
         return self.config
 
     def request_rebuild(self, db, start, end, reason):
@@ -229,7 +229,25 @@ class ConnectorApi:
         sensors = [
             {"source": s.source, "role": role, "kind": str(s.kind), "unit": s.unit} for role, s in config.sensors.all()
         ]
-        return {"upload": upload, "preview": first, "mapping": propose_mapping(first, config), "sensors": sensors}
+        mapping = propose_mapping(first, config)
+        return {
+            "upload": upload,
+            "preview": first,
+            "mapping": mapping,
+            "sensors": sensors,
+            "interval": self.interval(path, mapping),
+        }
+
+    @staticmethod
+    def interval(path, mapping):
+        """The interval of the readings for the preview (HOUSE-126), or why it cannot be used."""
+        if not mapping["time_column"]:
+            return {"error": "no column with readable times: choose the time column and its format"}
+        try:
+            fields = ("time_column", "timezone", "time_format", "delimiter")
+            return interval_of(times_of(path, CsvMapping(columns={}, **{k: mapping[k] for k in fields})))
+        except ValueError as e:
+            return {"error": str(e)}
 
     def csv_import(self, request):
         config = self.configured()
@@ -249,12 +267,13 @@ class ConnectorApi:
             time_format=m.get("time_format") or None,
             decimal=m.get("decimal") or ".",
             delimiter=m.get("delimiter") or None,
+            interval_s=int(m["interval_s"]) if m.get("interval_s") else None,
         )
         if not mapping.columns:
             raise ValueError("no column matched to a sensor")
         db = self.db()
         try:
-            import_id, report = import_csv(db, path, mapping, config, name=body.get("name"))
+            import_id, report, interval = import_csv(db, path, mapping, config, name=body.get("name"))
             span = db.execute("SELECT MIN(ts), MAX(ts) FROM readings WHERE import_id = ?", (import_id,)).fetchone()
             if span[0]:
                 self.request_rebuild(db, span[0], span[1], f"import {import_id}")
@@ -268,6 +287,7 @@ class ConnectorApi:
             "problems": dict(report.rejected),
             "from": span[0],
             "to": span[1],
+            "interval": interval,
         }
 
     def imports(self, request):

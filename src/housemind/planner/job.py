@@ -432,11 +432,11 @@ class Planner:
             )
         ]
         if len(last) == BREAKER_AFTER and all(r in ("failed", "not_followed") for r in last):
-            set_mode(service.db, service.config, event.device, "advice", "interruttore di sicurezza", False, now)
+            set_mode(service.db, service.config, event.device, "advice", "safety breaker", False, now)
             message = (
-                f"{event.device} non ha seguito gli ultimi {BREAKER_AFTER} comandi ({event.detail or event.result}): "
-                "torna in consigli. Controlla il dispositivo e la sua entità in Home Assistant, poi riprova dalla "
-                "pagina di controllo."
+                f"{event.device} did not follow the last {BREAKER_AFTER} commands ({event.detail or event.result}): "
+                "it goes back to advice. Check the device and its entity in Home Assistant, then try again from the "
+                "control page."
             )
             service.bus.publish(
                 NOTIFICATIONS_SEND,

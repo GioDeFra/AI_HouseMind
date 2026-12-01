@@ -87,7 +87,7 @@ def command_for(device, plan, model):
             }
         else:
             return None
-        return {**call, "value": kw, "reason": "batteria secondo il piano"}
+        return {**call, "value": kw, "reason": "battery as planned"}
     planned = plan.devices.get(device.id)
     if planned is None:
         return None
@@ -102,17 +102,17 @@ def command_for(device, plan, model):
         return call and {
             **call,
             "value": target if "temperature" in call["data"] else kw,
-            "reason": "acqua calda secondo il piano",
+            "reason": "hot water as planned",
         }
     if device.kind == DeviceKind.HEAT_PUMP:
         # inside the comfort band of the hour, then in half degrees as thermostats take them
         setpoint = round(min(max(planned["temp"][0], planned["low"][0]), planned["high"][0]) * 2) / 2
         call = set_temperature(entity, setpoint) or on_off(entity, bool(planned["running"][0]))
-        return call and {**call, "value": setpoint, "reason": "temperatura secondo il piano"}
+        return call and {**call, "value": setpoint, "reason": "temperature as planned"}
     if device.kind == DeviceKind.DEHUMIDIFIER:
         on = bool(planned["on"][0])
         call = on_off(entity, on)
-        return call and {**call, "value": float(on), "reason": "umidità secondo il piano"}
+        return call and {**call, "value": float(on), "reason": "humidity as planned"}
     if device.kind == DeviceKind.SHIFTABLE_CYCLE:
         if not any(start == 0 for start in planned["starts"].values()):
             return None  # its start is later: nothing to do now
@@ -120,7 +120,7 @@ def command_for(device, plan, model):
             call = {"domain": domain_of(entity), "service": "press", "data": {}, "expect": {}}
         else:
             call = on_off(entity, True)
-        return call and {**call, "value": 1.0, "reason": "avvio del ciclo secondo il piano"}
+        return call and {**call, "value": 1.0, "reason": "cycle start as planned"}
     return None
 
 
@@ -130,21 +130,21 @@ def problems(device, command, plan, rules, model):
     value = command["value"]
     if device.kind == DeviceKind.BATTERY:
         if value > (device.max_charge_kw or device.capacity_kwh) + 1e-6:
-            found.append(f"carica di {value} kW oltre il massimo")
+            found.append(f"charge of {value} kW above the maximum")
         if -value > (device.max_discharge_kw or device.capacity_kwh) + 1e-6:
-            found.append(f"scarica di {-value} kW oltre il massimo")
+            found.append(f"discharge of {-value} kW above the maximum")
         reserve = rule(rules, "battery_reserve", device.id)
         lowest = (reserve["percent"] if reserve else 10.0) / 100 * device.capacity_kwh
         if plan.soc and min(plan.soc[:4]) < lowest - 1e-6:
-            found.append("la carica scenderebbe sotto la riserva")
+            found.append("the charge would fall below the reserve")
     elif device.kind == DeviceKind.WATER_HEATER and "temperature" in command["data"]:
         setpoint = tank_setpoint(device, model)
         low, high = max(SAFE_TANK_C[0], setpoint - TANK_BELOW_C), min(SAFE_TANK_C[1], setpoint + TANK_ABOVE_C)
         if not low <= value <= high:
-            found.append(f"temperatura dell'acqua {value} °C fuori da {low:g}-{high:g} °C")
+            found.append(f"water temperature {value} °C outside {low:g}-{high:g} °C")
     elif device.kind == DeviceKind.HEAT_PUMP and "temperature" in command["data"]:
         planned = plan.devices[device.id]
         low, high = max(SAFE_ROOM_C[0], planned["low"][0]), min(SAFE_ROOM_C[1], planned["high"][0])
         if not low - 0.25 <= value <= high + 0.25:  # half degrees of the thermostat
-            found.append(f"temperatura {value} °C fuori dalla fascia di comfort {low:g}-{high:g} °C")
+            found.append(f"temperature {value} °C outside the comfort band {low:g}-{high:g} °C")
     return found

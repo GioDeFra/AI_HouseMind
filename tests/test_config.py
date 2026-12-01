@@ -111,3 +111,15 @@ def test_unsupported_format_version(home_raw, write_config):
     home_raw["version"] = 2
     with pytest.raises(ConfigError, match="version 2"):
         load_config(write_config(home_raw))
+
+
+def test_a_device_may_say_its_room_and_floor(home_raw, write_config):
+    # where it is, for the map of the dashboard (HOUSE-126): optional, plain text the family writes
+    home_raw["devices"][0].update(room="Laundry", floor="Ground floor")
+    device = load_config(write_config(home_raw)).devices[0]
+    assert (device.room, device.floor) == ("Laundry", "Ground floor")
+    assert load_config(EXAMPLE).devices[0].room is None
+    for bad in ("", "x" * 41, "<b>Kitchen</b>", "Kitchen\n"):
+        home_raw["devices"][0]["room"] = bad
+        with pytest.raises(ConfigError):
+            load_config(write_config(home_raw))

@@ -219,24 +219,24 @@ def ready_models(known):
             continue
         model = known.models.get(device.id)
         if model is None:
-            left[device.id] = "nessun modello ancora"
+            left[device.id] = "no model yet"
         elif not model.get("ready"):
-            left[device.id] = model.get("reason") or "modello non pronto"
+            left[device.id] = model.get("reason") or "model not ready"
         elif device.kind == DeviceKind.HEAT_PUMP and not device.managed:
-            left[device.id] = "prevista: la comanda il suo termostato (D-67)"
+            left[device.id] = "forecast: its own thermostat runs it (D-67)"
         elif (
             device.kind == DeviceKind.HEAT_PUMP
             and latest(known.series.get("indoor_temperature", {}), known.start) is None
         ):
-            left[device.id] = "manca la temperatura interna di adesso"
+            left[device.id] = "the indoor temperature of now is missing"
         elif device.kind == DeviceKind.HEAT_PUMP and season_of(known) not in model["params"].get("seasons", []):
-            left[device.id] = "il modello termico non conosce ancora questa stagione"
+            left[device.id] = "the thermal model does not know this season yet"
         elif device.kind == DeviceKind.SHIFTABLE_CYCLE and device.id not in open_cycles:
-            left[device.id] = "nessun ciclo da avviare"
+            left[device.id] = "no cycle to start"
         elif device.kind == DeviceKind.DEHUMIDIFIER and not readings_for_humidity(known):
-            left[device.id] = "mancano temperatura e umidità interne di adesso"
+            left[device.id] = "the indoor temperature and humidity of now are missing"
         elif device.kind == DeviceKind.EV_CHARGER:
-            left[device.id] = "l'auto elettrica entra in una milestone successiva"
+            left[device.id] = "the electric car comes in a later milestone"
         else:
             in_plan[device.id] = model
     return in_plan, left
@@ -502,7 +502,7 @@ def battery_only(known, details, reason, began):
         without if safe.fallback else without - safe.saving_eur,
         without,
         True,
-        reason + ("" if safe.fallback else "; la batteria segue il piano di sola batteria"),
+        reason + ("" if safe.fallback else "; the battery follows the battery-only plan"),
         left_alone={**details["left_alone"], **{d: reason for d in details["in_plan"]}},
         solve_s=time.perf_counter() - began,
         without_kw=details["without_kw"].tolist(),
@@ -526,7 +526,7 @@ def plan_home(known, attempts=opt.ATTEMPTS):
         return idle(known, details)
     found = opt.solve(problem, attempts)
     if not found.found:
-        return battery_only(known, details, f"nessun piano nel tempo limite ({found.status})", began)
+        return battery_only(known, details, f"no plan within the time limit ({found.status})", began)
     broken = check(found, problem)
     if broken:
         plan = battery_only(known, details, "limiti violati: " + ", ".join(broken), began)

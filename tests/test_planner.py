@@ -158,7 +158,7 @@ def test_planner_plans_when_both_forecasts_arrive(config, tmp_path):
     assert not plan_event.fallback and plan_event.estimated_saving_eur > 0
     steps = db.execute("SELECT COUNT(*) FROM plan_steps WHERE device = 'battery'").fetchone()[0]
     assert steps == 96  # every 15 minutes of the next 24 hours
-    assert "batteria" in db.execute("SELECT text FROM advice").fetchone()["text"]
+    assert "battery" in db.execute("SELECT text FROM advice").fetchone()["text"]
     assert plan_event.estimated_saving_eur >= NOTIFY_FROM_EUR
     assert len(topics) == 1  # midnight is in the quiet hours: the advice waits on the pages (D-72)
 

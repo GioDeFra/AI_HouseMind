@@ -147,7 +147,7 @@ def test_the_planner_tells_the_pages_its_rules(planning, config, tmp_path):
     finally:
         server.shutdown()
     assert shown["profile"] == "balanced" and len(shown["rules"]) == len(base_rules(config.devices))
-    assert shown["profiles"]["saving"] == "Risparmio"
+    assert shown["profiles"]["saving"] == "Saving"
 
 
 # --- presence and night ----------------------------------------------------------------------------------------
@@ -187,7 +187,7 @@ def test_the_first_source_that_answers_decides():
     assert decide(choice, states, late) == {
         **decide(choice, states, late),
         "night": True,
-        "night_by": "Orario di sonno",
+        "night_by": "Sleep schedule",
     }
     # people only with consent, and "anyone out" or "everyone out" as the user chose
     people = next(s for s in choice["away"]["sources"] if s["kind"] == "people")
@@ -264,7 +264,7 @@ def test_the_page_publishes_the_rules_and_previews_last_night(tmp_path, config):
         body = {"profile": "saving", "rules": rules, "presence": choice, "comfort_level": "comfort"}
         assert ask(url, "/api/rules", body=body, method="PUT") == (200, {"published": True})
         topic, event, retain = bus.sent[0]
-        assert topic == "housemind/rules/changed" and retain and event.changed_by == "Sviluppo"
+        assert topic == "housemind/rules/changed" and retain and event.changed_by == "Developer"
         assert event.comfort_level == "comfort"  # D-68
         assert ask(url, "/api/rules", body={**body, "comfort_level": "luxury"}, method="PUT")[0] == 400
         bad = {**body, "rules": [{**rules[0], "params": {"percent": 500}}]}

@@ -12,9 +12,9 @@ import re
 from housemind.common.devices import KINDS, LONG_DELAY_HOURS, LONG_DELAY_WORDS
 
 PROFILES = ("saving", "balanced", "comfort")
-PROFILE_LABELS = {"saving": "Risparmio", "balanced": "Equilibrato", "comfort": "Comfort"}
+PROFILE_LABELS = {"saving": "Saving", "balanced": "Balanced", "comfort": "Comfort"}
 # How much comfort weighs in the plan, apart from the bands (D-68): the optimizer scales its penalties by the level
-COMFORT_LABELS = {"saving": "Risparmio", "balanced": "Bilanciato", "comfort": "Comfort"}
+COMFORT_LABELS = {"saving": "Saving", "balanced": "Balanced", "comfort": "Comfort"}
 
 # How each profile moves a value: (saving, comfort); balanced keeps the base values.
 SHIFTS = {
@@ -38,7 +38,7 @@ RANGES = {
     "percent": (0.0, 100.0),
 }
 TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-EV_MODES = {"ready_by", "solar_only", "now"}  # «Pronta per le…», «Solo sole», «Subito» (D-44)
+EV_MODES = {"ready_by", "solar_only", "now"}  # "Ready by…", "Sun only", "Now" (D-44)
 
 
 def base_rules(devices):

@@ -4,47 +4,47 @@
 # file: replace sensor.home_power and sensor.inverter_power with yours.
 title: HouseMind
 views:
-  - title: Oggi
+  - title: Today
     path: housemind
     cards:
       - type: glance
         title: HouseMind
         entities:
           - entity: sensor.housemind_status
-            name: Stato
+            name: Status
           - entity: sensor.housemind_saving_today
-            name: Risparmio oggi
+            name: Saving today
           - entity: sensor.housemind_saving_month
-            name: Risparmio del mese
+            name: Saving this month
           - entity: sensor.housemind_comfort
-            name: Temperatura
+            name: Temperature
       - type: markdown
-        title: Consigli
+        title: Advice
         content: >-
           {% for text in state_attr('sensor.housemind_advice', 'advice') or [] %}
           - {{ text }}
           {% else %}
-          Nessun consiglio per ora.
+          No advice for now.
           {% endfor %}
       - type: history-graph
-        title: Consumo e produzione
+        title: Consumption and production
         hours_to_show: 24
         entities:
           - entity: sensor.home_power
-            name: Consumo
+            name: Consumption
           - entity: sensor.inverter_power
-            name: Fotovoltaico
+            name: Solar
       - type: markdown
-        title: Previsione del consumo (P10–P90)
+        title: Consumption forecast (P10–P90)
         content: >-
           {% set f = 'sensor.housemind_forecast_consumption' %}
-          | Ora | P10 | P50 | P90 |
+          | Time | P10 | P50 | P90 |
           |---|---|---|---|
           {% for h in (state_attr(f, 'hours') or [])[:12] %}
           | {{ as_timestamp(h) | timestamp_custom('%H:%M') }} | {{ state_attr(f, 'p10')[loop.index0] }} | {{ state_attr(f, 'p50')[loop.index0] }} | {{ state_attr(f, 'p90')[loop.index0] }} |
           {% endfor %}
       - type: markdown
-        title: Piano dei dispositivi (kW per ora)
+        title: Plan of the devices (kW per hour)
         content: >-
           {% for s in states.sensor | selectattr('entity_id', 'search', '^sensor.housemind_plan_') %}
           **{{ s.attributes.friendly_name }}**: {{ s.attributes.kw[:12] | join(' · ') }}
@@ -53,19 +53,19 @@ views:
         title: Comfort
         entities:
           - entity: sensor.housemind_comfort
-            name: Temperatura interna
+            name: Indoor temperature
           - type: attribute
             entity: sensor.housemind_comfort
             attribute: humidity
-            name: Umidità
+            name: Humidity
             suffix: "%"
           - type: attribute
             entity: sensor.housemind_comfort
             attribute: low
-            name: Fascia, da
+            name: Band, from
             suffix: "°C"
           - type: attribute
             entity: sensor.housemind_comfort
             attribute: high
-            name: Fascia, a
+            name: Band, to
             suffix: "°C"

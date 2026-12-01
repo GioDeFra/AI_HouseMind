@@ -1,96 +1,450 @@
-// The home and its plan for everyone in the family (HOUSE-111): saving, advice, consumption and production,
-// forecasts with their band, the plan of each device, comfort.
+// The home and its plan for everyone in the family (HOUSE-111), in the look of the first prototype (HOUSE-126): the
+// home now, the saving, consumption and production of the last 24 hours, the plan of each device, the forecasts with
+// their band, the advice and the assistant.
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const NAMES = { consumption: 'Consumo', pv: 'Fotovoltaico', heat_pump: 'Pompa di calore' };
+const NAMES = { consumption: 'Consumption', pv: 'Solar', heat_pump: 'Heat pump' };
+const COLOURS = ['--s-hp', '--s-wh', '--s-cycles', '--s-dehum', '--s-base', '--s-grid'];  // one per device, in order
+const num = (v, digits = 0) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toFixed(digits));
+const kw = (v) => `${num(v, 1)} kW`;
+const euro = (v) => (v === null || v === undefined ? '–' : `${v < 0 ? '−' : ''}€${Math.abs(v).toFixed(2)}`);
+const clamp = (v, low = 0, high = 1) => Math.min(high, Math.max(low, v));
+const sum = (values) => values.reduce((a, b) => a + (b || 0), 0);
+const label = (id) => String(id).replaceAll('_', ' ');
+let current = {};
 
-function el(tag, attributes, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attributes || {})) {
-    if (k === 'class') node.className = v;
-    else if (v !== undefined && v !== null) node.setAttribute(k, v);
-  }
-  for (const child of children.flat()) {
-    if (child !== null && child !== undefined) node.append(child.nodeType ? child : String(child));
-  }
-  return node;
+function esc(text) {
+  const box = document.createElement('div');
+  box.textContent = text;
+  return box.innerHTML.replaceAll('"', '&quot;');
 }
 
-function svg(tag, attributes) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
-  return node;
-}
-
-const hour = (t) => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
-const euro = (v) => (v === null || v === undefined ? '-' : `${v.toFixed(2).replace('.', ',')} €`);
-
-// A small line chart: lines {name, values}, an optional band {low, high}, times on the horizontal axis.
-function chart(times, lines, band) {
-  const width = 640, height = 160, pad = 28;
-  const all = [...lines.flatMap((l) => l.values), ...(band ? [...band.low, ...band.high] : [])].filter((v) => v !== null);
-  const top = Math.max(0.1, ...all);
-  const x = (i) => pad + (i * (width - 2 * pad)) / Math.max(times.length - 1, 1);
-  const y = (v) => height - pad - (v / top) * (height - 2 * pad);
-  const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'chart', role: 'img' });
-  if (band) {
-    const upper = band.high.map((v, i) => `${x(i)},${y(v)}`);
-    const lower = band.low.map((v, i) => `${x(i)},${y(v)}`).reverse();
-    root.append(svg('polygon', { points: [...upper, ...lower].join(' '), class: 'band' }));
-  }
-  lines.forEach((line, k) => {
-    const points = line.values.map((v, i) => (v === null ? null : `${x(i)},${y(v)}`)).filter(Boolean);
-    root.append(svg('polyline', { points: points.join(' '), class: `line line-${k}` }));
-  });
-  for (let i = 0; i < times.length; i += Math.max(1, Math.floor(times.length / 6))) {
-    const label = svg('text', { x: x(i), y: height - 6, class: 'axis' });
-    label.textContent = hour(times[i]);
-    root.append(label);
-  }
-  const scale = svg('text', { x: 2, y: pad, class: 'axis' });
-  scale.textContent = `${top.toFixed(1)} kW`;
-  root.append(scale);
-  const legend = el('p', { class: 'hint' }, lines.map((l, k) => el('span', { class: `legend line-${k}` }, `${l.name} `)));
-  return el('div', {}, root, legend);
+function when(iso, withDay = true) {
+  const date = new Date(iso);
+  const hour = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return withDay ? `${date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${hour}` : hour;
 }
 
 function failed(part) {
-  return part && part.error ? el('p', { class: 'hint' }, `Non disponibile ora: ${part.error}`) : null;
+  return part && part.error ? `<p class="empty">Not available now: ${esc(part.error)}</p>` : null;
 }
 
-function show(data) {
-  const plan = data.plan || {};
-  $('savings').replaceChildren(
-    el('div', {}, el('strong', {}, euro(plan.saving_today_eur)), el('p', { class: 'hint' }, 'risparmio di oggi')),
-    el('div', {}, el('strong', {}, euro(plan.saving_month_eur)), el('p', { class: 'hint' }, 'risparmio del mese')),
-    el('div', {}, el('strong', {}, euro(plan.plan ? plan.plan.saving_eur : null)), el('p', { class: 'hint' }, 'previsto nelle prossime 24 ore')),
-  );
-  $('advice').replaceChildren(...((plan.advice || []).map((a) => el('li', {}, a.text))));
-  if (!(plan.advice || []).length) $('advice').replaceChildren(el('li', { class: 'hint' }, 'Nessun consiglio per ora.'));
+// --- the scene: the home now ---------------------------------------------------------------------------------------
+const SKY = [ // hour, top colour, horizon colour
+  [0, '#0a1230', '#1a2550'], [5, '#0a1230', '#1f2b5a'], [6.3, '#3b4b86', '#f6b27a'], [8, '#3f8fdc', '#bfe4f5'],
+  [17, '#3f8fdc', '#cfe9f5'], [19.8, '#4a3a7a', '#f28f5f'], [21.2, '#0f1838', '#2a2a5e'], [24, '#0a1230', '#1a2550'],
+];
+const hexMix = (a, b, share) => {
+  const parts = (color) => (color.startsWith('#') ? [0, 1, 2].map((i) => parseInt(color.slice(1 + 2 * i, 3 + 2 * i), 16)) : color.match(/[\d.]+/g).map(Number));
+  const pa = parts(a), pb = parts(b);
+  return `rgb(${[0, 1, 2].map((i) => Math.round(pa[i] + (pb[i] - pa[i]) * share)).join(' ')})`;
+};
+
+function panels() {
+  const out = [];
+  const edge = (y) => { const share = (y - 160) / 66; return [442 - 42 * share, 598 + 42 * share]; };
+  for (let r = 0; r < 2; r++) {
+    const y0 = 168 + r * 28, y1 = y0 + 25;
+    const [a0, b0] = edge(y0), [a1, b1] = edge(y1);
+    for (let c = 0; c < 6; c++) {
+      const at = (left, right, k) => left + (right - left) * k;
+      const k0 = (c + 0.04) / 6, k1 = (c + 0.96) / 6;
+      out.push(`<polygon class="module" points="${at(a0, b0, k0)},${y0} ${at(a0, b0, k1)},${y0} ${at(a1, b1, k1)},${y1} ${at(a1, b1, k0)},${y1}"/>`);
+    }
+  }
+  return out.join('');
+}
+
+const chip = (id, x, y) => `<g id="${id}" class="chip-group" transform="translate(${x} ${y})"><rect class="chip" y="-23" height="46" rx="14"/>
+  <circle class="chip-dot" r="5"/><text class="chip-label" y="-5"></text><text class="chip-value" y="15"></text></g>`;
+const flowPath = (id, d) => `<path class="flow" id="${id}" d="${d}"/><g class="arrows" id="${id}Arrows">${[0, 1, 2].map((k) =>
+  `<path class="arrow" d="M-7 -6 L3 0 L-7 6"><animateMotion dur="1.8s" begin="${(-0.6 * k).toFixed(1)}s" repeatCount="indefinite" rotate="auto" path="${d}"/></path>`).join('')}</g>`;
+
+function buildScene() {
+  const stars = [[90, 60], [180, 110], [260, 50], [350, 95], [640, 60], [720, 110], [800, 45], [900, 90], [950, 150], [50, 150], [470, 40], [560, 90]];
+  const cloud = (id, x, y, scale) => `<g class="cloud" id="${id}" style="--x:${x}px;--y:${y}px;--scale:${scale}"><ellipse cx="0" cy="0" rx="62" ry="20"/><ellipse cx="-26" cy="-12" rx="28" ry="18"/><ellipse cx="18" cy="-18" rx="36" ry="24"/></g>`;
+  $('scene').innerHTML = `<svg viewBox="0 0 1000 440" preserveAspectRatio="xMidYMax slice" role="img" aria-labelledby="sceneTitle">
+    <title id="sceneTitle">The home now</title>
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop id="skyTop" offset="0"/><stop id="skyLow" offset="0.85"/></linearGradient>
+      <radialGradient id="glow"><stop offset="0" stop-color="#fff3c4" stop-opacity="0.9"/><stop offset="0.3" stop-color="#ffd76a" stop-opacity="0.45"/><stop offset="1" stop-color="#ffd76a" stop-opacity="0"/></radialGradient>
+      <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f1e7"/><stop offset="1" stop-color="#e2d9c8"/></linearGradient>
+      <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b4f5c"/><stop offset="1" stop-color="#363945"/></linearGradient>
+    </defs>
+    <rect width="1000" height="440" fill="url(#sky)"/>
+    <g id="stars">${stars.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i % 3 ? 1.2 : 1.8}" fill="#fff"/>`).join('')}</g>
+    <g id="sunGroup"><circle r="110" fill="url(#glow)"/><circle r="26" fill="#ffe08a"/></g>
+    <g id="moonGroup"><circle r="22" fill="#e8ecf8"/><circle cx="9" cy="-5" r="19" id="moonCut"/></g>
+    <g id="clouds">${cloud('c1', 190, 110, 1.15)}${cloud('c2', 640, 80, 0.9)}</g>
+    <path d="M0 330 C150 270 300 300 450 320 S800 260 1000 320 V440 H0Z" fill="#6fa77c"/>
+    <path d="M0 362 C200 345 400 372 600 360 S850 350 1000 366 V440 H0Z" fill="#4f8a5f"/>
+    <g fill="#3c7350"><circle cx="150" cy="300" r="36"/><circle cx="118" cy="322" r="26"/><circle cx="182" cy="322" r="26"/></g><rect x="145" y="326" width="10" height="38" fill="#5a4636"/>
+    <g fill="#3c7350"><circle cx="745" cy="322" r="24"/><circle cx="725" cy="336" r="17"/><circle cx="765" cy="336" r="17"/></g><rect x="741" y="340" width="7" height="24" fill="#5a4636"/>
+    <g fill="none" stroke="#59606f" stroke-width="3" stroke-linejoin="round"><path d="M880 368 L898 196 L916 368 M886 310 H910 M890 262 H906 M872 220 H924 M878 240 H918 M886 310 L906 262 M910 310 L890 262"/></g>
+    <rect x="404" y="226" width="232" height="140" fill="url(#wall)"/>
+    <polygon points="384,230 442,156 598,156 656,230" fill="url(#roof)"/>
+    ${panels()}
+    <rect x="498" y="302" width="44" height="64" rx="3" fill="#7a5c43"/><circle cx="534" cy="336" r="2.5" fill="#e6c88a"/>
+    <g id="batteryUnit"><rect x="336" y="290" width="44" height="76" rx="6" fill="#2d3340"/><rect x="342" y="296" width="32" height="64" rx="3" fill="#191d26"/><path d="M360 318 L352 332 H358 L356 342 L364 328 H358Z" fill="#fff"/></g>
+    <rect id="night" width="1000" height="440" fill="#070b20"/>
+    <rect id="w1" x="424" y="246" width="56" height="44" rx="3"/><rect id="w2" x="560" y="246" width="56" height="44" rx="3"/>
+    <path d="M452 246 V290 M424 268 H480 M588 246 V290 M560 268 H616" stroke="#6b6355" stroke-width="2"/>
+    ${flowPath('fSunHome', 'M520 224 V302')}
+    ${flowPath('fHomeBattery', 'M500 342 C450 356 420 340 382 332')}
+    ${flowPath('fBatteryHome', 'M382 332 C420 340 450 356 500 342')}
+    ${chip('chipSun', 520, 122)}${chip('chipHome', 592, 324)}${chip('chipBattery', 358, 254)}
+  </svg>`;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('scene').querySelector('svg').pauseAnimations();
+  ['night', 'stars', 'moonGroup'].forEach((id) => { $(id).style.opacity = 0; });  // no fade from night when the page opens
+}
+
+function setFlow(id, power, color) {
+  const on = power > 0.05;
+  const path = $(id), arrows = $(`${id}Arrows`);
+  path.classList.toggle('on', on);
+  path.style.stroke = color;
+  arrows.style.display = on ? '' : 'none';
+  arrows.style.fill = color;
+}
+
+function setChip(id, name, value, color, visible = true) {
+  const group = $(id);
+  group.style.display = visible ? '' : 'none';
+  if (!visible) return;
+  const labelText = group.querySelector('.chip-label'), valueText = group.querySelector('.chip-value');
+  labelText.textContent = name;
+  valueText.textContent = value;
+  const width = Math.max(labelText.getComputedTextLength(), valueText.getComputedTextLength()) + 44;
+  const rect = group.querySelector('.chip');
+  rect.setAttribute('x', -width / 2);
+  rect.setAttribute('width', width);
+  group.querySelector('.chip-dot').setAttribute('cx', -width / 2 + 16);
+  group.querySelector('.chip-dot').style.fill = color;
+  labelText.setAttribute('x', -width / 2 + 28);
+  valueText.setAttribute('x', -width / 2 + 28);
+}
+
+function renderScene(data) {
+  // The sky follows the clock; the chips show the latest hour measured by Home Assistant and the battery as planned
+  // for this hour.
+  const now = new Date();
+  const hour = now.getHours() + now.getMinutes() / 60;
+  const k = SKY.findIndex((row, i) => hour >= row[0] && hour < SKY[i + 1][0]);
+  const share = (hour - SKY[k][0]) / (SKY[k + 1][0] - SKY[k][0]);
+  const arc = clamp((hour - 5.6) / 15);
+  const daylight = clamp(Math.sin(Math.PI * arc) * 2.2);
+  const up = hour > 5.6 && hour < 20.6;
+  $('moonCut').setAttribute('fill', hexMix(SKY[k][1], SKY[k + 1][1], share));
+  $('sunGroup').setAttribute('transform', `translate(${100 + 800 * arc} ${330 - 270 * Math.sin(Math.PI * arc)})`);
+  $('sunGroup').style.opacity = up ? 1 : 0;
+  const moon = clamp((hour >= 20.6 ? hour - 20.6 : hour + 3.4) / 9);
+  $('moonGroup').setAttribute('transform', `translate(${180 + 640 * moon} ${250 - 190 * Math.sin(Math.PI * moon)})`);
+  $('moonGroup').style.opacity = up ? 0 : 1;
+  $('stars').style.opacity = 1 - daylight;
+  $('night').style.opacity = 0.62 * (1 - daylight);
+  $('skyTop').setAttribute('stop-color', hexMix(SKY[k][1], SKY[k + 1][1], share));
+  $('skyLow').setAttribute('stop-color', hexMix(SKY[k][2], SKY[k + 1][2], share));
+  $('clouds').style.opacity = 0.6;
+  ['w1', 'w2'].forEach((id) => $(id).setAttribute('fill', hexMix('#9db6c9', '#ffd27a', clamp(1 - daylight * 1.3))));
 
   const today = data.today || {};
-  $('today').replaceChildren(failed(today) || chart((today.consumption || []).map((p) => p.start), [
-    { name: 'Consumo', values: (today.consumption || []).map((p) => p.kw) },
-    { name: 'Fotovoltaico', values: (today.pv || []).map((p) => p.kw) },
-  ]));
+  const last = (list) => (list && list.length ? list[list.length - 1].kw : null);
+  const pv = last(today.pv), use = last(today.consumption);
+  const plan = (data.plan || {}).plan;
+  const battery = plan && plan.devices && plan.devices.battery ? plan.devices.battery[0] : null;
+  const soc = plan && plan.soc_kwh && plan.soc_kwh.length ? plan.soc_kwh[0] : null;
+  $('batteryUnit').style.display = battery === null ? 'none' : '';
+  const sun = '#ffb627', green = '#35c46a';
+  setFlow('fSunHome', pv || 0, sun);
+  setFlow('fHomeBattery', Math.max(battery || 0, 0), green);
+  setFlow('fBatteryHome', Math.max(-(battery || 0), 0), green);
+  setChip('chipSun', 'SUN · LAST HOUR', pv === null ? '–' : kw(pv), sun, pv !== null);
+  setChip('chipHome', 'HOME · LAST HOUR', use === null ? '–' : kw(use), '#ffffff', use !== null);
+  setChip('chipBattery', battery > 0.05 ? 'BATTERY · CHARGING' : battery < -0.05 ? 'BATTERY · IN USE' : 'BATTERY',
+    `${soc === null ? '' : `${num(soc, 1)} kWh`}${battery > 0.05 ? ` · +${kw(battery)}` : battery < -0.05 ? ` · ${kw(-battery)}` : ''}` || 'idle', green, battery !== null);
 
-  const forecasts = (data.forecasts || {}).forecasts || {};
-  $('forecasts').replaceChildren(failed(data.forecasts) || el('div', {}, Object.entries(forecasts).map(([q, f]) => el('div', {},
-    el('h3', {}, `${NAMES[q] || q} (${f.source === 'baseline' ? 'regola di base' : 'modello'})`),
-    chart(f.steps.map((s) => s.valid_at), [{ name: 'mediana', values: f.steps.map((s) => s.p50) }],
-      { low: f.steps.map((s) => s.p10), high: f.steps.map((s) => s.p90) })))));
+  $('clockTime').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  $('clockDay').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const lines = [];
+  if (use !== null) lines.push(`In the last hour the home used ${kw(use)}${pv ? `, ${kw(pv)} from the sun` : ''}.`);
+  if (battery > 0.05) lines.push(`The battery is planned to charge (${kw(battery)}).`);
+  else if (battery < -0.05) lines.push(`The battery is planned to run the home (${kw(-battery)}).`);
+  const c = (data.plan || {}).comfort;
+  if (c && c.temperature !== null && c.temperature !== undefined) lines.push(`Indoors ${num(c.temperature, 1)} °C${c.humidity !== null && c.humidity !== undefined ? ` and ${Math.round(c.humidity)} % humidity` : ''}.`);
+  if (plan && plan.fallback) lines.push(`Safe plan: ${esc(plan.reason)}`);
+  $('story').innerHTML = lines.map((line) => `<p>${line}</p>`).join('');
+}
 
+// --- charts ---------------------------------------------------------------------------------------------------------
+function tip(event, title, rows) {
+  const box = $('tooltip');
+  box.innerHTML = `<b>${esc(title)}</b>${rows.map(([a, b]) => `<div><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}`;
+  box.hidden = false;
+  const room = box.getBoundingClientRect();
+  box.style.left = `${Math.max(8, Math.min(event.clientX + 14, innerWidth - room.width - 8))}px`;
+  box.style.top = `${Math.max(8, Math.min(event.clientY + 14, innerHeight - room.height - 8))}px`;
+}
+
+function hover(box, rows, left, band, show) {
+  const hit = box.querySelector('.hit-area'), cross = box.querySelector('.cross');
+  const move = (event) => {
+    const rect = box.querySelector('svg').getBoundingClientRect();
+    const i = Math.max(0, Math.min(rows.length - 1, Math.floor((event.clientX - rect.left - left) / band)));
+    if (cross) { cross.setAttribute('x1', left + band * (i + 0.5)); cross.setAttribute('x2', left + band * (i + 0.5)); cross.setAttribute('visibility', 'visible'); }
+    show(event, i);
+  };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', () => { $('tooltip').hidden = true; if (cross) cross.setAttribute('visibility', 'hidden'); });
+}
+
+function chart(box, rows, { stack = [], lines = [], band = null, unit = 'kW', name }) {
+  // Hours on the horizontal axis; stacked bars, lines with a light area, an optional band from low to high.
+  const width = Math.max(box.clientWidth, 280), height = width < 500 ? 190 : 230;
+  const left = 34, right = 8, top = 10, bottom = 22;
+  const values = rows.flatMap((r) => [stack.reduce((s, { key }) => s + Math.max(r[key] || 0, 0), 0), ...lines.map(({ key }) => r[key] || 0), band ? r[band.high] || 0 : 0]);
+  const topValue = Math.max(1, Math.ceil(Math.max(...values) / 2) * 2);
+  // a battery that runs the home is negative: the axis goes below zero only then
+  const lowValue = Math.min(0, Math.floor(Math.min(...rows.flatMap((r) => lines.map(({ key }) => r[key] || 0))) / 2) * 2);
+  const slot = (width - left - right) / Math.max(rows.length, 1);
+  const barWidth = Math.min(18, slot * 0.68);
+  const y = (v) => top + (height - top - bottom) * (topValue - v) / (topValue - lowValue);
+  const x = (i) => left + slot * (i + 0.5);
+  let bars = '';
+  rows.forEach((r, i) => {
+    let level = 0;
+    const visible = stack.filter(({ key }) => (r[key] || 0) > 0.005);
+    visible.forEach(({ key, color }, n) => {
+      const last = n === visible.length - 1;
+      const to = y(level + r[key]), h = Math.max(y(level) - to - (last ? 0 : 2), 0.5);
+      const X = x(i) - barWidth / 2, Y = to + (last ? 0 : 2), radius = last ? Math.min(4, h, barWidth / 2) : 0;
+      bars += `<path fill="var(${color})" d="M${X} ${Y + h} V${Y + radius} Q${X} ${Y} ${X + radius} ${Y} H${X + barWidth - radius} Q${X + barWidth} ${Y} ${X + barWidth} ${Y + radius} V${Y + h} Z"/>`;
+      level += r[key];
+    });
+  });
+  const ticks = [];
+  for (let v = lowValue; v <= topValue; v += topValue - lowValue <= 4 ? 1 : 2) ticks.push(v);
+  const grid = ticks.map((v) => `<line class="grid-line" x1="${left}" x2="${width - right}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('');
+  const every = width < 500 ? 6 : 3;
+  const labels = rows.map((r, i) => (i % every === 0 ? `<text class="axis" x="${x(i)}" y="${height - 6}" text-anchor="middle">${when(r.time, false)}</text>` : '')).join('');
+  const path = (key) => rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[key] || 0).toFixed(1)}`).join(' ');
+  const area = band ? `<path d="${rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[band.high] || 0).toFixed(1)}`).join(' ')} ${rows.map((r, i) => [i, r]).reverse().map(([i, r]) => `L${x(i).toFixed(1)} ${y(r[band.low] || 0).toFixed(1)}`).join(' ')} Z" fill="var(${band.color})" opacity="0.16"/>` : '';
+  const drawn = lines.map(({ key, color, fill }) => `${fill ? `<path d="${path(key)} L${x(rows.length - 1)} ${y(0)} L${x(0)} ${y(0)} Z" fill="var(${color})" opacity="0.2"/>` : ''}<path d="${path(key)}" fill="none" stroke="var(${color})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
+  box.innerHTML = `<svg viewBox="0 0 ${width} ${height}" height="${height}" role="img" aria-label="${esc(name)}">
+    ${grid}${area}${bars}${drawn}${labels}<text class="axis" x="${left}" y="${top - 1}">${unit}</text>
+    <line class="cross" y1="${top}" y2="${height - bottom}" visibility="hidden"/>
+    <rect class="hit-area" x="${left}" y="0" width="${width - left - right}" height="${height}" fill="transparent"/></svg>`;
+  return { left, band: slot };
+}
+
+function renderToday(data) {
+  const box = $('today'), today = data.today || {};
+  $('todayLegend').innerHTML = '<span><i style="background:var(--s-base)"></i>Consumption</span><span><i class="line" style="background:var(--s-sun)"></i>Solar</span>';
+  const down = failed(today);
+  if (down || !(today.consumption || []).length) {
+    box.innerHTML = down || '<p class="empty">No readings in the last 24 hours.</p>';
+    $('todayTotal').innerHTML = '';
+    return;
+  }
+  const pv = Object.fromEntries((today.pv || []).map((p) => [p.start, p.kw]));
+  const rows = today.consumption.map((p) => ({ time: p.start, use: p.kw, pv: pv[p.start] }));
+  $('todayTotal').innerHTML = `<b>${num(sum(rows.map((r) => r.use)), 1)} kWh</b><span>used · ${num(sum(rows.map((r) => r.pv)), 1)} kWh from the sun</span>`;
+  const drawn = chart(box, rows, { stack: [{ key: 'use', color: '--s-base' }], lines: [{ key: 'pv', color: '--s-sun', fill: true }], name: 'Consumption and production in the last 24 hours' });
+  hover(box, rows, drawn.left, drawn.band, (event, i) => tip(event, when(rows[i].time), [['Consumption', kw(rows[i].use)], ['Solar', kw(rows[i].pv)]]));
+}
+
+function renderPlan(data) {
+  const plan = data.plan || {}, p = plan.plan;
+  const box = $('plan');
+  if (failed(plan) || !p) {
+    box.innerHTML = failed(plan) || '<p class="empty">No plan yet.</p>';
+    $('planLegend').innerHTML = ''; $('soc').innerHTML = ''; $('table').innerHTML = '';
+    return;
+  }
+  const devices = Object.keys(p.devices).filter((d) => d !== 'battery');
+  const stack = devices.map((d, k) => ({ key: d, name: label(d), color: COLOURS[k % COLOURS.length] }));
+  const battery = p.devices.battery;
+  const rows = p.hours.map((time, i) => ({ time, ...Object.fromEntries(Object.entries(p.devices).map(([d, values]) => [d, values[i]])), soc: (p.soc_kwh || [])[i] }));
+  $('planLegend').innerHTML = stack.map(({ name, color }) => `<span><i style="background:var(${color})"></i>${esc(name)}</span>`).join('')
+    + (battery ? '<span><i class="line" style="background:var(--s-battery)"></i>Battery, + charging</span>' : '');
+  const drawn = chart(box, rows, { stack, lines: battery ? [{ key: 'battery', color: '--s-battery' }] : [], name: 'Plan of the devices over the next 24 hours' });
+  hover(box, rows, drawn.left, drawn.band, (event, i) => tip(event, when(rows[i].time),
+    [...stack.map(({ key, name }) => [name, kw(rows[i][key])]), ...(battery ? [['Battery', kw(rows[i].battery)]] : [])]));
+  if (p.fallback) box.insertAdjacentHTML('beforeend', `<p class="hint">Safe plan: ${esc(p.reason)}</p>`);
+  if ((p.soc_kwh || []).length) {
+    const drawnSoc = chart($('soc'), rows, { lines: [{ key: 'soc', color: '--s-battery', fill: true }], unit: 'kWh', name: 'Battery charge over the next 24 hours' });
+    hover($('soc'), rows, drawnSoc.left, drawnSoc.band, (event, i) => tip(event, when(rows[i].time), [['Battery', `${num(rows[i].soc, 1)} kWh`]]));
+  } else $('soc').innerHTML = '<p class="empty">No battery in the plan.</p>';
+  const head = ['Hour', ...Object.keys(p.devices).map(label), ...((p.soc_kwh || []).length ? ['Battery kWh'] : [])];
+  $('table').innerHTML = `<table><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr><td>${when(r.time)}</td>${Object.keys(p.devices).map((d) => `<td>${num(r[d], 2)}</td>`).join('')}${(p.soc_kwh || []).length ? `<td>${num(r.soc, 1)}</td>` : ''}</tr>`).join('')}</tbody></table>`;
+}
+
+function renderForecasts(data) {
+  const part = data.forecasts || {};
+  const forecasts = part.forecasts || {};
+  const area = $('forecasts');
+  if (failed(part)) { area.innerHTML = failed(part); return; }
+  if (!Object.keys(forecasts).length) { area.innerHTML = '<p class="empty">No forecasts yet.</p>'; return; }
+  area.innerHTML = Object.keys(forecasts).map((q) => `<h3>${esc(NAMES[q] || q)} <span class="tag">${forecasts[q].source === 'baseline' ? 'baseline rule' : 'model'}</span></h3><div class="chart" id="forecast-${q}"></div>`).join('');
+  Object.entries(forecasts).forEach(([q, f]) => {
+    const colour = q === 'pv' ? '--s-sun' : q === 'heat_pump' ? '--s-hp' : '--s-base';
+    const rows = f.steps.map((s) => ({ time: s.valid_at, p10: s.p10, p50: s.p50, p90: s.p90 }));
+    const box = $(`forecast-${q}`);
+    const drawn = chart(box, rows, { lines: [{ key: 'p50', color: colour }], band: { low: 'p10', high: 'p90', color: colour }, name: `${NAMES[q] || q} forecast` });
+    hover(box, rows, drawn.left, drawn.band, (event, i) => tip(event, when(rows[i].time), [['Median', kw(rows[i].p50)], ['10th–90th', `${num(rows[i].p10, 1)}–${num(rows[i].p90, 1)} kW`]]));
+  });
+}
+
+// --- your home: the devices in their rooms (HOUSE-126) -----------------------------------------------------------------
+// Rooms and floors are the ones the family set for each device in the setup; a device without one stays in a room
+// of its own, named so, until they are set. The rooms are laid out in a grid: the map shows where, not how big.
+const NO_ROOM = 'Room not set';
+const NO_FLOOR = 'Floor not set';
+const GLYPHS = {
+  washer: '<rect x="-11" y="-12" width="22" height="24" rx="3"/><circle cy="2" r="6"/><path d="M-7-8h4"/>',
+  dryer: '<rect x="-11" y="-12" width="22" height="24" rx="3"/><circle cy="2" r="6"/><path d="M-3 2c2-2 4 2 6 0M7-8h-3"/>',
+  dishwasher: '<rect x="-11" y="-12" width="22" height="24" rx="3"/><path d="M-11-6h22M-6 2h12M-6 7h12"/>',
+  water_heater: '<rect x="-8" y="-13" width="16" height="26" rx="7"/><path d="M0-4c4 5 4 9 0 10-4-1-4-5 0-10z"/>',
+  heat_pump: '<rect x="-13" y="-10" width="26" height="20" rx="3"/><circle r="6"/><path d="M0-6v12M-6 0h12"/>',
+  dehumidifier: '<rect x="-9" y="-13" width="18" height="26" rx="3"/><path d="M0-7c4 5 4 8 0 9-4-1-4-4 0-9zM-5 9h10"/>',
+  battery: '<rect x="-9" y="-12" width="18" height="25" rx="3"/><path d="M-3-15h6M2-7l-5 7h5l-3 7"/>',
+  ev_charger: '<path d="M-13 5v-5l4-7h14l5 7v5zM-8 5v3M8 5v3"/><path d="M1-4l-3 4h3l-2 3"/>',
+  other: '<circle r="11"/><path d="M-5 0h10M0-5v10"/>',
+};
+let shownFloor = 0;
+
+function glyphOf(device) {
+  if (device.kind !== 'shiftable_cycle') return GLYPHS[device.kind] || GLYPHS.other;
+  return device.id.includes('dish') ? GLYPHS.dishwasher : device.id.includes('dry') ? GLYPHS.dryer : GLYPHS.washer;
+}
+
+function liveState(device, plan) {
+  if (device.left_alone) return { on: false, kw: 0, text: 'on its own control', unmanaged: true };
+  const p = plan && plan.plan;
+  const value = p && p.devices[device.id] ? p.devices[device.id][0] : null;
+  if (value === null) return { on: false, kw: 0, text: p ? 'not in the plan' : 'no plan yet' };
+  if (device.kind === 'battery') {
+    const level = (p.soc_kwh || []).length ? `${num(p.soc_kwh[0], 1)} kWh` : '';
+    return { on: Math.abs(value) > 0.05, kw: 0, text: [level, value > 0.05 ? 'charging' : value < -0.05 ? 'in use' : ''].filter(Boolean).join(' · ') || 'idle' };
+  }
+  return value > 0.05 ? { on: true, kw: value, text: kw(value) } : { on: false, kw: 0, text: 'off' };
+}
+
+function renderMap(data) {
+  const plan = data.plan || {};
+  const devices = plan.home_devices || [];
+  if (!devices.length) {
+    $('floorTabs').innerHTML = ''; $('mapLive').innerHTML = '';
+    $('map').innerHTML = `<p class="empty" style="padding:16px">${failed(plan) ? 'Not available now.' : 'No devices in the home file.'}</p>`;
+    return;
+  }
+  const floors = [...new Set(devices.map((d) => d.floor || NO_FLOOR))];
+  shownFloor = Math.min(shownFloor, floors.length - 1);
+  $('floorTabs').innerHTML = floors.map((name, i) => `<button type="button" role="tab" class="floor-tab ${i === shownFloor ? 'on' : ''}" data-floor="${i}" aria-selected="${i === shownFloor}">
+    ${esc(name)}<span>${devices.filter((d) => (d.floor || NO_FLOOR) === name).length}</span></button>`).join('');
+  const here = devices.filter((d) => (d.floor || NO_FLOOR) === floors[shownFloor]);
+  const rooms = [...new Set(here.map((d) => d.room || NO_ROOM))].map((name) => ({ name, devices: here.filter((d) => (d.room || NO_ROOM) === name) }));
+  const width = 1100, pad = 40, columns = Math.min(rooms.length, 3), cell = 170;
+  const roomW = (width - 2 * pad) / columns;
+  const perRow = Math.max(1, Math.floor((roomW - 40) / cell));
+  let y = pad, markup = '';
+  for (let r = 0; r < rooms.length; r += columns) {
+    const row = rooms.slice(r, r + columns);
+    const roomH = 80 + Math.max(...row.map((room) => Math.ceil(room.devices.length / perRow))) * 160;
+    row.forEach((room, k) => {
+      const x = pad + k * roomW;
+      const load = sum(room.devices.map((d) => liveState(d, plan).kw));
+      markup += `<g class="room"><rect class="floor" x="${x}" y="${y}" width="${roomW}" height="${roomH}"/>
+        <rect x="${x}" y="${y}" width="${roomW}" height="${roomH}" fill="url(#planTiles)"/><rect class="walls" x="${x}" y="${y}" width="${roomW}" height="${roomH}"/>
+        <text class="room-name" x="${x + 18}" y="${y + 34}">${esc(room.name.toUpperCase())}</text>
+        <text class="room-load" x="${x + 18}" y="${y + 58}">${load > 0.05 ? `⚡ ${kw(load)}` : ''}</text></g>`;
+      room.devices.forEach((d, i) => {
+        const live = liveState(d, plan);
+        const used = Math.min(room.devices.length, perRow);
+        const dx = x + roomW / 2 + ((i % perRow) - (used - 1) / 2) * cell, dy = y + 120 + Math.floor(i / perRow) * 160;
+        markup += `<g class="device-mark ${live.on ? 'running' : ''} ${live.unmanaged ? 'unmanaged' : ''}" transform="translate(${dx} ${dy})" role="img" aria-label="${esc(label(d.id))}: ${esc(live.text)}">
+          <circle class="pulse" r="34"/><rect class="disc" x="-30" y="-30" width="60" height="60" rx="18"/>
+          <g class="glyph">${glyphOf(d)}</g><circle class="dot" cx="24" cy="-24" r="7"/>
+          <g class="label"><rect class="label-bg" rx="11" x="-76" y="38" width="152" height="42"/><text class="device-name" y="56">${esc(label(d.id))}</text><text class="device-state" y="72">${esc(live.text)}</text></g></g>`;
+      });
+    });
+    y += roomH;
+  }
+  const height = y + pad;
+  $('map').innerHTML = `<svg viewBox="0 0 ${width} ${height}" aria-label="Map of the home, ${esc(floors[shownFloor])}">
+    <defs><pattern id="planGrid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1.2" class="plan-grid"/></pattern>
+      <pattern id="planTiles" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" class="plan-tile"/></pattern></defs>
+    <rect width="${width}" height="${height}" fill="url(#planGrid)"/>${markup}</svg>`;
+  const running = devices.map((d) => [d, liveState(d, plan)]).filter(([, live]) => live.on);
+  $('mapLive').innerHTML = running.length
+    ? `<span class="live-dot"></span>Running now: ${running.map(([d, live]) => `<span class="live-chip">${esc(label(d.id))} <b>${esc(live.text)}</b>${floors.length > 1 ? ` <i>${esc(d.floor || NO_FLOOR)}</i>` : ''}</span>`).join('')}`
+    : '<span class="live-dot off"></span>No planned device is running this hour.';
+}
+
+// --- rules of the home, as the plan keeps them -------------------------------------------------------------------------
+const RULES = {
+  battery_reserve: ['🔋', (p) => `Keep at least <b class="rule-value">${p.percent} %</b> in the battery`],
+  comfort_heat: ['🌡️', (p) => `When heating, keep the home between <b class="rule-value">${p.min_c}</b> and <b class="rule-value">${p.max_c} °C</b>`],
+  comfort_cool: ['❄️', (p) => `When cooling, keep the home between <b class="rule-value">${p.min_c}</b> and <b class="rule-value">${p.max_c} °C</b>`],
+  away_widen: ['🏃', (p) => `With the home empty, widen the comfort band by <b class="rule-value">${p.degrees} °C</b>`],
+  heat_pump_min_on: ['♨️', (p) => `Once on, run the heat pump at least <b class="rule-value">${p.hours} h</b>`],
+  hot_water_ready: ['🚿', (p) => `Hot water ready at <b class="rule-value">${p.at}</b>`],
+  max_delay: ['⏳', (p) => `Wait at most <b class="rule-value">${p.hours} h</b> before starting`],
+  quiet_hours: ['🌙', (p) => `Never runs from <b class="rule-value">${p.from}</b> to <b class="rule-value">${p.to}</b>`],
+  humidity_max: ['💧', (p) => `Keep the humidity under <b class="rule-value">${p.percent} %</b>`],
+  ev_ready_by: ['🚗', (p) => `Car ready on weekdays at <b class="rule-value">${p.weekday}</b>, at weekends at <b class="rule-value">${p.weekend}</b>`],
+  ev_min_charge: ['🔌', (p) => `Keep the car at least at <b class="rule-value">${p.percent} %</b>`],
+};
+
+function renderRules(data) {
+  const found = data.rules || {};
+  if (found.error || !found.rules) {
+    $('rulesStatus').textContent = found.error ? 'Not available now' : '';
+    $('rules').innerHTML = `<li class="empty">${esc(found.error || 'No rules yet: they are set in the setup.')}</li>`;
+    return;
+  }
+  const profile = (found.profiles || {})[found.profile] || found.profile;
+  const level = (found.comfort_levels || {})[found.comfort_level] || found.comfort_level;
+  $('rulesStatus').textContent = [profile && `Profile: ${profile}`, level && `comfort weight: ${level}`].filter(Boolean).join(' · ');
+  const safe = (p) => Object.fromEntries(Object.entries(p || {}).map(([k, v]) => [k, esc(String(v))]));
+  $('rules').innerHTML = found.rules.map((rule) => {
+    const [icon, sentence] = RULES[rule.type] || ['•', () => esc(rule.type)];
+    return `<li class="rule read-only"><span class="rule-icon" aria-hidden="true">${icon}</span><span class="rule-text"><b>${esc(label(rule.device || ''))}</b> · ${sentence(safe(rule.params))}</span></li>`;
+  }).join('') || '<li class="empty">No rules.</li>';
+}
+
+// --- saving, comfort, advice --------------------------------------------------------------------------------------------
+function show(data) {
+  const plan = data.plan || {};
   const p = plan.plan;
-  $('plan').replaceChildren(failed(plan) || (p ? chart(p.hours,
-    Object.entries(p.devices).map(([device, kw]) => ({ name: device, values: kw }))) : el('p', { class: 'hint' }, 'Nessun piano ancora.')));
-  if (p && p.fallback) $('plan').append(el('p', { class: 'hint' }, `Piano di sicurezza: ${p.reason}`));
-
+  const status = $('planStatus');
+  status.className = `pill ${!p ? 'warn' : p.fallback ? 'warn' : 'ok'}`;
+  status.textContent = !p ? 'No plan yet' : p.fallback ? 'Safe plan' : `Plan from ${when(p.hours[0], false)}`;
+  $('saving-today').textContent = euro(plan.saving_today_eur);
+  $('savings').innerHTML = [
+    [euro(plan.saving_month_eur), 'Saving this month', 'by the hours HouseMind ran'],
+    [euro(p ? p.saving_eur : null), 'Expected in the next 24 hours', 'against every device on its own control'],
+    plan.comfort && plan.comfort.temperature !== null && plan.comfort.temperature !== undefined
+      ? [`${num(plan.comfort.temperature, 1)} °C`, 'Indoors now', plan.comfort.low !== null && plan.comfort.low !== undefined ? `band ${plan.comfort.low}–${plan.comfort.high} °C` : '']
+      : ['–', 'Indoors now', 'no indoor sensor'],
+  ].map(([value, name, extra]) => `<div class="tile"><b>${value}</b><span>${name}</span><em>${esc(extra)}</em></div>`).join('');
   const c = plan.comfort;
-  $('comfort').replaceChildren(c ? el('p', {},
-    c.temperature !== null ? `Temperatura ${c.temperature.toFixed(1)} °C` : '',
-    c.low !== null && c.low !== undefined ? ` (fascia ${c.low}–${c.high} °C)` : '',
-    c.humidity !== null && c.humidity !== undefined ? `, umidità ${Math.round(c.humidity)} %` : '') : el('p', { class: 'hint' }, 'Nessun sensore interno.'));
+  $('comfort').textContent = c
+    ? [c.temperature !== null ? `Indoors ${num(c.temperature, 1)} °C` : '',
+      c.low !== null && c.low !== undefined ? ` (band ${c.low}–${c.high} °C)` : '',
+      c.humidity !== null && c.humidity !== undefined ? `, humidity ${Math.round(c.humidity)} %` : ''].join('')
+    : 'No indoor sensor.';
+  const advice = (plan.advice || []).slice().sort((a, b) => ((a.at || '') < (b.at || '') ? -1 : 1));
+  $('advice').innerHTML = advice.length
+    ? advice.map((a) => `<li><span class="when">${a.at ? when(a.at, false) : ''}</span><span><span class="what">${esc(label(a.device || ''))}</span><span class="why">${esc(a.text)}</span></span></li>`).join('')
+    : '<li class="empty" style="display:block">No advice for now.</li>';
+  renderScene(data);
+  renderToday(data);
+  renderPlan(data);
+  renderForecasts(data);
+  renderMap(data);
+  renderRules(data);
 }
 
 async function load() {
@@ -99,6 +453,7 @@ async function load() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || response.statusText);
     $('message').hidden = true;
+    current = data;
     show(data);
   } catch (e) {
     $('message').textContent = e.message;
@@ -109,19 +464,36 @@ async function load() {
 // the assistant (HOUSE-112): the LLM the user set, or a plain answer from the plan
 $('chat').addEventListener('submit', async (event) => {
   event.preventDefault();
-  $('answer').textContent = '…';
+  const question = $('question').value.trim();
+  if (!question) return;
+  const log = $('chat-log');
+  const message = (kind, text) => { const item = document.createElement('div'); item.className = `msg ${kind}`; item.textContent = text; log.append(item); return item; };
+  message('user', question);
+  const answer = message('assistant thinking', '…');
+  $('question').value = '';
+  $('chat').querySelector('button').disabled = true;
   try {
-    const response = await fetch('api/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: $('question').value }),
-    });
+    const response = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || response.statusText);
-    $('answer').textContent = data.answer + (data.source === 'template' ? ' (risposta semplice: nessun LLM disponibile)' : '');
+    answer.className = 'msg assistant';
+    answer.textContent = data.answer + (data.source === 'template' ? ' (plain answer: no LLM available)' : '');
   } catch (e) {
-    $('answer').textContent = e.message;
+    answer.className = 'msg error';
+    answer.textContent = e.message;
+  } finally {
+    $('chat').querySelector('button').disabled = false;
+    log.scrollTop = log.scrollHeight;
   }
 });
 
+buildScene();
+$('floorTabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-floor]');
+  if (tab) { shownFloor = Number(tab.dataset.floor); renderMap(current); }
+});
 $('refresh').addEventListener('click', load);
 load();
 setInterval(load, 5 * 60 * 1000);
+setInterval(() => renderScene(current), 60 * 1000);
+new ResizeObserver(() => { if (current.plan) { renderToday(current); renderPlan(current); renderForecasts(current); } }).observe($('today'));

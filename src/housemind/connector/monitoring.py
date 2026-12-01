@@ -92,20 +92,20 @@ class Monitor:
         for name in SERVICES:
             event = self.health.get(name)
             if event is None or now - event.sent_at > SILENT_AFTER:
-                found.add(f"{name} non risponde")
+                found.add(f"{name} does not answer")
             elif event.status == "error":
-                found.add(f"{name} in errore")
+                found.add(f"{name} in error")
         if newest_reading is None or now - newest_reading > STALE_AFTER:
-            found.add("nessuna misura recente da Home Assistant")
+            found.add("no recent reading from Home Assistant")
         return found
 
     def check(self, now, newest_reading):
         """Notify each new problem once, and each problem that is over."""
         found = self.current_problems(now, newest_reading)
         for problem in sorted(found - self.problems):
-            self.notify("HouseMind: problema", problem.capitalize() + ".")
+            self.notify("HouseMind: problem", problem.capitalize() + ".")
         for problem in sorted(self.problems - found):
-            self.notify("HouseMind: risolto", problem.capitalize() + ": di nuovo a posto.")
+            self.notify("HouseMind: solved", problem.capitalize() + ": fine again.")
         self.problems = found
         return found
 
@@ -140,18 +140,18 @@ class Monitor:
             (
                 "sensor.housemind_data_age",
                 age if age is not None else "unknown",
-                {"friendly_name": "HouseMind ultima misura", "unit_of_measurement": "min"},
+                {"friendly_name": "HouseMind latest reading", "unit_of_measurement": "min"},
             ),
             (
                 "sensor.housemind_forecast",
                 self.methods.get("consumption", "none"),
-                {"friendly_name": "HouseMind previsione in uso", **{f"{q}_method": m for q, m in self.methods.items()}},
+                {"friendly_name": "HouseMind forecast in use", **{f"{q}_method": m for q, m in self.methods.items()}},
             ),
             (
                 "sensor.housemind_saving",
                 round(self.plan.estimated_saving_eur, 2) if self.plan else "unknown",
                 {
-                    "friendly_name": "HouseMind risparmio previsto (24 h)",
+                    "friendly_name": "HouseMind expected saving (24 h)",
                     "unit_of_measurement": "EUR",
                     "safe_plan": self.plan.fallback if self.plan else None,
                 },
@@ -164,15 +164,15 @@ class Monitor:
         plan = self.plan
         if plan is not None and plan.saving_today_eur is not None:
             for key, value, name in (
-                ("saving_today", plan.saving_today_eur, "HouseMind risparmio di oggi"),
-                ("saving_month", plan.saving_month_eur, "HouseMind risparmio del mese"),
+                ("saving_today", plan.saving_today_eur, "HouseMind saving today"),
+                ("saving_month", plan.saving_month_eur, "HouseMind saving this month"),
             ):
                 found.append((f"sensor.housemind_{key}", value, {"friendly_name": name, "unit_of_measurement": "EUR"}))
             found.append(
                 (
                     "sensor.housemind_advice",
                     len(plan.advice),
-                    {"friendly_name": "HouseMind consigli", "advice": plan.advice},
+                    {"friendly_name": "HouseMind advice", "advice": plan.advice},
                 )
             )
             hours = [
@@ -184,7 +184,7 @@ class Monitor:
                         f"sensor.housemind_plan_{device}",
                         kw[0] if kw else 0.0,
                         {
-                            "friendly_name": f"HouseMind piano {device}",
+                            "friendly_name": f"HouseMind plan {device}",
                             "unit_of_measurement": "kW",
                             "hours": hours,
                             "kw": kw,
@@ -206,7 +206,7 @@ class Monitor:
                     f"sensor.housemind_forecast_{quantity}",
                     round(steps[0].p50, 3) if steps else "unknown",
                     {
-                        "friendly_name": f"HouseMind previsione {quantity}",
+                        "friendly_name": f"HouseMind forecast {quantity}",
                         "unit_of_measurement": "kW",
                         "hours": [s.valid_at.isoformat() for s in steps],
                         "p10": [round(s.p10, 3) for s in steps],

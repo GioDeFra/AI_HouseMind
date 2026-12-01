@@ -10,7 +10,7 @@ import json
 import logging
 import secrets
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -49,11 +49,21 @@ def http(base_url, path, body=None, token=None, form=False, opener=urlopen, time
 
 
 def wait_until_up(base_url, timeout_s=300, opener=urlopen, sleep=time.sleep):
-    """Wait for Home Assistant to answer: the first start takes a minute or two."""
+    """Wait for Home Assistant to answer: the first start takes a minute or two.
+
+    Returns the onboarding steps, or None when Home Assistant is up and already onboarded: once the onboarding is
+    over, /api/onboarding answers 404 (HOUSE-126).
+    """
     deadline = time.monotonic() + timeout_s
     while True:
         try:
             return http(base_url, "/api/onboarding", opener=opener)
+        except HTTPError as e:
+            if e.code == 404:
+                return None
+            if time.monotonic() > deadline:  # an answer, but not yet Home Assistant's (a proxy while it starts)
+                raise OnboardingError(f"Home Assistant answers {e.code} at {base_url}") from None
+            sleep(5)
         except (URLError, ConnectionError, TimeoutError, OSError):
             if time.monotonic() > deadline:
                 raise OnboardingError(f"Home Assistant does not answer at {base_url}") from None
@@ -66,7 +76,7 @@ def onboard(base_url, secrets_dir, opener=urlopen, sleep=time.sleep, websocket=H
     steps = wait_until_up(base_url, opener=opener, sleep=sleep)
     if token_file.exists():
         return token_file.read_text().strip()
-    if any(step["step"] == "user" and step["done"] for step in steps):
+    if steps is None or any(step["step"] == "user" and step["done"] for step in steps):
         raise OnboardingError(
             "Home Assistant already has an owner but its token is not in the secrets volume: "
             "remove the homeassistant volume to start the test home again"

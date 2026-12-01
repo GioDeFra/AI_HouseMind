@@ -36,7 +36,7 @@ DEVICE_BOXES = [box for box, rule in BOXES.items() if "device" in rule]
 # are shown, and the profiles move them all together (common/rules.py).
 KINDS = {
     "battery": {
-        "label": "Batteria",
+        "label": "Battery",
         "fields": {
             "capacity_kwh": ("kWh", 0.5, 100, True),
             "max_charge_kw": ("kW", 0.1, 50, False),
@@ -45,7 +45,7 @@ KINDS = {
         "rules": [("battery_reserve", {"percent": 10})],
     },
     "heat_pump": {
-        "label": "Pompa di calore",
+        "label": "Heat pump",
         "fields": {"max_kw": ("kW", 0.3, 30, False), "min_kw": ("kW", 0.0, 10, False)},
         "rules": [
             ("comfort_heat", {"min_c": 20.0, "max_c": 22.0}),
@@ -55,7 +55,7 @@ KINDS = {
         ],
     },
     "water_heater": {
-        "label": "Scaldabagno",
+        "label": "Water heater",
         "fields": {
             "max_kw": ("kW", 0.3, 10, False),
             "tank_litres": ("L", 30, 500, False),
@@ -64,18 +64,18 @@ KINDS = {
         "rules": [("hot_water_ready", {"at": "07:00"})],
     },
     "shiftable_cycle": {
-        "label": "Elettrodomestico spostabile",
+        "label": "Shiftable appliance",
         "fields": {"max_kw": ("kW", 0.1, 5, False), "cycle_hours": ("h", 0.25, 6, False)},
         "rules": [("max_delay", {"hours": 4.0}), ("quiet_hours", {"from": "23:00", "to": "07:00"})],
     },
     "dehumidifier": {
-        "label": "Deumidificatore",
+        "label": "Dehumidifier",
         "fields": {"max_kw": ("kW", 0.05, 2, False)},
         "rules": [("humidity_max", {"percent": 55.0})],
     },
     # charged only, by a deadline: a battery on wheels (D-44)
     "ev_charger": {
-        "label": "Auto elettrica",
+        "label": "Electric car",
         "fields": {
             "max_kw": ("kW", 1.4, 22, True),
             "min_kw": ("kW", 1.4, 11, False),

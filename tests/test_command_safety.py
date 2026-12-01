@@ -21,11 +21,11 @@ def test_a_command_beyond_the_limits_or_the_comfort_band_is_refused():
     rules = default_rules(config.devices)
     battery = device(config, "battery", control="number.battery_power")  # 2.5 kW each way, 5 kWh
     too_much = {**command_for(battery, plan_with(charge=2.0), None), "value": 3.0}  # a value past the inverter
-    assert problems(battery, too_much, plan_with(charge=3.0), rules, None) == ["carica di 3.0 kW oltre il massimo"]
+    assert problems(battery, too_much, plan_with(charge=3.0), rules, None) == ["charge of 3.0 kW above the maximum"]
     low = plan_with(discharge=1.0)
     low.soc = [0.3] * 96  # below the 10 % reserve
     assert problems(battery, command_for(battery, low, None), low, rules, None) == [
-        "la carica scenderebbe sotto la riserva"
+        "the charge would fall below the reserve"
     ]
     heat_pump = device(config, "heat_pump", control="climate.heat_pump")
     hot = plan_with(
@@ -42,7 +42,7 @@ def test_a_command_beyond_the_limits_or_the_comfort_band_is_refused():
     )
     found = command_for(heat_pump, hot, None)
     assert found["value"] == 22.0 and problems(heat_pump, found, hot, rules, None) == []  # kept inside the band
-    assert problems(heat_pump, {**found, "value": 25.0}, hot, rules, None)[0].startswith("temperatura 25.0 °C fuori")
+    assert problems(heat_pump, {**found, "value": 25.0}, hot, rules, None)[0].startswith("temperature 25.0 °C outside")
     boiler = config.devices[0].model_copy(update={"id": "boiler", "kind": "water_heater", "control": "water_heater.b"})
     tank = {"kind": "tank", "kw": [0.8] * 96, "heat": [9.0] * 96}  # the command is clipped to the band: it passes
     found = command_for(boiler, plan_with({"boiler": tank}), {"params": {"heat_per_c_kwh": 0.174, "setpoint_c": 55}})
@@ -55,10 +55,10 @@ def test_a_command_beyond_the_limits_or_the_comfort_band_is_refused():
 
 def test_a_refused_command_is_logged_and_not_sent(automatic, monkeypatch):  # noqa: F811
     planner, service = automatic
-    monkeypatch.setattr("housemind.planner.job.problems", lambda *args: ["carica oltre il massimo"])
+    monkeypatch.setattr("housemind.planner.job.problems", lambda *args: ["charge above the maximum"])
     assert plan_once(planner, service) == []
     row = service.db.execute("SELECT result, detail FROM commands").fetchone()
-    assert (row["result"], row["detail"]) == ("refused", "carica oltre il massimo")
+    assert (row["result"], row["detail"]) == ("refused", "charge above the maximum")
 
 
 @pytest.mark.requirement("RNF-07")

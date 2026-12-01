@@ -139,19 +139,19 @@ def test_a_problem_is_notified_once_and_its_end_too():
     m.check(NOW + timedelta(minutes=5), NOW + timedelta(minutes=5))  # same problem: no second message
     notes = [(url, body) for url, _, body in ha.calls if "/services/" in url]
     assert len(notes) == 1 and notes[0][0].endswith("/services/notify/mobile_app_phone")
-    assert "Forecaster in errore" in notes[0][1]["message"]
+    assert "Forecaster in error" in notes[0][1]["message"]
     healthy(m, NOW + timedelta(minutes=6))
     m.check(NOW + timedelta(minutes=6), NOW + timedelta(minutes=5))
     notes = [body for url, _, body in ha.calls if "/services/" in url]
-    assert len(notes) == 2 and "di nuovo a posto" in notes[1]["message"]
+    assert len(notes) == 2 and "fine again" in notes[1]["message"]
 
 
 def test_silent_services_and_missing_readings_are_problems():
     m, _ = monitor()
     healthy(m, NOW - timedelta(minutes=10))
     problems = m.current_problems(NOW, NOW - timedelta(hours=2))
-    assert "planner non risponde" in problems
-    assert "nessuna misura recente da Home Assistant" in problems
+    assert "planner does not answer" in problems
+    assert "no recent reading from Home Assistant" in problems
 
 
 def test_without_home_assistant_nothing_is_sent():
@@ -162,6 +162,6 @@ def test_without_home_assistant_nothing_is_sent():
 
 def test_notifications_of_other_services_reach_the_phone():
     m, ha = monitor()
-    m.on_notification(None, events.Notification(source="planner", title="HouseMind", message="Carica la batteria"))
+    m.on_notification(None, events.Notification(source="planner", title="HouseMind", message="Charge the battery"))
     url, _, body = ha.calls[0]
-    assert url.endswith("/services/notify/notify") and body["message"] == "Carica la batteria"
+    assert url.endswith("/services/notify/notify") and body["message"] == "Charge the battery"

@@ -24,14 +24,14 @@ DAYS = 14
 EVERY = timedelta(hours=24)
 WIDER_C = 1.0
 LABELS = {
-    "battery_reserve": "riserva della batteria a zero",
-    "comfort_heat": f"fascia di riscaldamento {WIDER_C:g} °C più larga",
-    "comfort_cool": f"fascia di raffrescamento {WIDER_C:g} °C più larga",
-    "away_widen": "nessuna fascia più larga con la casa vuota",
-    "heat_pump_min_on": "pompa di calore accesa anche solo un'ora",
-    "hot_water_ready": "nessuna ora per l'acqua calda pronta",
-    "quiet_hours": "nessuna ora di silenzio",
-    "humidity_max": "umidità fino al 60 %",
+    "battery_reserve": "battery reserve at zero",
+    "comfort_heat": f"heating band {WIDER_C:g} °C wider",
+    "comfort_cool": f"cooling band {WIDER_C:g} °C wider",
+    "away_widen": "no wider band when the home is empty",
+    "heat_pump_min_on": "heat pump on even for one hour only",
+    "hot_water_ready": "no time for hot water ready",
+    "quiet_hours": "no quiet hours",
+    "humidity_max": "humidity up to 60 %",
 }
 
 
