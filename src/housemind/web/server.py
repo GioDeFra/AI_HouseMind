@@ -84,6 +84,8 @@ class Web(Api):
         self.route("GET", "/api/dashboard", self.dashboard)
         self.route("POST", "/api/chat", lambda r: self.client("assistant").post("/chat", r.body))
         self.route("GET", "/api/llm", lambda r: self.client("assistant").get("/llm"))
+        self.route("POST", "/api/trainer/pairing", lambda r: self.client("forecaster").post("/pairing", {}))
+        self.route("GET", "/api/studies/{quantity}/{horizon}/drift", self.drift_report)
         self.route("PUT", "/api/llm", lambda r: self.client("assistant").put("/llm", r.body))
         self.route("PUT", "/api/modes/{device}", self.change_mode)
         self.route("POST", "/api/modes/advice", self.all_to_advice)
@@ -297,6 +299,15 @@ class Web(Api):
         self.bus.publish(RULES_CHANGED, event, retain=True)
         log.info("rules changed by %s (%s profile)", request.user["name"], profile)
         return {"published": True}
+
+    def drift_report(self, request):
+        """The Evidently report of a forecast's last study (D-56). It was made on a PC: its scripts run in a sandbox,
+        apart from the pages, so they can never act as the administrator who opens it."""
+        quantity, horizon = request.params["quantity"], request.params["horizon"]
+        found = self.client("forecaster").get(f"/studies/{quantity}/{horizon}/drift")
+        if not isinstance(found, Raw):
+            raise ApiError(502, "the forecaster did not send a report")
+        return Raw(found.data, "text/html; charset=utf-8", headers={"Content-Security-Policy": "sandbox allow-scripts"})
 
     def presence_preview(self, request):
         """What the chosen sources would have decided last night, hour by hour (D-41)."""

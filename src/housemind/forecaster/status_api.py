@@ -1,5 +1,6 @@
 """The forecaster's internal API for the control page (D-38, D-49, D-51): what each forecast uses and how good
-it is, the drift, the trainings that wait for the administrator, and the studies on a paired PC (D-59).
+it is, the drift, the trainings that wait for the administrator, and the studies on a paired PC (D-59): the code
+that pairs a new PC and the drift report (Evidently, D-56) of each forecast's last study.
 
 The administrator's answer does not come through here: it is an event (housemind/training/decision), handled
 on the forecaster's own thread.
@@ -8,14 +9,18 @@ on the forecaster's own thread.
 import json
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
-from housemind.common.api import Api
+from housemind.common.api import Api, ApiError, Raw
 from housemind.forecaster.ev import answer
 from housemind.forecaster.model import champion
 from housemind.forecaster.monitor import BASELINE, active_source, model_source
+from housemind.forecaster.pairing import CODE_VALID, new_code
 from housemind.forecaster.studies import due, last_study, waiting_for_pc
+from housemind.forecaster.trainer_api import HORIZONS, report_path
 
 DAYS = 7
+REPORTS = "study-reports"  # under the data folder: the last drift report of each forecast
 
 
 class StatusApi:
@@ -23,6 +28,11 @@ class StatusApi:
         self.settings = settings
         self.quantities = quantities
         self.clock = clock
+
+    def report_path(self, quantity, horizon):
+        """Where the last drift report of a forecast is kept; None without a data folder."""
+        data_dir = getattr(self.settings, "data_dir", None)
+        return report_path(Path(data_dir) / REPORTS, quantity, horizon) if data_dir else None
 
     def db(self):
         db = sqlite3.connect(self.settings.database("forecaster"))
@@ -35,7 +45,31 @@ class StatusApi:
         api.route("GET", "/forecasts", self.forecasts)
         api.route("GET", "/questions", self.questions)
         api.route("POST", "/questions/{kind}", self.answer)
+        api.route("POST", "/pairing", self.pairing)
+        api.route("GET", "/studies/{quantity}/{horizon}/drift", self.drift_report)
         return api
+
+    def pairing(self, request):
+        """A six-digit code, valid ten minutes, for a PC of the home (D-54)."""
+        db = self.db()
+        try:
+            code = new_code(db, self.clock())
+        finally:
+            db.close()
+        return {
+            "code": code,
+            "valid_minutes": int(CODE_VALID.total_seconds() // 60),
+            "port": getattr(self.settings, "trainer_port", 0),
+        }
+
+    def drift_report(self, request):
+        quantity, horizon = request.params["quantity"], request.params["horizon"]
+        if quantity not in self.quantities or horizon not in HORIZONS:
+            raise ApiError(404, "unknown forecast")
+        path = self.report_path(quantity, horizon)
+        if path is None or not path.exists():
+            raise ApiError(404, "no drift report yet: it comes with the next study of a paired PC")
+        return Raw(path.read_bytes(), "text/html; charset=utf-8")
 
     def quantity(self, db, quantity):
         best = champion(db, quantity)
@@ -65,11 +99,17 @@ class StatusApi:
         """Studies due, the PCs paired and when they last asked, the last study of each quantity (D-59)."""
         last = {}
         for quantity in self.quantities:
-            row = last_study(db, quantity)
-            if row is not None:
+            for horizon in sorted(HORIZONS, reverse=True):  # 24h, then 2h
+                row = last_study(db, quantity, horizon)
+                if row is None:
+                    continue
                 report = json.loads(row["report"] or "{}")
                 cv = report.get("cv") or {}
-                last[quantity] = {
+                name = quantity if horizon == "24h" else f"{quantity} {horizon}"
+                last[name] = {
+                    "quantity": quantity,
+                    "horizon": horizon,
+                    "drift_report": bool((path := self.report_path(quantity, horizon)) and path.exists()),
                     "finished_at": row["finished_at"],
                     "window": report.get("window"),
                     "pinball": (cv.get("model") or {}).get("pinball"),
@@ -77,7 +117,13 @@ class StatusApi:
                     "coverage": (report.get("coverage") or {}).get("calibrated"),
                 }
         pcs = [dict(r) for r in db.execute("SELECT name, created_at, last_seen_at FROM trainer_tokens ORDER BY name")]
-        return {"due": due(db), "waiting_for_pc": bool(waiting_for_pc(db, self.clock())), "pcs": pcs, "last": last}
+        return {
+            "due": due(db),
+            "waiting_for_pc": bool(waiting_for_pc(db, self.clock())),
+            "pcs": pcs,
+            "last": last,
+            "trainer_port": getattr(self.settings, "trainer_port", 0),  # 0: the add-on's "trainer" option is off
+        }
 
     def questions(self, request):
         """The questions the data raise for the administrator, and their answers (HOUSE-115)."""

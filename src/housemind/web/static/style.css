@@ -286,3 +286,7 @@ footer button { min-width: 96px; }
 .rule-remove:hover { color: var(--error); border-color: var(--error); }
 .rule-tip { display: flex; gap: 8px; padding: 9px 12px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--s-sun) 60%, var(--line)); font-size: 13.5px; color: var(--ink-2); }
 @media (max-width: 620px) { .rules .rule { grid-template-columns: 30px minmax(0, 1fr) 28px; } }
+
+/* pairing a PC of the home */
+.pairing .code { margin: 4px 0; font-size: 34px; font-weight: 700; letter-spacing: 0.18em; color: var(--accent); }
+.pairing pre { margin: 6px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }

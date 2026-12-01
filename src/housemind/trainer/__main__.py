@@ -117,7 +117,9 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None):
             report["window"],
             report["tuning"]["chosen"],
         )
-        server.send_study(study["id"], {"quantity": quantity, **result})
+        drift = folder / f"drift-{quantity}-{horizon}.html"  # aggregate distributions only, no readings (D-56)
+        html = drift.read_text() if drift.exists() else None
+        server.send_study(study["id"], {"quantity": quantity, **result, "drift_html": html})
         reports = state / "reports"
         reports.mkdir(exist_ok=True)
         for name in (f"report-{quantity}-{horizon}.json", f"drift-{quantity}-{horizon}.html"):

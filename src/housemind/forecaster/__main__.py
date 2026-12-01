@@ -15,7 +15,7 @@ from housemind.common.events import (
 from housemind.common.service import Service
 from housemind.forecaster.job import Forecaster, on_periods, on_presence, on_series, on_weather
 from housemind.forecaster.schema import MIGRATIONS
-from housemind.forecaster.status_api import StatusApi
+from housemind.forecaster.status_api import REPORTS, StatusApi
 from housemind.forecaster.trainer_api import serve
 
 EVERY_S = 300  # checks every 5 minutes whether a new hour or a new day has started
@@ -34,6 +34,7 @@ def main():
             service.settings.database("forecaster"),
             service.config,
             model_dir=str(service.settings.data_dir / "models"),
+            report_dir=service.settings.data_dir / REPORTS,
         )
     service.on(TRAINING_DECISION, TrainingDecision, forecaster.on_decision)
     status = StatusApi(service.settings, forecaster.quantities(service.config))

@@ -13,7 +13,7 @@ repository: [installation](https://github.com/GioDeFra/AI_HouseMind/blob/main/do
 |---|---|
 | `log_level` | How much the add-on writes in its log |
 | `notify_service` | The service that sends the notifications, e.g. `notify.mobile_app_<phone>` |
-| `trainer` | Opens port 8765 so a PC of the home can train the models (see the user guide) |
+| `trainer` | Lets a PC of the home train the models: turn it on, give port 8765 a number under Network, restart, then "Pair a PC" on the control page ([guide](https://github.com/GioDeFra/AI_HouseMind/blob/main/docs/trainer.md)) |
 | `history_days` | Days of history read from Home Assistant at the first start |
 
 Everything HouseMind keeps (databases, models, the home file, its passwords) is in the add-on's own folder and goes

@@ -14,7 +14,10 @@ What it does, once started:
 - the data of a study stay on the PC **only while the study runs**: once the model is sent, the data and the
   trials are deleted; only the report (aggregate scores, no readings) stays in the trainer's volume;
 - the model it sends is only a **challenger**: the home server uses it after it has beaten the current model
-  on the days that follow.
+  on the days that follow;
+- with the model it sends the study's **drift report** (Evidently: how each input of the last four weeks compares
+  with the past, aggregate distributions only); the control page links it beside each forecast's last study and
+  opens it apart from the pages, its scripts in a sandbox.
 
 Without a PC, the home stays on the baseline rule or on the current model, retrained every week, and the control
 page says that no PC is studying.
@@ -23,9 +26,11 @@ page says that no PC is studying.
 
 - The address of the home server, as the PC sees it, with port 8765: for example `http://192.168.1.20:8765`
   (the IP of the Home Assistant machine on the home network), or the Tailscale name of section 5.
-- A **pairing code**: on the control page of HouseMind, "Use a PC of the home for the studies" shows six digits,
-  valid ten minutes. Until that button exists the code is shown by
-  `docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing`.
+- With the Home Assistant add-on: the option **trainer** on (Settings → Add-ons → HouseMind → Configuration),
+  a number for port 8765 under **Network** (8765 itself is fine), then a restart of the add-on.
+- A **pairing code**: on the control page of HouseMind, under "Study on a PC of the home", **Pair a PC** shows six
+  digits, valid ten minutes and once, with the command to run on the PC already filled in. In development the
+  code is also printed by `docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing`.
 - A copy of this repository on the PC (`git clone`, or the ZIP from GitHub).
 
 ## 2. Linux

@@ -56,6 +56,7 @@ class Raw:
     data: bytes
     content_type: str
     filename: str | None = None
+    headers: dict | None = None
 
 
 def pattern(path):
@@ -104,6 +105,8 @@ class Api:
                 self.send_header("Content-Length", str(len(data)))
                 if isinstance(body, Raw):  # pages and exports: asked again each time, never an old copy after an update
                     self.send_header("Cache-Control", "no-cache")
+                for name, value in ((body.headers or {}) if isinstance(body, Raw) else {}).items():
+                    self.send_header(name, value)
                 if isinstance(body, Raw) and body.filename:
                     self.send_header("Content-Disposition", f'attachment; filename="{body.filename}"')
                 self.end_headers()
