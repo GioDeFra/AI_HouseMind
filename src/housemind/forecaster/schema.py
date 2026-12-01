@@ -1,5 +1,7 @@
 """Database schema of the forecaster service, as numbered migrations (D-25, D-29)."""
 
+from housemind.common.store import HISTORY
+
 MIGRATIONS = [
     # Every forecast is kept with issue time, target time, horizon and source, so the nightly comparison
     # and drift checks can look back (D-13).
@@ -207,4 +209,6 @@ MIGRATIONS = [
         details TEXT NOT NULL
     );
     """,
+    # 1.0.0: which version of HouseMind applied each migration (HOUSE-125).
+    HISTORY,
 ]

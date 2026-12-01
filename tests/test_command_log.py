@@ -50,7 +50,7 @@ def test_the_log_keeps_three_months(automatic):  # noqa: F811
 
 def test_the_migration_keeps_the_old_commands(tmp_path):
     path = tmp_path / "planner.sqlite"
-    old = open_store(path, MIGRATIONS[:-1])
+    old = open_store(path, MIGRATIONS[:7])  # 0.11.0 without its last migration
     with old:
         old.execute(
             "INSERT INTO commands (sent_at, device, value, reason, origin, result) VALUES (?, 'battery', 1, 'x', 'plan', 'ok')",

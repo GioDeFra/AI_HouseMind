@@ -19,6 +19,11 @@ panel_title: HouseMind
 panel_admin: false
 # the Supervisor's token reaches Home Assistant's API: no long-lived token to create
 homeassistant_api: true
+# a backup stops the add-on for a moment, so the SQLite files are copied whole; the copies kept by an upgrade
+# (*.bak, the previous version of each database) stay out of it
+backup: cold
+backup_exclude:
+  - "*.bak"
 ports:
   8765/tcp: null
 ports_description:
