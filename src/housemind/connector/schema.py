@@ -1,5 +1,7 @@
 """Database schema of the connector service, as numbered migrations (D-25, D-29)."""
 
+from housemind.common.store import HISTORY
+
 MIGRATIONS = [
     # Readings as received and the regular intervals built from them (data contract, D-27).
     # Times are ISO 8601 strings in UTC.
@@ -165,4 +167,6 @@ MIGRATIONS = [
         status TEXT NOT NULL
     );
     """,
+    # 1.0.0: which version of HouseMind applied each migration (HOUSE-125).
+    HISTORY,
 ]

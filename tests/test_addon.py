@@ -28,6 +28,10 @@ def test_the_add_on_is_a_repository_home_assistant_can_add():
     assert list(CONFIG["ports"]) == [f"{addon.TRAINER_PORT}/tcp"]
 
 
+def test_a_backup_of_home_assistant_has_every_database_whole():
+    assert CONFIG["backup"] == "cold" and CONFIG["backup_exclude"] == ["*.bak"]
+
+
 @pytest.mark.requirement("RNF-01")
 def test_only_the_connector_gets_the_supervisors_token():
     envs = {name: addon.service_env(name, addon.OPTIONS, BASE) for name in SERVICES}
