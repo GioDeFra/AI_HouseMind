@@ -33,22 +33,31 @@ SHIFTS = {
 }
 SCALES = {("max_delay", "hours"): (1.5, 0.5)}
 
-# Allowed range of every number, so a rule can never ask the plan for something unsafe (RNF-07)
-RANGES = {
-    "min_c": (10.0, 30.0),
-    "max_c": (10.0, 30.0),
-    "degrees": (0.0, 5.0),
-    "hours": (0.0, 48.0),
-    "percent": (0.0, 100.0),
+# Allowed range and step of every number, so a rule can never ask the plan for something unsafe (RNF-07); the
+# values of the first prototype of the pages, where the rules were agreed (D-37)
+LIMITS = {
+    ("battery_reserve", "percent"): (5.0, 90.0, 5.0),
+    ("battery_window", "percent"): (10.0, 95.0, 5.0),
+    ("comfort_heat", "min_c"): (15.0, 30.0, 0.5),
+    ("comfort_heat", "max_c"): (16.0, 32.0, 0.5),
+    ("comfort_cool", "min_c"): (15.0, 30.0, 0.5),
+    ("comfort_cool", "max_c"): (16.0, 32.0, 0.5),
+    ("temperature_window", "min_c"): (15.0, 30.0, 0.5),
+    ("temperature_window", "max_c"): (16.0, 32.0, 0.5),
+    ("away_widen", "degrees"): (0.0, 5.0, 0.5),
+    ("humidity_max", "percent"): (40.0, 65.0, 1.0),
+    ("heat_pump_min_on", "hours"): (1.0, 6.0, 1.0),
+    ("max_delay", "hours"): (0.0, 24.0, 0.5),
+    ("ev_min_charge", "percent"): (0.0, 100.0, 5.0),
 }
 TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 EV_MODES = {"ready_by", "solar_only", "now"}  # "Ready by…", "Sun only", "Now" (D-44)
 # Rules the user can add to a device of a kind (D-80), with their starting values
 ADDABLE = {
-    "quiet_hours": ("shiftable_cycle", {"from": "12:00", "to": "14:00"}),
-    "finish_by": ("shiftable_cycle", {"at": "18:00"}),
-    "temperature_window": ("heat_pump", {"from": "06:00", "to": "09:00", "min_c": 21.0, "max_c": 23.0}),
-    "battery_window": ("battery", {"from": "17:00", "to": "21:00", "percent": 50.0}),
+    "quiet_hours": ("shiftable_cycle", {"from": "23:00", "to": "07:00"}),
+    "finish_by": ("shiftable_cycle", {"at": "20:00"}),
+    "temperature_window": ("heat_pump", {"from": "23:00", "to": "07:00", "min_c": 21.0, "max_c": 25.0}),
+    "battery_window": ("battery", {"from": "18:00", "to": "22:00", "percent": 50.0}),
 }
 MAX_ADDED = 10  # added rules of one device
 
@@ -59,9 +68,12 @@ def base_rules(devices):
     for device in devices:
         kind = str(device["kind"] if isinstance(device, dict) else device.kind)
         device_id = device["id"] if isinstance(device, dict) else device.id
+        long_wait = any(w in device_id.lower() for w in LONG_DELAY_WORDS)
         for rule_type, params in KINDS[kind].get("rules", []):
+            if rule_type == "quiet_hours" and not long_wait:
+                continue  # quiet at night only for the dishwasher, which can wait for the next day
             params = dict(params)
-            if rule_type == "max_delay" and any(w in device_id.lower() for w in LONG_DELAY_WORDS):
+            if rule_type == "max_delay" and long_wait:
                 params["hours"] = LONG_DELAY_HOURS
             rules.append({"id": f"{device_id}:{rule_type}", "type": rule_type, "device": device_id, "params": params})
     return rules
@@ -82,6 +94,9 @@ def with_profile(rules, profile):
                 params[name] = round(value + SHIFTS[(rule["type"], name)][which], 1)
             elif (rule["type"], name) in SCALES:
                 params[name] = round(value * SCALES[(rule["type"], name)][which], 1)
+            if (rule["type"], name) in LIMITS:  # a profile never leaves the allowed range
+                low, high, _ = LIMITS[(rule["type"], name)]
+                params[name] = min(max(params[name], low), high)
         moved.append(dict(rule, params=params))
     return moved
 
@@ -126,8 +141,8 @@ def check_rules(rules, devices):
         if set(params) != set(base["params"]):
             raise ValueError(f"{rule['id']}: expected {', '.join(sorted(base['params']))}")
         for name, value in params.items():
-            if name in RANGES:
-                low, high = RANGES[name]
+            if (rule["type"], name) in LIMITS:
+                low, high, _ = LIMITS[(rule["type"], name)]
                 if not isinstance(value, int | float) or isinstance(value, bool) or not low <= value <= high:
                     raise ValueError(f"{rule['id']}: {name} must be between {low:g} and {high:g}")
             elif name == "mode":

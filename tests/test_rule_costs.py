@@ -70,7 +70,7 @@ def test_what_each_rule_costs_over_a_month(planned):
     costs = {r["id"]: r for r in result["rules"]}
     reserve = costs["battery:battery_reserve"]
     assert reserve["cost_eur_month"] >= -1e-6 and reserve["relaxed"] == "battery reserve at zero"
-    assert costs["washing_machine:quiet_hours"]["cost_eur_month"] == pytest.approx(0.0, abs=1e-6)  # nothing to start
+    assert costs["dishwasher:quiet_hours"]["cost_eur_month"] == pytest.approx(0.0, abs=1e-6)  # nothing to start
 
 
 def test_the_rules_page_asks_and_reads_the_estimate(planned):

@@ -136,6 +136,13 @@ def test_limits_and_rules_are_constraints(config, models, house):
             values = [s.p50 * scale * rng.uniform(0.5, 1.5) for s in k.forecasts[key].steps]
             k.forecasts[key] = forecast(key[0], values)
         k.state = {"soc_kwh": rng.uniform(-5, 20), "heat:boiler": rng.uniform(-1, 9)}
+        quiet = {
+            "id": "washing_machine:quiet_hours:1",
+            "type": "quiet_hours",
+            "device": "washing_machine",
+            "added": True,
+        }
+        k.rules = [*k.rules, {**quiet, "params": {"from": "23:00", "to": "07:00"}}]  # added by the user (D-80)
         problem, _ = build(k)
         plan = plan_home(k)
         assert not plan.fallback and not home_plan.check(opt.solve(problem), problem)
