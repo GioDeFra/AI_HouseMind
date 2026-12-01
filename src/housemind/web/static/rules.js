@@ -102,8 +102,9 @@ function sourceRow(question, s, index, all) {
       type: 'checkbox', checked: s.consent ? 'checked' : null,
       onchange: (e) => { s.consent = e.target.checked; },
     }), 'The people concerned agree') : null,
-    HM.el('button', { type: 'button', title: 'Earlier', onclick: () => move(-1) }, '↑'),
-    HM.el('button', { type: 'button', title: 'Later', onclick: () => move(1) }, '↓'));
+    // the order matters only with two sources or more: the first enabled one that answers decides
+    all.length > 1 ? HM.el('button', { type: 'button', title: 'Earlier', onclick: () => move(-1) }, '↑') : null,
+    all.length > 1 ? HM.el('button', { type: 'button', title: 'Later', onclick: () => move(1) }, '↓') : null);
 }
 
 function showPresence() {
