@@ -25,7 +25,7 @@ page says that no PC is studying.
 ## 1. Before you start
 
 - The address of the home server, as the PC sees it, with port 8765: for example `http://192.168.1.20:8765`
-  (the IP of the Home Assistant machine on the home network), or the Tailscale name of section 5.
+  (the IP of the Home Assistant machine on the home network), or the Tailscale name of section 6.
 - With the Home Assistant add-on: the option **trainer** on (Settings → Add-ons → HouseMind → Configuration),
   a number for port 8765 under **Network** (8765 itself is fine), then a restart of the add-on.
 - A **pairing code**: on the control page of HouseMind, under "Study on a PC of the home", **Pair a PC** shows six
@@ -33,7 +33,17 @@ page says that no PC is studying.
   code is also printed by `docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing`.
 - A copy of this repository on the PC (`git clone`, or the ZIP from GitHub).
 
-## 2. Linux
+## 2. The quick way: one command
+
+With the setup saved and the option **trainer** on, the control page of HouseMind guides the pairing: **Pair a PC**
+gives the code and the whole `docker run` command, already filled in with the address of Home Assistant, the code
+and the image of the trainer published with each release (`ghcr.io/giodefra/housemind-trainer:<version>`, for x86
+and ARM PCs). Paste it in a terminal of the PC with Docker (Docker Desktop on Windows and macOS); nothing else is
+needed, not even this repository. `docker logs -f housemind-trainer` shows what it does.
+
+The sections below build the same trainer from the repository instead, for development or to change its settings.
+
+## 3. Linux
 
 1. Install Docker Engine and the compose plugin (on Debian or Ubuntu: `sudo apt install docker.io
    docker-compose-v2`, then `sudo usermod -aG docker $USER` and log in again).
@@ -49,7 +59,7 @@ page says that no PC is studying.
 
 Docker starts with the PC, and the trainer with Docker (`restart: unless-stopped`).
 
-## 3. Windows
+## 4. Windows
 
 1. Install **Docker Desktop** (it uses WSL 2; accept when it asks to enable it) and, in its settings, keep
    "Start Docker Desktop when you sign in".
@@ -65,7 +75,7 @@ Docker starts with the PC, and the trainer with Docker (`restart: unless-stopped
    settings, let it sleep no earlier than the end of the night's work, or move the check with
    `$env:HOUSEMIND_TRAINER_AT = "20:00"` before `up`.
 
-## 4. macOS
+## 5. macOS
 
 1. Install **Docker Desktop** for Mac (Apple chip or Intel), or `colima` with the `docker` command line
    (`brew install colima docker docker-compose && colima start --cpu 4 --memory 6`).
@@ -73,7 +83,7 @@ Docker starts with the PC, and the trainer with Docker (`restart: unless-stopped
 3. In Docker Desktop's settings, "Start Docker Desktop when you sign in". A Mac that sleeps at night studies
    when it is awake: set `HOUSEMIND_TRAINER_AT` to a time it is on.
 
-## 5. A machine of your own in the cloud, through Tailscale
+## 6. A machine of your own in the cloud, through Tailscale
 
 The study can also run on a machine of your own outside the home (D-54), never on a shared HouseMind cloud:
 the data go only to machines of the user. Tailscale joins that machine to the home network privately:
@@ -81,10 +91,10 @@ the data go only to machines of the user. Tailscale joins that machine to the ho
 1. Install Tailscale on the Home Assistant machine (the "Tailscale" add-on of Home Assistant) and on the cloud
    machine, and log in to both with the same account.
 2. On the cloud machine, use the Tailscale name or IP of the home server:
-   `HOUSEMIND_SERVER=http://homeassistant.<your-tailnet>.ts.net:8765`, then section 2.
+   `HOUSEMIND_SERVER=http://homeassistant.<your-tailnet>.ts.net:8765`, then section 2 or 3.
 3. Port 8765 stays closed to the internet: only machines of your Tailscale network reach it.
 
-## 6. Settings
+## 7. Settings
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -100,7 +110,7 @@ To stop it: `docker compose -f deploy/trainer.compose.yaml down`. To remove the 
 of a study in progress as well: `docker compose -f deploy/trainer.compose.yaml down --volumes`. Pairing again
 needs a new code.
 
-## 7. Without Docker
+## 8. Without Docker
 
 For development, on a machine with the conda environment of the repository:
 

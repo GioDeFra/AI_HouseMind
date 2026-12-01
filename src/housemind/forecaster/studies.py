@@ -95,7 +95,10 @@ def request(db, quantity, reason, now, horizon="24h"):
 
 
 def due(db):
-    return [dict(r) for r in db.execute("SELECT id, quantity, horizon, reason FROM studies WHERE status = 'due'")]
+    return [
+        dict(r)
+        for r in db.execute("SELECT id, quantity, horizon, reason, requested_at FROM studies WHERE status = 'due'")
+    ]
 
 
 def waiting_for_pc(db, now):

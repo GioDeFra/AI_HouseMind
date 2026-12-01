@@ -22,6 +22,7 @@ from housemind.forecaster.status_api import StatusApi
 from housemind.planner.api import PlannerApi
 from housemind.planner.modes import all_to_advice, missing_for_automatic, modes, set_mode, would_have_sent
 from housemind.planner.schema import MIGRATIONS as PLANNER
+from housemind import __version__
 from housemind.web.server import Web
 
 NOW = datetime(2026, 11, 26, 8, 0, tzinfo=UTC)
@@ -318,3 +319,29 @@ def test_health_events_are_read_as_events():
     event = Health.from_json(json.dumps({"source": "planner", "status": "ok", "sent_at": NOW.isoformat()}))
     assert event.source == "planner"
     assert ForecastsUpdated  # the control page shows the same forecasts the planner receives
+
+
+def test_the_page_guides_the_pairing_of_a_pc_and_the_dashboard_suggests_one(tmp_path):
+    class Forecaster:
+        def __init__(self, studies):
+            self.studies = studies
+
+        def get(self, path):
+            return {"studies": self.studies}
+
+    old = {"pcs": [], "due": [{"quantity": "consumption", "requested_at": (NOW - timedelta(days=30)).isoformat()}]}
+    web = Web(web_settings(tmp_path), clients={"forecaster": Forecaster(old)}, now=lambda: NOW)
+    shown = web.trainer_view()
+    assert shown == {
+        "enabled": False,
+        "port": 8765,
+        "set_up": False,
+        "image": f"ghcr.io/giodefra/housemind-trainer:{__version__}",
+        "addon_config": None,
+    }
+    assert web.no_pc_for_long()  # four weeks waiting and no PC
+    web.clients["forecaster"] = Forecaster({**old, "pcs": [{"name": "studio"}]})
+    assert not web.no_pc_for_long()
+    recent = {"pcs": [], "due": [{"quantity": "consumption", "requested_at": NOW.isoformat()}]}
+    web.clients["forecaster"] = Forecaster(recent)
+    assert not web.no_pc_for_long()

@@ -19,11 +19,14 @@ from housemind.common.api import Api, ApiError, Client, Raw
 from housemind.common.devices import KINDS
 from housemind.common.events import RULES_CHANGED, TRAINING_DECISION, RulesChanged, TrainingDecision
 from housemind.common.presence import check_presence, decide, states_at
+from housemind import __version__
 from housemind.common.rules import ADDABLE, COMFORT_LABELS, LIMITS, PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
 
 log = logging.getLogger(__name__)
 ADMINS_FOR_S = 300
+TRAINER_IMAGE = "ghcr.io/giodefra/housemind-trainer"
+NO_PC_DAYS = 28  # a study due this long without a paired PC: the dashboard suggests one
 STATIC = {
     "index.html": "text/html; charset=utf-8",
     "setup.js": "text/javascript; charset=utf-8",
@@ -363,7 +366,27 @@ class Web(Api):
             "annotations": self.part("connector", "/annotations"),
             "imports": self.part("connector", "/imports"),
             "llm": self.part("assistant", "/spend"),
+            "trainer": self.trainer_view(),
         }
+
+    def trainer_view(self):
+        """What the page needs to guide the pairing of a PC, also before the setup and with the trainer off."""
+        slug = self.settings.addon_slug
+        return {
+            "enabled": bool(self.settings.trainer_port),
+            "port": self.settings.trainer_port or 8765,
+            "set_up": setup.current(self.settings.house_config) is not None,
+            "image": f"{TRAINER_IMAGE}:{__version__}",
+            "addon_config": f"/hassio/addon/{slug}/config" if slug else None,
+        }
+
+    def no_pc_for_long(self):
+        """True when a study has waited four weeks and no PC is paired: forecasts could be better."""
+        studies = self.part("forecaster", "/status").get("studies") or {}
+        if studies.get("pcs") or not studies.get("due"):
+            return False
+        asked = [datetime.fromisoformat(s["requested_at"]) for s in studies["due"] if s.get("requested_at")]
+        return bool(asked) and self.now() - min(asked) > timedelta(days=NO_PC_DAYS)
 
     def dashboard(self, request):
         """The home and its plan (HOUSE-111); a service that does not answer leaves only its part empty."""
@@ -372,6 +395,7 @@ class Web(Api):
             "forecasts": self.part("forecaster", "/forecasts"),
             "today": self.part("connector", "/today"),
             "rules": self.shown_rules(),
+            "no_pc": self.no_pc_for_long(),
         }
 
     def shown_rules(self):

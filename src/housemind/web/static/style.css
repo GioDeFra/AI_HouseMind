@@ -290,3 +290,5 @@ footer button { min-width: 96px; }
 /* pairing a PC of the home */
 .pairing .code { margin: 4px 0; font-size: 34px; font-weight: 700; letter-spacing: 0.18em; color: var(--accent); }
 .pairing pre { margin: 6px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+.steps-list { margin: 6px 0 10px; padding-left: 22px; display: grid; gap: 4px; }
+.steps-list li.done { color: var(--ink-3); }
