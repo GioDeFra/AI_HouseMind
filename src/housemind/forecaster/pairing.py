@@ -4,7 +4,7 @@ The administrator gets a six-digit code, valid ten minutes, and types it on the 
 Bluetooth device. The PC exchanges it once for a long token and keeps it. Only hashes are stored, a code
 works once, and after five wrong attempts it stops working.
 
-Until the control page exists (M4) the code is shown by:
+The control page shows the code ("Pair a PC"); in development it is also printed by:
     docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing
 """
 

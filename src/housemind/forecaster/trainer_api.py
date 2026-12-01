@@ -3,12 +3,13 @@
     POST /pair              {"code", "name"}                       -> {"token"}
     GET  /study                                                    -> the studies due (HOUSE-93)
     GET  /data?quantity=q&horizon=h                                -> observations and weather forecasts
-    POST /study             {"id", "model", "report", "reference", "settings"}
+    POST /study             {"id", "model", "report", "reference", "settings", "drift_html"}
     POST /hyperparameters   {"quantity", "params", "pinball", "trials"}
 
 The data never leave the home's machines: the PC is in the same home, or the user's own machine reached
 through Tailscale (D-54). What comes back is checked: a model must read exactly the inputs this home has, and
-enters only as challenger; hyperparameters are kept inside their bounds (model.clean_params).
+enters only as challenger; hyperparameters are kept inside their bounds (model.clean_params). The drift report
+of the study (Evidently, D-56) is kept beside the models, only the last one of each forecast, for the control page.
 """
 
 import json
@@ -18,6 +19,7 @@ import threading
 from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from housemind.common import metrics
@@ -33,6 +35,11 @@ QUANTITIES = {"consumption", "pv", "non_controllable", "heat_pump"}
 HORIZONS = {"24h", "2h"}
 MAX_BODY = 64 * 1024
 MAX_STUDY_BODY = 64 * 1024 * 1024  # a model of a few hundred trees per group of leads
+MAX_REPORT = 24 * 1024 * 1024  # an Evidently report carries its own scripts
+
+
+def report_path(report_dir, quantity, horizon):
+    return Path(report_dir) / f"drift-{quantity}-{horizon}.html"
 
 
 def connect(path):
@@ -48,7 +55,7 @@ def series(db, quantity, horizon):
     return [[r["start"], r["kw"]] for r in db.execute(query, (quantity,))]
 
 
-def handler_for(db_path, home, clock, model_dir=None):
+def handler_for(db_path, home, clock, model_dir=None, report_dir=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "HouseMind"
         sys_version = ""
@@ -103,6 +110,12 @@ def handler_for(db_path, home, clock, model_dir=None):
                 log.warning("a study was refused: %s", e)
                 return self.reply(400, {"error": str(e)})
             log.info("study %s received from a home PC: version %s enters as challenger", body.get("id"), model_id)
+            html = body.get("drift_html")
+            if report_dir and isinstance(html, str) and html and len(html) <= MAX_REPORT:
+                study = db.execute("SELECT quantity, horizon FROM studies WHERE id = ?", (int(body["id"]),)).fetchone()
+                path = report_path(report_dir, study["quantity"], study["horizon"])
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(html)
             return self.reply(202, {"accepted": True, "model": model_id})
 
         def hyperparameters(self, db, body):
@@ -192,12 +205,13 @@ def handler_for(db_path, home, clock, model_dir=None):
     return Handler
 
 
-def serve(port, db_path, home, clock=lambda: datetime.now(UTC), host="0.0.0.0", model_dir=None):  # noqa: S104 - home network
+def serve(port, db_path, home, clock=lambda: datetime.now(UTC), host="0.0.0.0", model_dir=None, report_dir=None):  # noqa: S104 - home network
     """Start the API in a background thread; return the server (port 0 picks a free one, for tests).
 
     ``home`` is the home configuration (or a bare time zone): the study needs its clock, place and holidays.
     """
-    handler = handler_for(str(db_path), Home.of(home), clock, model_dir or str(db_path) + "-models")
+    model_dir = model_dir or str(db_path) + "-models"
+    handler = handler_for(str(db_path), Home.of(home), clock, model_dir, report_dir)
     server = ThreadingHTTPServer((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

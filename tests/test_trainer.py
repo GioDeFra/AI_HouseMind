@@ -13,7 +13,11 @@ from conftest import ROOT
 from synthetic import START, home
 from test_forecaster import receive
 
+from test_setup import web_settings
+
+from housemind.common.api import ApiError
 from housemind.forecaster.status_api import StatusApi
+from housemind.web.server import Web
 
 from housemind.common.store import open_store
 from housemind.forecaster.model import ROUNDS, SEARCH_SPACE, clean_params, train
@@ -224,3 +228,33 @@ def test_the_control_page_says_when_no_pc_is_studying(db, tmp_path):
     status = StatusApi(settings, ["consumption"], clock=lambda: NOW).status(None)
     assert status["studies"]["waiting_for_pc"] and status["studies"]["pcs"] == []
     assert status["studies"]["due"][0]["reason"] == "first study"
+
+
+def test_the_control_page_pairs_a_pc_and_opens_the_drift_report_in_a_sandbox(db, tmp_path):
+    settings = SimpleNamespace(
+        database=lambda name: str(tmp_path / "forecaster.sqlite"), data_dir=tmp_path, trainer_port=8765
+    )
+    status = StatusApi(settings, ["consumption"], clock=lambda: NOW)
+    found = status.pairing(None)
+    assert found["port"] == 8765 and found["valid_minutes"] == 10
+    assert pair(db, found["code"], "studio", NOW)  # the code of the page pairs the PC
+    asked = SimpleNamespace(params={"quantity": "consumption", "horizon": "24h"})
+    with pytest.raises(ApiError, match="next study"):
+        status.drift_report(asked)
+    report = tmp_path / "study-reports" / "drift-consumption-24h.html"
+    report.parent.mkdir()
+    report.write_text("<html><script>alert(1)</script></html>")
+    assert status.drift_report(asked).data.startswith(b"<html>")
+    assert status.status(None)["studies"]["trainer_port"] == 8765
+    with pytest.raises(ApiError):
+        status.drift_report(SimpleNamespace(params={"quantity": "../../etc", "horizon": "24h"}))
+
+    class Forecaster:
+        def get(self, path):
+            assert path == "/studies/consumption/24h/drift"
+            return status.drift_report(asked)
+
+    web = Web(web_settings(tmp_path), clients={"forecaster": Forecaster()})
+    shown = web.drift_report(asked)
+    # made on a PC: its scripts run apart from the pages, never as the administrator who opens it
+    assert shown.headers == {"Content-Security-Policy": "sandbox allow-scripts"}

@@ -61,6 +61,7 @@ def api(db, tmp_path):
         clock=lambda: NOW,
         host="127.0.0.1",
         model_dir=str(tmp_path / "models"),
+        report_dir=tmp_path / "study-reports",
     )
     yield f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
@@ -155,6 +156,8 @@ def test_the_study_runs_on_the_pc_and_its_model_enters_as_challenger(db, api, tm
     if evidently_works():  # the drift report of every feature, as HTML next to the report (D-56)
         assert report["drift_report"] == "drift-consumption-24h.html"
         assert (tmp_path / "pc" / "reports" / f"{row['id']}-drift-consumption-24h.html").stat().st_size > 10_000
+        # and it reached the home server, for the control page
+        assert (tmp_path / "study-reports" / "drift-consumption-24h.html").stat().st_size > 10_000
     # nothing to beat but the rule: it becomes champion and the shadow days against the rule decide
     assert champion(db, "consumption")["id"] == row["model_id"]
     assert settings_of(db, "consumption")["window"] == "all"

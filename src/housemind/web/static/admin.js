@@ -151,18 +151,57 @@ function askChange(p) {
       el('button', { type: 'button', onclick: () => answer(false, 'Period marked as exceptional: it stays out of training') }, 'No, an exceptional period')));
 }
 
+// the code that pairs a PC of the home (D-54), kept until the page is reloaded so a refresh does not hide it
+let pairing = null;
+
+async function pairPc() {
+  try {
+    const found = await api('POST', 'api/trainer/pairing');
+    pairing = { ...found, until: Date.now() + found.valid_minutes * 60000 };
+    await load();
+  } catch (e) {
+    message(e.message, 'error');
+  }
+}
+
+function pairingCard(port) {
+  if (!pairing || Date.now() > pairing.until) return null;
+  const server = `http://${location.hostname}:${port || 8765}`;
+  const command = `HOUSEMIND_SERVER=${server} HOUSEMIND_CODE=${pairing.code} docker compose -f deploy/trainer.compose.yaml up -d --build`;
+  return el('div', { class: 'card pairing' },
+    el('p', {}, 'Pairing code, valid ', `${pairing.valid_minutes} minutes and once:`),
+    el('p', { class: 'code' }, pairing.code),
+    el('p', {}, 'On the PC, with Docker installed, from the folder of the HouseMind repository:'),
+    el('pre', {}, command),
+    el('p', { class: 'hint' }, `${server} is the address of Home Assistant as this browser reaches it, with the port of the add-on's `
+      + 'Network settings. From outside the home use the Tailscale address of Home Assistant. Windows and macOS: docs/trainer.md.'));
+}
+
 function showStudies(studies) {
   if (!studies) return [];
-  const last = Object.entries(studies.last).map(([q, s]) => el('li', {},
-    `${q}: study of ${when(s.finished_at)}, window ${s.window}, pinball ${number(s.pinball)} (baseline rule ${number(s.baseline_pinball)}), coverage ${percent(s.coverage)}`));
+  const last = Object.entries(studies.last).map(([name, s]) => el('li', {},
+    `${name}: study of ${when(s.finished_at)}, window ${s.window}, pinball ${number(s.pinball)} (baseline rule ${number(s.baseline_pinball)}), coverage ${percent(s.coverage)}`,
+    s.drift_report
+      ? [' · ', el('a', { href: `api/studies/${encodeURIComponent(s.quantity)}/${encodeURIComponent(s.horizon)}/drift`, target: '_blank', rel: 'noopener' }, 'Drift report (Evidently)')]
+      : ' · no drift report'));
   const pcs = studies.pcs.length
     ? `Paired PCs: ${studies.pcs.map((p) => `${p.name} (last request ${p.last_seen_at ? when(p.last_seen_at) : 'never'})`).join(', ')}.`
     : 'No paired PC.';
   const due = studies.due.length ? `Studies to run: ${studies.due.map((s) => `${s.quantity} (${s.reason})`).join(', ')}.` : 'No study to run.';
-  return [el('h3', {}, 'Study on the home PC'), el('p', {}, `${pcs} ${due}`),
+  const off = !studies.trainer_port;
+  return [el('h3', {}, 'Study on a PC of the home'),
+    el('p', { class: 'hint' }, 'A PC of the home repeats every night, at the lowest priority, the study of the forecasts on the data '
+      + 'of this home and sends back only the model, which is used if it beats the current one. The data leave the PC once the study is sent.'),
+    el('p', {}, `${pcs} ${due}`),
     studies.waiting_for_pc || !studies.pcs.length
       ? el('p', { class: 'hint' }, 'No PC is running the study: the home stays on the baseline rule or on the current model, retrained every week.')
       : null,
+    off
+      ? el('p', { class: 'error' }, 'The "trainer" option of the add-on is off: turn it on in Settings → Add-ons → HouseMind → Configuration, '
+        + 'give port 8765 a number under Network and restart the add-on.')
+      : null,
+    el('div', { class: 'actions' }, el('button', { type: 'button', disabled: off ? 'disabled' : null, onclick: pairPc }, 'Pair a PC')),
+    off ? null : pairingCard(studies.trainer_port),
     last.length ? el('ul', {}, last) : null];
 }
 
