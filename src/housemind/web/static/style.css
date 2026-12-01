@@ -188,9 +188,7 @@ tr:last-child td { border-bottom: 0; }
 .rule:first-of-type { border-top: 0; }
 .rule > span { min-width: 220px; font-weight: 600; }
 .rule input[type=number] { width: 5.5em; }
-.rule.added { border-left: 3px solid var(--accent); }
-.rule .remove { margin-left: auto; }
-.rules-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.rules-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .rules-add button { border-style: dashed; }
 #presence ol { padding-left: 20px; }
 #presence li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 0; }
@@ -274,3 +272,17 @@ footer button { min-width: 96px; }
 #services td:nth-child(2), #devices td:nth-child(2) { font-weight: 600; }
 #csv-imports, #imports { list-style: none; padding: 0; display: grid; gap: 6px; }
 #csv-imports li, #imports li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); }
+
+/* the rules as sentences, as in the first prototype of the pages */
+.rules { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.rules .rule { display: grid; grid-template-columns: 34px minmax(0, 1fr) 28px; gap: 10px; align-items: center; margin: 0; padding: 10px 12px; }
+.rules .rule.added { border-left: 3px solid var(--accent); }
+.rules .rule > span { min-width: 0; }
+.rule-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font-size: 16px; }
+.rules .rule .rule-text { min-width: 0; font-size: 14.5px; font-weight: 400; line-height: 2; }
+.rule-input { margin: 0 3px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; font-weight: 600; color: var(--ink); }
+.rule-input[type=number] { width: 4.8em; }
+.rule-remove { width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink-2); }
+.rule-remove:hover { color: var(--error); border-color: var(--error); }
+.rule-tip { display: flex; gap: 8px; padding: 9px 12px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--s-sun) 60%, var(--line)); font-size: 13.5px; color: var(--ink-2); }
+@media (max-width: 620px) { .rules .rule { grid-template-columns: 30px minmax(0, 1fr) 28px; } }

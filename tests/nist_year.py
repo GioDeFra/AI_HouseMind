@@ -138,8 +138,7 @@ def notebook_space():
 
 def rules_of_the_notebook(config):
     """The notebook's rules (HOUSE_RULES) as the setup writes them: the base rules, without the ones it lacks."""
-    kept = [r for r in default_rules(config.devices) if r["type"] != "hot_water_ready"]
-    return [r for r in kept if not (r["type"] == "quiet_hours" and r["device"] != "dishwasher")]
+    return [r for r in default_rules(config.devices) if r["type"] != "hot_water_ready"]
 
 
 def rename(quantity):

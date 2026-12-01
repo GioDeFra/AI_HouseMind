@@ -69,7 +69,7 @@ def test_a_rule_never_asks_for_something_unsafe(config):
 
     check_rules(default_rules(config.devices), config.devices)
     for rules, message in (
-        (changed("battery:battery_reserve", percent=150), "between 0 and 100"),
+        (changed("battery:battery_reserve", percent=150), "between 5 and 90"),
         (changed("heat_pump:comfort_heat", min_c=21.5, max_c=22.0), "at least 1 °C"),
         (changed("dishwasher:quiet_hours", **{"from": "25:00"}), "a time like"),
         (changed("battery:battery_reserve", percent=True), "between"),
