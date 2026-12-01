@@ -395,6 +395,9 @@ const RULES = {
   humidity_max: ['💧', (p) => `Keep the humidity under <b class="rule-value">${p.percent} %</b>`],
   ev_ready_by: ['🚗', (p) => `Car ready on weekdays at <b class="rule-value">${p.weekday}</b>, at weekends at <b class="rule-value">${p.weekend}</b>`],
   ev_min_charge: ['🔌', (p) => `Keep the car at least at <b class="rule-value">${p.percent} %</b>`],
+  finish_by: ['🏁', (p) => `Finished by <b class="rule-value">${p.at}</b>`],
+  temperature_window: ['🕒', (p) => `From <b class="rule-value">${p.from}</b> to <b class="rule-value">${p.to}</b>, keep the home between <b class="rule-value">${p.min_c}</b> and <b class="rule-value">${p.max_c} °C</b>`],
+  battery_window: ['🔋', (p) => `From <b class="rule-value">${p.from}</b> to <b class="rule-value">${p.to}</b>, keep at least <b class="rule-value">${p.percent} %</b> in the battery`],
 };
 
 function renderRules(data) {

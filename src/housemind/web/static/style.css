@@ -188,6 +188,10 @@ tr:last-child td { border-bottom: 0; }
 .rule:first-of-type { border-top: 0; }
 .rule > span { min-width: 220px; font-weight: 600; }
 .rule input[type=number] { width: 5.5em; }
+.rule.added { border-left: 3px solid var(--accent); }
+.rule .remove { margin-left: auto; }
+.rules-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.rules-add button { border-style: dashed; }
 #presence ol { padding-left: 20px; }
 #presence li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 0; }
 #presence li button { padding: 2px 8px; }

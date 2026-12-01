@@ -13,6 +13,16 @@ const RULE_LABELS = {
   humidity_max: ['Maximum humidity', { percent: '%' }],
   ev_ready_by: ['Car ready', { weekday: 'weekdays at', weekend: 'weekends at', mode: 'mode' }],
   ev_min_charge: ['Minimum charge always kept', { percent: '%' }],
+  finish_by: ['Finished by', { at: '' }],
+  temperature_window: ['Temperature in a time window', { from: 'from', to: 'to', min_c: 'from °C', max_c: 'to °C' }],
+  battery_window: ['Battery reserve in a time window', { from: 'from', to: 'to', percent: '%' }],
+};
+// the rules the user can add to a device (D-80); their device kind and starting values come from the web service
+const ADD_NAMES = {
+  quiet_hours: '+ Quiet hours',
+  finish_by: '+ Finished by…',
+  temperature_window: '+ Temperature in a time window',
+  battery_window: '+ Battery reserve in a time window',
 };
 const EV_MODES = [['ready_by', 'Ready by…'], ['solar_only', 'Sun only'], ['now', 'Now']];
 const PROFILE_NAMES = { saving: 'Saving', balanced: 'Balanced', comfort: 'Comfort' };
@@ -22,6 +32,7 @@ const COMFORT_NAMES = { saving: 'Saving', balanced: 'Balanced', comfort: 'Comfor
 HM.state.profile = 'balanced';
 HM.state.comfortLevel = 'balanced';
 HM.state.rules = null;
+HM.state.addable = {};
 HM.state.presence = null;
 
 async function loadRules() {
@@ -30,6 +41,7 @@ async function loadRules() {
     const saved = await HM.api('GET', 'api/rules');
     Object.assign(HM.state, {
       profile: saved.profile, rules: saved.rules, presence: saved.presence, comfortLevel: saved.comfort_level || 'balanced',
+      addable: saved.addable || {},
     });
   } catch (e) {
     await applyProfile(HM.state.profile);  // the home is not saved yet: base rules of the devices on the page
@@ -47,7 +59,24 @@ async function applyProfile(profile) {
   syncDevices();
   const result = await HM.api('POST', 'api/rules/defaults', { profile, devices: HM.state.devices.map((d) => ({ id: d.id, kind: d.kind })) });
   HM.state.profile = profile;
-  HM.state.rules = result.rules;
+  // a profile moves the base rules only: the added ones stay, for the devices still on the page
+  const ids = new Set(HM.state.devices.map((d) => d.id));
+  const added = (HM.state.rules || []).filter((r) => r.added && ids.has(r.device));
+  HM.state.rules = result.rules.concat(added);
+  HM.state.addable = result.addable || HM.state.addable;
+}
+
+function addRule(device, type) {
+  const prefix = `${device}:${type}:`;
+  const taken = HM.state.rules.filter((r) => r.id.startsWith(prefix)).map((r) => Number(r.id.slice(prefix.length)) || 0);
+  const n = Math.max(0, ...taken) + 1;
+  HM.state.rules.push({ id: prefix + n, type, device, added: true, params: { ...HM.state.addable[type].params } });
+  showRuleList();
+}
+
+function removeRule(rule) {
+  HM.state.rules = HM.state.rules.filter((r) => r !== rule);
+  showRuleList();
 }
 
 function ruleInput(rule, key) {
@@ -63,6 +92,13 @@ function ruleInput(rule, key) {
   });
 }
 
+function addButtons(device) {
+  const kind = (HM.state.devices.find((d) => d.id === device) || {}).kind;
+  const types = Object.entries(HM.state.addable).filter(([, a]) => a.device_kind === kind).map(([type]) => type);
+  return types.length ? HM.el('div', { class: 'rules-add' },
+    ...types.map((type) => HM.el('button', { type: 'button', onclick: () => addRule(device, type) }, ADD_NAMES[type] || `+ ${type}`))) : null;
+}
+
 function showRuleList() {
   const byDevice = {};
   for (const rule of HM.state.rules) (byDevice[rule.device] ||= []).push(rule);
@@ -70,9 +106,11 @@ function showRuleList() {
     HM.el('h3', {}, device),
     ...rules.map((rule) => {
       const [label, units] = RULE_LABELS[rule.type] || [rule.type, {}];
-      return HM.el('div', { class: 'rule' }, HM.el('span', {}, label),
-        ...Object.keys(rule.params).map((key) => HM.el('label', { class: 'inline' }, units[key] || key, ruleInput(rule, key))));
-    }))));
+      return HM.el('div', { class: rule.added ? 'rule added' : 'rule' }, HM.el('span', {}, label),
+        ...Object.keys(rule.params).map((key) => HM.el('label', { class: 'inline' }, units[key] || key, ruleInput(rule, key))),
+        rule.added ? HM.el('button', { type: 'button', class: 'remove', title: 'Remove this rule', onclick: () => removeRule(rule) }, 'Remove') : null);
+    }),
+    addButtons(device))));
   if (!HM.state.rules.length) $('rule-list').replaceChildren(HM.el('p', { class: 'hint' }, 'No device with rules.'));
   $('profiles').replaceChildren(...Object.entries(PROFILE_NAMES).map(([key, label]) => HM.el('label', { class: 'inline' },
     HM.el('input', {
@@ -180,6 +218,7 @@ HM.saveRules = async function () {
 };
 
 async function showRules() {
+  syncDevices();  // the devices of the boxes, for the rules that can be added to each
   await loadRules();
   showRuleList();
   showPresence();
