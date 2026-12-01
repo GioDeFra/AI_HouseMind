@@ -109,6 +109,16 @@ def rule(rules, kind, device=None):
     return found["params"] if found else None
 
 
+def rules_of(rules, kind, device=None):
+    """The params of every rule of a type, the base one and those added by the user (D-80)."""
+    return [r["params"] for r in rules if r["type"] == kind and (device is None or r.get("device") == device)]
+
+
+def window(rule, t):
+    """Whether the local time ``t`` falls in the hours of a rule with ``from`` and ``to``."""
+    return inside(t.hour * 60 + t.minute, minutes(rule["from"]), minutes(rule["to"]))
+
+
 def minutes(text):
     return int(text[:2]) * 60 + int(text[3:5])
 
@@ -317,6 +327,10 @@ def build(known):
             min(max(state.get("soc_kwh", capacity / 2), soc_min), capacity),
             stored_value=efficiency,  # a kWh left at the end is worth what it saves later, at a mean price (D-50)
         )
+        windows = rules_of(known.rules, "battery_window")
+        if windows:  # a higher reserve in some hours, added by the user (D-80): a soft limit of the optimizer
+            floors = [max([w["percent"] / 100 * capacity for w in windows if window(w, t)], default=0.0) for t in local]
+            problem.battery.floors = np.minimum(np.array(floors), capacity)
     hours = [start - timedelta(minutes=start.minute) + i * HOUR for i in range(problem.hours)]
     sin_h, cos_h = hour_terms([t.astimezone(tz).hour for t in hours])
     t_out, sun, rh_out = weather_hours(known, hours)
@@ -358,17 +372,25 @@ def build(known):
         elif device.kind == DeviceKind.SHIFTABLE_CYCLE:
             profile = np.array(params["profile_kw"])
             length = len(profile)
-            quiet = rule(known.rules, "quiet_hours", device_id)
+            spans = [(minutes(q["from"]), minutes(q["to"])) for q in rules_of(known.rules, "quiet_hours", device_id)]
+            # finished by a time of day (D-80): the first time it comes in the plan, the earliest of the rules
+            ends = [
+                k
+                for k in range(1, STEPS + 1)
+                for f in rules_of(known.rules, "finish_by", device_id)
+                if (local[0] + k * STEP).strftime("%H:%M") == f["at"]
+            ]
+            deadline = min(ends) if ends else None
             for request in [r for r in known.requests if r["device"] == device_id]:
                 finish = (request["finish_by"] - start) // STEP
                 last = max(min(finish - length, STEPS - length), 0)
-                spans = [(minutes(quiet["from"]), minutes(quiet["to"]))] if quiet else []
 
                 def quiet_at(k, spans=spans):  # its quiet hours, and the night of the home (D-41)
                     t = local[min(k, STEPS - 1)]
                     return night[min(k, STEPS - 1)] or any(inside(t.hour * 60 + t.minute, a, b) for a, b in spans)
 
-                options = opt.cycle_options(0, last, length, quiet=quiet_at if spans or night.any() else None)
+                quiet = quiet_at if spans or night.any() else None
+                options = opt.cycle_options(0, last, length, quiet=quiet, deadline=deadline)
                 after = None
                 if device.after:
                     after = next((r["id"] for r in known.requests if r["device"] == device.after), None)
@@ -409,6 +431,10 @@ def build(known):
             coef, slopes = np.array(params["coefficients"]), np.array(params["slopes"])
             season = "cool" if cooling else "heat"
             band = rule(known.rules, f"comfort_{season}", device_id) or {"min_c": 20.0, "max_c": 22.0}
+            low, high = np.full(problem.hours, band["min_c"]), np.full(problem.hours, band["max_c"])
+            for w in rules_of(known.rules, "temperature_window", device_id):  # a band for some hours (D-80)
+                at = np.array([window(w, t.astimezone(tz)) for t in hours])
+                low[at], high[at] = w["min_c"], w["max_c"]
             widen = rule(known.rules, "away_widen", device_id)
             wider = (widen["degrees"] if widen else AWAY_WIDEN_C) * away  # the home empty: a wider band
             min_on = rule(known.rules, "heat_pump_min_on", device_id)
@@ -420,8 +446,8 @@ def build(known):
                 t_out,
                 sun,
                 occupancy_terms(occupied, sin_h, cos_h).dot(coef[5:]),
-                band["min_c"] - wider,
-                band["max_c"] + wider,
+                low - wider,
+                high + wider,
                 float(temp_now),
                 params["max_kw"],
                 params["compressor_kw"],

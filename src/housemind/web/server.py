@@ -19,7 +19,7 @@ from housemind.common.api import Api, ApiError, Client, Raw
 from housemind.common.devices import KINDS
 from housemind.common.events import RULES_CHANGED, TRAINING_DECISION, RulesChanged, TrainingDecision
 from housemind.common.presence import check_presence, decide, states_at
-from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS, check_rules, default_rules
+from housemind.common.rules import ADDABLE, COMFORT_LABELS, PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,8 @@ STATIC = {
     "dashboard.js": "text/javascript; charset=utf-8",
     "llm.js": "text/javascript; charset=utf-8",
 }
+# the rules the user can add, by device kind, with their starting values (D-80)
+ADDABLE_VIEW = {kind: {"device_kind": device_kind, "params": params} for kind, (device_kind, params) in ADDABLE.items()}
 # what every user of Home Assistant may ask, not only the administrators: the dashboard of the home (HOUSE-111)
 FAMILY = {"/api/me", "/api/dashboard", "/api/chat"}
 
@@ -242,10 +244,11 @@ class Web(Api):
     def rules(self, request):
         """The rules as the planner keeps them; before the planner has any, the base ones (D-37)."""
         try:
-            return self.client("planner").get("/rules")
+            return {**self.client("planner").get("/rules"), "addable": ADDABLE_VIEW}
         except ApiError:
             devices = self.saved_home()["devices"]
             return {
+                "addable": ADDABLE_VIEW,
                 "profile": "balanced",
                 "profiles": PROFILE_LABELS,
                 "rules": default_rules(devices),
@@ -261,6 +264,7 @@ class Web(Api):
         return {
             "profile": body.get("profile", "balanced"),
             "rules": default_rules(devices, body.get("profile", "balanced")),
+            "addable": ADDABLE_VIEW,
         }
 
     def change_rules(self, request):

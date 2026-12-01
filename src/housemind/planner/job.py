@@ -30,7 +30,7 @@ from housemind.common.events import (
     PlanUpdated,
 )
 from housemind.common.presence import check_presence
-from housemind.common.rules import base_rules, check_rules, complete
+from housemind.common.rules import added_base, base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
 from housemind.planner.commands import REPEAT_AFTER, command_for, problems
@@ -110,7 +110,7 @@ class Planner:
         devices = service.config.devices
         known = {r["id"] for r in base_rules(devices)}
         # rules of devices that are no longer in the home file are dropped, the others must all be valid
-        rules = [r for r in event.rules if r.get("id") in known]
+        rules = [r for r in event.rules if r.get("id") in known or (r.get("added") and added_base(r, devices))]
         try:
             check_rules(rules, devices)
             if event.presence is not None:
