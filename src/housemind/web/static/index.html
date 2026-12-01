@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>HouseMind</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -23,7 +24,20 @@
       <label>Latitude <input id="home-latitude" type="number" step="0.01" min="-90" max="90"></label>
       <label>Longitude <input id="home-longitude" type="number" step="0.01" min="-180" max="180"></label>
       <label>Time zone <input id="home-timezone"></label>
-      <label>Holidays (country) <input id="home-holidays" maxlength="2"></label>
+      <label>Country
+        <select id="home-holidays">
+          <option value="">None</option>
+          <option value="AT">Austria</option>
+          <option value="BE">Belgium</option>
+          <option value="FR">France</option>
+          <option value="DE">Germany</option>
+          <option value="IT">Italy</option>
+          <option value="NL">Netherlands</option>
+          <option value="ES">Spain</option>
+          <option value="GB">United Kingdom</option>
+          <option value="US">United States</option>
+        </select>
+      </label>
     </div>
     <h3>Contract</h3>
     <div class="grid">

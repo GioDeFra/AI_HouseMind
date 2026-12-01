@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from urllib.request import Request, urlopen
 
 import pytest
 import yaml
@@ -140,5 +141,7 @@ def test_every_user_sees_the_dashboard_and_only_administrators_the_rest(tmp_path
         status, page = ask(url, "/dashboard.html", user="u2")
         assert status == 200 and b"dashboard.js" in page and b"home.css" in page
         assert ask(url, "/home.css", user="u2")[0] == 200  # the look of the page (HOUSE-126)
+        with urlopen(Request(url + "/home.css", headers={"X-Remote-User-Id": "u2"}), timeout=10) as response:
+            assert response.headers["Cache-Control"] == "no-cache"  # no old look after an update
     finally:
         server.shutdown()

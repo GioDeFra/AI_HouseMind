@@ -1,16 +1,18 @@
 """Setup of home, contract and sensors from a page (HOUSE-86, D-32, D-33, D-34)."""
 
 import json
+import re
 from datetime import timedelta
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import pytest
-from conftest import EXAMPLE
+from conftest import EXAMPLE, ROOT
 from test_probe import NOW, FakeHomeAssistant, ms
 
 from housemind.common.api import Api, ApiError, Client
 from housemind.common.config import load_config
+from housemind.common.holidays import FIXED
 from housemind.common.service import Service
 from housemind.common.settings import Settings
 from housemind.connector.setup import SetupReads, home_assistant_view, users
@@ -288,3 +290,12 @@ def test_before_the_setup_the_services_wait_and_after_it_they_restart(tmp_path):
     (tmp_path / "home.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
     assert service.config_changed()  # the loop then stops, and the add-on starts the service again
     assert Service("connector", [], settings).config.home.name == "My home"
+
+
+def test_country_list_and_service_not_running():
+    page = (ROOT / "src/housemind/web/static/index.html").read_text()
+    shown = set(re.findall(r'<option value="([A-Z]{2})">', page.split('id="home-holidays"')[1].split("</select>")[0]))
+    assert shown == set(FIXED)  # the setup offers exactly the countries whose holidays are known
+    with pytest.raises(ApiError) as refused:
+        Client("http://127.0.0.1:9", "k" * 32, timeout_s=2).get("/rules/costs")
+    assert refused.value.status == 503 and "not running yet" in str(refused.value)

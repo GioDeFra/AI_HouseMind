@@ -84,6 +84,7 @@ HM.addStep = function (step, before) {
 function showHome() {
   const { home, tariff } = HM.state;
   for (const key of ['name', 'latitude', 'longitude', 'timezone', 'holidays']) $(`home-${key}`).value = home[key] ?? '';
+  $('home-holidays').value = (home.holidays || '').toUpperCase();  // a country not in the list shows None
   const prices = tariff.buy_eur_kwh;
   $('tariff-type').value = tariff.type === 'single' ? 'single' : 'time_bands';
   for (const band of ['F1', 'F2', 'F3']) $(`tariff-${band}`).value = typeof prices === 'object' ? prices[band] ?? '' : '';

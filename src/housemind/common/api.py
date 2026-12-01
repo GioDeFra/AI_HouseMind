@@ -102,6 +102,8 @@ class Api:
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
+                if isinstance(body, Raw):  # pages and exports: asked again each time, never an old copy after an update
+                    self.send_header("Cache-Control", "no-cache")
                 if isinstance(body, Raw) and body.filename:
                     self.send_header("Content-Disposition", f'attachment; filename="{body.filename}"')
                 self.end_headers()
@@ -182,7 +184,8 @@ class Client:
                 return Raw(payload, response.headers.get("Content-Type", ""))
         except OSError as e:
             status = getattr(e, "code", 503)
-            message = str(e)
+            # a refused connection: the service starts once the setup is saved, or it is restarting
+            message = str(e) if hasattr(e, "code") else "the service is not running yet: try again in a minute"
             if hasattr(e, "read"):
                 try:
                     message = json.loads(e.read()).get("error", message)
