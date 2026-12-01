@@ -33,6 +33,7 @@ from housemind.common.events import (
     ForecastsUpdated,
     Notification,
 )
+from housemind.common.devices import plans_measured_devices
 from housemind.common.times import floor
 from housemind.forecaster.baseline import baseline_forecast
 from housemind.forecaster.data import (
@@ -118,8 +119,11 @@ class Forecaster:
         self.last_devices = None
 
     def quantities(self, config):
-        """Consumption always, PV with solar panels, the heat pump with a power sensor of its own (D-60)."""
+        """Consumption always, PV with solar panels, the heat pump with a power sensor of its own (D-60); first the
+        consumption without the devices the plan moves, when they are measured, which the plan starts from (D-42)."""
         found = ["consumption", "pv"] if config.sensors.pv else ["consumption"]
+        if plans_measured_devices(config):
+            found.insert(0, "non_controllable")
         if any(d.kind == "heat_pump" and d.power for d in config.devices):
             found.append("heat_pump")
         return found

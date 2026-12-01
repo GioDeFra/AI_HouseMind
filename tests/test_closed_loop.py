@@ -6,6 +6,7 @@ NIST replay of the study notebook, which plans with the same optimizer (licensed
 """
 
 import json
+from dataclasses import replace
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -191,3 +192,11 @@ def test_the_solve_time_is_on_the_control_page_and_in_prometheus(tmp_path):
     assert shown["count"] == 1 and shown["worst_s"] == shown["last_s"] == planner.last_plan.solve_s
     assert shown["in_plan"] == [] and "heat_pump" in shown["left_alone"]  # only the battery, nothing learned yet
     assert metrics.PLAN_LAST_SECONDS._value.get() == planner.last_plan.solve_s
+
+
+def test_a_hybrid_water_heater_warms_with_its_resistance_when_the_tank_runs_out(config, world, models):
+    """The NIST heater's own backup (HOUSE-128): heat = electricity, only when the tank is nearly empty."""
+    thirsty = replace(world, draw_kwh=world.draw_kwh * 4)
+    hybrid = replace(thirsty, tank={**world.tank, "resistance_kw": 3.6})
+    alone, backed = simulate_home(config, thirsty, models, 12), simulate_home(config, hybrid, models, 12)
+    assert backed.cold_kwh < alone.cold_kwh and backed.cost_eur > alone.cost_eur

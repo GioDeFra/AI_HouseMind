@@ -108,7 +108,10 @@ def for_dehumidifier(device, planned, plan, tz, label):
 def for_heat_pump(device, planned, plan, tz, label):
     setpoint = f"{planned['temp'][0]:.1f}".replace(".", ",")
     text = f"Porta il termostato ({label}) a {setpoint} °C per la prossima ora"
-    running = spans(plan.times[::4], planned["running"], timedelta(hours=1))
+    # one value an hour from the hour the plan starts in: a plan made within the hour has one hour more (HOUSE-128)
+    first = plan.times[0].replace(minute=0, second=0, microsecond=0)
+    hours = [first + k * timedelta(hours=1) for k in range(len(planned["running"]))]
+    running = spans(hours, planned["running"], timedelta(hours=1))
     text += f"; in funzione {span_text(running, tz)}." if running else "; può restare ferma."
     return [Advice(device.id, text, plan.times[0], now=True)]
 

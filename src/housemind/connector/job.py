@@ -34,6 +34,7 @@ from housemind.common.events import (
     WeatherHour,
     WeatherUpdated,
 )
+from housemind.common.devices import plans_measured_devices
 from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.commands import Commander
@@ -50,6 +51,7 @@ from housemind.connector.series import (
     extra_series,
     heat_pump,
     indoor,
+    non_controllable,
     production,
     tank_temperature,
 )
@@ -162,6 +164,8 @@ class Connector:
                 if resolution == "15min" and start < now - RETENTION:
                     continue
                 builders = [(quantity, None, build) for quantity, build in SERIES.items()]
+                if plans_measured_devices(service.config):  # the consumption the plan starts from (D-42)
+                    builders.append(("non_controllable", None, non_controllable))
                 builders += [("device", d.id, device_power(d)) for d in service.config.devices if d.power]
                 # the measured state of the battery and of the tank, for the device models (HOUSE-108)
                 builders += [("soc", d.id, battery_charge(d)) for d in service.config.devices if d.soc]

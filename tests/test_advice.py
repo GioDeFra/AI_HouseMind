@@ -74,6 +74,17 @@ def test_the_heat_pump_advice_is_the_thermostat_setpoint(house, thermal):  # noq
     assert advice.text.startswith(f"Porta il termostato (heat pump) a {setpoint} °C") and advice.now
 
 
+def test_a_plan_made_within_the_hour_also_advises_the_heat_pump(house, thermal):  # noqa: F811
+    """A cycle loaded at :30 plans again from there: one hour more of the heat pump than of whole hours (HOUSE-128)."""
+    cfg = home_with("managed")
+    k = known(cfg, {"heat_pump": thermal}, house)
+    k.series["indoor_temperature"] = {START - n * STEP: 23.0 for n in range(1, 8)}
+    k.start = START + 2 * STEP
+    plan = plan_home(k)
+    assert len(plan.devices["heat_pump"]["running"]) == 25
+    assert [a for a in advise(plan, cfg, ROME, *prices(plan, cfg)) if a.device == "heat_pump"]
+
+
 def test_the_time_set_in_home_assistant_is_a_request(tmp_path):
     raw = load_config(EXAMPLE)
     devices = [

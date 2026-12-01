@@ -16,22 +16,40 @@ from housemind.common.store import open_store
 from housemind.connector.commands import Commander, matches
 from housemind.connector.schema import MIGRATIONS as CONNECTOR
 from housemind.planner.commands import command_for
-from housemind.planner.home import STEP, HomePlan
+from housemind.planner.home import STEP, HomePlan, battery_rule
 from housemind.planner.job import Planner
 from housemind.planner.schema import MIGRATIONS as PLANNER
 
 NOW = datetime(2026, 3, 4, 11, tzinfo=UTC)  # noon in Rome
 
 
-def plan_with(devices=None, charge=0.0, discharge=0.0):
+def plan_with(devices=None, charge=0.0, discharge=0.0, grid=0.0):
     times = [NOW + k * STEP for k in range(96)]
     return HomePlan(
-        times, [charge] * 96, [discharge] * 96, [2.5] * 96, [0.0] * 96, 1.0, 1.2, False, devices=devices or {}
+        times, [charge] * 96, [discharge] * 96, [2.5] * 96, [grid] * 96, 1.0, 1.2, False, devices=devices or {}
     )
 
 
 def device(config, device_id, **update):
     return config.device(device_id).model_copy(update=update)
+
+
+@pytest.mark.requirement("RF-11")
+def test_the_battery_keeps_its_own_rule_and_charges_from_the_grid_only_when_planned():
+    """D-78, as the notebook's replay: surplus stored, deficit covered, grid charge only when the plan wants it."""
+    assert battery_rule(-1.2, 0.0) == (1.2, 0.0) and battery_rule(0.8, 0.0) == (0.0, 0.8)
+    assert battery_rule(0.8, 2.0) == (2.0, 0.0)  # a cheap hour: it charges and does not cover the home
+    assert battery_rule(-1.2, 0.5) == (1.2, 0.0)  # the surplus is larger than the planned charge
+    config = load_config(EXAMPLE)
+    select = device(config, "battery", control="select.battery_mode")
+    number = device(config, "battery", control="number.battery_power")
+    cheap = plan_with(charge=2.0, grid=2.5)  # 0.5 kW of home and 2 kW into the battery, all from the grid
+    assert cheap.grid_charge_kw[0] == pytest.approx(2.0)
+    assert command_for(select, cheap, None)["data"] == {"option": "charge"}
+    assert command_for(number, cheap, None)["data"] == {"value": 2.0}
+    covering = plan_with(discharge=1.5)  # the plan expects the battery to cover 1.5 kW: its own rule does that
+    assert command_for(select, covering, None)["data"] == {"option": "self_consumption"}
+    assert command_for(number, covering, None)["data"] == {"value": -1.5}
 
 
 def test_each_kind_of_device_gets_its_own_service_call():
@@ -42,7 +60,7 @@ def test_each_kind_of_device_gets_its_own_service_call():
         "number", "set_value", {"value": 2.0}, {"state": 2.0}
     )  # fmt: skip
     mode = command_for(device(config, "battery", control="select.battery_mode"), plan_with(discharge=1.5), None)
-    assert mode["data"] == {"option": "discharge"}
+    assert mode["data"] == {"option": "self_consumption"}
     heat_pump = device(config, "heat_pump", control="climate.heat_pump")
     planned = {
         "heat_pump": {

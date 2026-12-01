@@ -105,3 +105,9 @@ def within(kind, values):
         if isinstance(value, int | float) and not isinstance(value, bool) and low <= value <= high:
             kept[name] = float(value)
     return kept
+
+
+def plans_measured_devices(config):
+    """True when some device the plan moves has its own power sensor: then the consumption without them is a
+    series of its own, the one the plan starts from (D-42)."""
+    return any(d.kind != "battery" and d.power for d in config.devices)

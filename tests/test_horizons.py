@@ -154,7 +154,7 @@ def test_the_2_hour_models_forecast_every_15_minutes(db, tmp_path, home_raw, wri
 def test_the_heat_pump_is_forecast_in_two_stages_with_its_nearly_off_hours(db, tmp_path, home_raw, write_config):
     _, heat = receive_all(db, 60, seed=2, fine=False)
     config = load_config(write_config(heat_pump_home(home_raw)))
-    assert Forecaster(tmp_path).quantities(config) == ["consumption", "pv", "heat_pump"]
+    assert Forecaster(tmp_path).quantities(config) == ["non_controllable", "consumption", "pv", "heat_pump"]
     place = Home.of(config)
     assert "indoor_humidity" in place.sources() and "indoor_temperature" in place.sources()
     now = START + timedelta(days=60)
