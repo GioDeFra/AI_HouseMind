@@ -297,8 +297,9 @@ The PC downloads the data over the home network, searches the hyperparameters wi
 | `src/housemind/` | The services: `common` (configuration, database, events) and `connector`, `forecaster`, `planner`, `assistant`, `web`; `testhome` replays a recorded home in Home Assistant |
 | `tests/` | Tests of the services, run with pytest |
 | `houses/` | Configuration of each home: sensors, devices, tariff |
+| `addon/`, `repository.yaml` | The Home Assistant add-on and its repository; the image is `deploy/addon/Dockerfile`, Mosquitto and the five services started by `housemind.addon` |
 | `deploy/` | Docker Compose for the services; `deploy/mosquitto/` broker settings, users and topic permissions; `deploy/monitoring/` Prometheus, alert rules and the Grafana dashboard; `deploy/test-home.yaml` and `deploy/homeassistant/` the test home |
-| `.github/` | CI: repository checks, ruff, pytest, the pages in a browser (Playwright) and the Docker images |
+| `.github/` | CI: repository checks, ruff, pytest, the pages in a browser (Playwright), the Docker images and the add-on images for amd64 and aarch64 |
 
 Each notebook lists in its first cell the notebooks to run before it.
 

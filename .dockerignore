@@ -3,4 +3,5 @@
 !pyproject.toml
 !src/
 !houses/
+!deploy/mosquitto/acl
 **/__pycache__

@@ -33,6 +33,7 @@ class Settings:
     trainer_port: int = 0
     history_days: int = 365
     api_port: int = 0
+    api_host: str = "0.0.0.0"  # noqa: S104 - one container per service in compose; 127.0.0.1 in the add-on
     api_urls: dict = field(default_factory=dict)
     web_port: int = 0
     ingress_proxy: str = "172.30.32.2"
@@ -61,6 +62,7 @@ class Settings:
             trainer_port=int(env.get("TRAINER_PORT", "0")),
             # internal API for the pages (D-47); 0: off. <SERVICE>_API is where the web service finds each one
             api_port=int(env.get("API_PORT", "0")),
+            api_host=env.get("API_HOST", "0.0.0.0"),  # noqa: S104
             api_urls={s: env[f"{s.upper()}_API"] for s in SERVICES if env.get(f"{s.upper()}_API")},
             # the pages, through Ingress: only the Supervisor's proxy may call them (HOUSE-86)
             web_port=int(env.get("WEB_PORT", "0")),
