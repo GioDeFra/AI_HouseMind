@@ -2,7 +2,7 @@
 
 After each plan, the first hour of every device in automatic mode becomes one Home Assistant service call on the
 entity chosen in the setup: the battery's power (a ``number``, kW, positive when charging) or its mode (a
-``select``: charge, discharge, idle); the setpoint of the water heater and of the heat pump; the start of a cycle;
+``select``: ``charge`` from the grid, or ``self_consumption``); the setpoint of the water heater and of the heat pump; the start of a cycle;
 the dehumidifier on or off. A device whose entity is of another kind stays in advice.
 
 Safety comes first (RNF-07): every command is checked against the device's limits and the comfort band before it is
@@ -16,7 +16,7 @@ import numpy as np
 
 from housemind.common.config import DeviceKind
 from housemind.planner.device_models import TANK_ABOVE_C, TANK_BELOW_C
-from housemind.planner.home import rule
+from housemind.planner.home import GRID_CHARGE_KW, rule
 
 IDLE_KW = 0.05
 SAFE_TANK_C = (30.0, 80.0)
@@ -67,11 +67,18 @@ def command_for(device, plan, model):
     if not entity:
         return None
     if device.kind == DeviceKind.BATTERY:
-        kw = round(first_hour(plan.charge) - first_hour(plan.discharge), 2)
+        # the battery on its own rule (D-78): it covers the home by itself, and charges from the grid only when the
+        # plan wants to; a power entity gets the hour's expected surplus or deficit, which is the rule an hour at a time
+        grid_charge = first_hour(plan.grid_charge_kw)
+        charging = grid_charge > GRID_CHARGE_KW
         if domain_of(entity) in ("number", "input_number"):
+            net = first_hour(plan.net_kw)
+            kw = grid_charge if charging else -net  # within what the battery can take or give
+            kw = round(min(max(kw, -(device.max_discharge_kw or device.capacity_kwh)), device.max_charge_kw or kw), 2)
             call = {"domain": domain_of(entity), "service": "set_value", "data": {"value": kw}, "expect": {"state": kw}}
         elif domain_of(entity) == "select":
-            option = "charge" if kw > IDLE_KW else "discharge" if kw < -IDLE_KW else "idle"
+            kw = round(grid_charge, 2) if charging else 0.0
+            option = "charge" if charging else "self_consumption"
             call = {
                 "domain": "select",
                 "service": "select_option",

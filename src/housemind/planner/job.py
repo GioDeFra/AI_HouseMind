@@ -136,9 +136,11 @@ class Planner:
     def on_forecast(self, service, event):
         """Keep every forecast; plan when the 24-hour ones of the same hour are all here."""
         self.forecasts[(event.quantity, event.horizon)] = event
-        if event.horizon != "24h" or event.quantity not in ("consumption", "pv"):
+        if event.horizon != "24h" or event.quantity not in ("consumption", "non_controllable", "pv"):
             return  # the 2-hour and heat pump forecasts are read by the next plan
-        needed = ["consumption", "pv"] if service.config.sensors.pv else ["consumption"]
+        # the consumption without the measured devices, when the forecaster sends it, comes first (D-42)
+        base = "non_controllable" if ("non_controllable", "24h") in self.forecasts else "consumption"
+        needed = [base, "pv"] if service.config.sensors.pv else [base]
         issues = {self.forecasts[(q, "24h")].issued_at for q in needed if (q, "24h") in self.forecasts}
         if len(issues) == 1 and all((q, "24h") in self.forecasts for q in needed):
             self.issued_at = issues.pop()

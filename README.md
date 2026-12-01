@@ -36,6 +36,15 @@ week. A closed loop with every device on a synthetic home, run in CI, never goes
 same home with every device on its own controller; on one efficiency core, the size of a small home server, a plan of
 the whole home takes about 1 s in the median and 12.5 s at worst on the NIST summer week, 0.1 s in winter.
 
+The whole NIST year in closed loop with the services (`PYTHONPATH=src python tests/nist_year.py`, March 2015 – January
+2016) replays the notebook's house with the planner of the service in place of the notebook's own: XGBoost forecasts
+retrained every week on the past only, the device models refitted every week, the home empty read from the alarm as
+the connector reads it. The bill is 122.7 € against 279.3 € for the same home with every device on its own controller
+and the battery in its default mode (−56 %), and 130.7 € for the notebook's optimizer. Comfort is 499.5 °C·h outside
+the band with someone home against 365.3 °C·h without HouseMind and 577 °C·h for the notebook's optimizer, 36.4 against
+33.1 kWh of hot water missing, and no hour above 60 % humidity. Of 8761 plans none fell back to the safe plan; the
+slowest reached the 60 s limit.
+
 ## Demo
 
 A web page replays four weeks of the NIST house, one per season, and the whole year as the optimizer runs them: the home minute by minute, the plan of each device, the savings, the alerts HouseMind would send and an assistant that answers questions about the moment shown. The house rules can be changed from the page and the weeks recalculated. The demo runs on its own or next to Home Assistant in Docker. Instructions in [`demo/README.md`](demo/README.md).

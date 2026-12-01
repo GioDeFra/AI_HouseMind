@@ -22,6 +22,7 @@ BACKUP_BELOW_C = 0.0  # outdoor temperature below which the backup resistance ma
 MIN_DAYS = 14  # days of complete data a model needs
 MIN_SEASON_HOURS = 72  # hours of heat pump running in a season to trust its effect
 MIN_CYCLES = 5
+DEHUMIDIFIER_MAX_C = 0.2  # °C per hour for 1 kW of dehumidifier: above this the fit has mistaken it for something else
 TANK_BELOW_C, TANK_ABOVE_C = 5.0, 10.0  # band of the tank around its setpoint
 WATER_KWH_PER_L_C = 4.186 / 3600
 THERMAL_TERMS = (
@@ -187,22 +188,41 @@ def fit_thermal(temp, t_out, sun, hp_kw, dehum_kw, occupied, local_hour, max_kw=
     rows = known & np.append(known[1:], False) & np.isfinite(design).all(axis=1) & np.isfinite(d_temp)
     if rows.sum() < MIN_DAYS * 24:
         return Fitted("thermal", False, f"meno di {MIN_DAYS} giorni con temperatura interna, esterna e pompa di calore")
+    # A device that has hardly run (the heat pump out of season, a dehumidifier only on standby) leaves a column
+    # that is nearly constant: the fit would trade it against the constant and give it any value. Its effect is
+    # fixed at 0 instead, and the plan does not count on it.
+    dehum = np.nan_to_num(np.asarray(dehum_kw, dtype=float))
+    seasons = [
+        season
+        for season, hours in (("cool", is_warm), ("heat", ~is_warm))
+        if (rows & hours & (hp > HP_RUNNING_KW)).sum() >= MIN_SEASON_HOURS
+    ]
+    dehum_runs = dehum.any() and (rows & (dehum >= running_threshold(dehum))).sum() >= MIN_SEASON_HOURS / 3
+    unknown = [k for k, season in ((2, "cool"), (3, "heat")) if season not in seasons] + ([] if dehum_runs else [4])
+    design = design.copy()
+    design[:, unknown] = 0.0
+    slopes = slopes.copy()
+    slopes[:, [k - 2 for k in unknown if k < 4]] = 0.0
     coef, slope, fixed = fit_thermal_coefficients(design, slopes, d_temp, rows)
-    seasons = []
-    if (rows & is_warm & (hp > HP_RUNNING_KW)).sum() >= MIN_SEASON_HOURS and coef[2] < 0:
-        seasons.append("cool")
-    if (rows & ~is_warm & (hp > HP_RUNNING_KW)).sum() >= MIN_SEASON_HOURS and coef[3] > 0:
-        seasons.append("heat")
+    coef[unknown] = 0.0
+    slope[[k - 2 for k in unknown if k < 4]] = 0.0
     if not 0 < coef[0] < 0.2:
         return Fitted("thermal", False, "lo scambio con l'esterno è fuori dall'intervallo fisico")
     if not seasons:
         return Fitted("thermal", False, "l'effetto della pompa di calore non si riconosce nei dati")
+    if ("cool" in seasons and coef[2] >= 0) or ("heat" in seasons and coef[3] <= 0):
+        return Fitted("thermal", False, "l'effetto della pompa di calore ha il segno sbagliato")
+    if dehum_runs and not 0 <= coef[4] <= DEHUMIDIFIER_MAX_C:
+        return Fitted(
+            "thermal", False, "l'effetto del deumidificatore sulla temperatura è fuori dall'intervallo fisico"
+        )
     residual = d_temp - np.column_stack([design, slopes]).dot(np.r_[coef, slope])
     params = {
         "coefficients": [float(c) for c in coef],
         "terms": list(THERMAL_TERMS),
         "slopes": [float(s) for s in slope],
         "slopes_fixed_at_zero": fixed,
+        "terms_fixed_at_zero": [THERMAL_TERMS[k] for k in unknown],
         "seasons": seasons,
         "hours": int(rows.sum()),
         "residual_c": float(np.sqrt(np.nanmean(residual[rows] ** 2))),
@@ -259,12 +279,21 @@ def fit_humidity(temp, rh, w_out, is_warm, dehum_kw, hp_kw, occupied, local_hour
     running = np.isfinite(dehum) & (dehum >= running_threshold(measured))
     if running.sum() < MIN_SEASON_HOURS / 3:
         return Fitted("humidity", False, "il deumidificatore ha funzionato troppo poco per misurarne l'effetto")
+    # the heat pump out of season leaves a column of zeros or standby: its effect is fixed at 0, as in fit_thermal
+    unknown = [
+        k
+        for k, hours in ((2, is_warm), (3, ~np.asarray(is_warm, dtype=bool)))
+        if (rows & hours & (hp > HP_RUNNING_KW)).sum() < MIN_SEASON_HOURS
+    ]
+    design[:, unknown] = 0.0
     coefficients, *_ = np.linalg.lstsq(design[rows], change[rows], rcond=None)
+    coefficients[unknown] = 0.0
     if not (coefficients[1] < 0 and 0 < coefficients[0] < 1):
         return Fitted("humidity", False, "l'effetto del deumidificatore non si riconosce nei dati")
     params = {
         "coefficients": [float(c) for c in coefficients],
         "terms": list(HUMIDITY_TERMS),
+        "terms_fixed_at_zero": [HUMIDITY_TERMS[k] for k in unknown],
         "on_kw": float(np.median(dehum[running])),
         "hours": int(rows.sum()),
     }

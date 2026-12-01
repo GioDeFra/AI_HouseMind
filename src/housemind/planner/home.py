@@ -57,6 +57,9 @@ class Known:
     presence: dict | None = None  # home empty and night now, the periods the home was empty, the sleep schedule
 
 
+GRID_CHARGE_KW = 0.05  # below this a planned charge from the grid is noise of the forecasts
+
+
 @dataclass
 class HomePlan:
     """The plan as the planner keeps it: every 15-minute step from ``times[0]``."""
@@ -79,6 +82,26 @@ class HomePlan:
     @property
     def saving_eur(self):
         return self.cost_without_eur - self.cost_eur
+
+    @property
+    def net_kw(self):
+        """What the home draws from the grid each step before the battery: the planned devices included."""
+        return np.asarray(self.grid) - np.asarray(self.charge) + np.asarray(self.discharge)
+
+    @property
+    def grid_charge_kw(self):
+        """The part of each step's charge the plan takes from the grid, beyond the forecast surplus."""
+        return np.maximum(np.asarray(self.charge) - np.maximum(-self.net_kw, 0.0), 0.0)
+
+
+def battery_rule(net_kw, grid_charge_kw):
+    """(charge, discharge) of the battery in a step (D-78, the notebook's ``BATTERY_IN_REPLAY = "rule"``): it stores
+    any surplus and covers any deficit on its own, and charges from the grid only when the plan meant to, at a cheap
+    hour. Following the planned power instead covers less over the year, because the plan's surplus and deficit are
+    forecasts; the plan still models the battery, to place the other devices around it."""
+    if grid_charge_kw > GRID_CHARGE_KW:
+        return max(max(-net_kw, 0.0), grid_charge_kw), 0.0
+    return max(-net_kw, 0.0), max(net_kw, 0.0)
 
 
 def rule(rules, kind, device=None):
@@ -236,6 +259,13 @@ def build(known):
     times = [start + k * STEP for k in range(STEPS)]
     local = [t.astimezone(tz) for t in times]
     consumption = per_step(known, "consumption")
+    base = per_step(known, "non_controllable")
+    if all(v is not None and math.isfinite(v) for v in base):
+        # the forecast without the measured devices, plus their usual power: the same whole, with the devices' part
+        # from their own sensors instead of from the model, so the plan starts from what it cannot move (D-42)
+        measured = [d.id for d in config.devices if d.kind != DeviceKind.BATTERY and d.power]
+        usual = sum((past_mean(known.series.get(f"device:{d}", {}), times) for d in measured), np.zeros(STEPS))
+        consumption = (np.array(base) + usual).tolist()
     pv = per_step(known, "pv") if config.sensors.pv else [0.0] * STEPS
     if any(v is None or not math.isfinite(v) for v in consumption + pv):
         return None, "forecasts missing"

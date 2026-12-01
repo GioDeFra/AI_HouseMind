@@ -20,7 +20,7 @@ def test_a_command_beyond_the_limits_or_the_comfort_band_is_refused():
     config = load_config(EXAMPLE)
     rules = default_rules(config.devices)
     battery = device(config, "battery", control="number.battery_power")  # 2.5 kW each way, 5 kWh
-    too_much = command_for(battery, plan_with(charge=3.0), None)
+    too_much = {**command_for(battery, plan_with(charge=2.0), None), "value": 3.0}  # a value past the inverter
     assert problems(battery, too_much, plan_with(charge=3.0), rules, None) == ["carica di 3.0 kW oltre il massimo"]
     low = plan_with(discharge=1.0)
     low.soc = [0.3] * 96  # below the 10 % reserve

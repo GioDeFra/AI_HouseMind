@@ -245,6 +245,7 @@ def simulate_home(config, world, models, hours, planned=True, rules=None, home_a
     from housemind.common.rules import default_rules
     from housemind.common.store import open_store
     from housemind.planner.device_models import TANK_BELOW_C, WARM_C, rh_from, w_from
+    from housemind.planner.home import battery_rule
     from housemind.planner.job import Planner
     from housemind.planner.modes import modes
     from housemind.planner.schema import MIGRATIONS
@@ -444,12 +445,19 @@ def simulate_home(config, world, models, hours, planned=True, rules=None, home_a
                     p_wh = tank["heat_pump_kw"] if on_wh else 0.0
                 if heat <= 0.05:
                     p_wh = tank["heat_pump_kw"]
+                # a hybrid heater's own resistance (heat = electricity) when the tank is nearly empty, as at NIST;
+                # the planner does not plan it
+                backup = tank.get("resistance_kw", 0.0) if heat < 0.25 * tank["e_set_kwh"] else 0.0
                 heat_next = (
-                    heat + tank["cop"] * p_wh * STEP_H - world.draw_kwh[t] - tank["standing_loss_kwh_per_day"] / 96
+                    heat
+                    + (tank["cop"] * p_wh + backup) * STEP_H
+                    - world.draw_kwh[t]
+                    - tank["standing_loss_kwh_per_day"] / 96
                 )
                 if heat_next > tank["e_max_kwh"]:
                     p_wh -= (heat_next - tank["e_max_kwh"]) / (tank["cop"] * STEP_H)
                     heat_next = tank["e_max_kwh"]
+                p_wh += backup
                 cold += max(-heat_next, 0.0)
                 heat = max(heat_next, 0.0)
                 history[tank_device.id][world.start + t * timedelta(minutes=15)] = p_wh
@@ -466,8 +474,8 @@ def simulate_home(config, world, models, hours, planned=True, rules=None, home_a
             elif ha is not None and battery.id in ha.automatic and ha.state(controls[battery.id]) is not None:
                 kw = float(ha.state(controls[battery.id]))  # the power its inverter was set to
                 charge, discharge = max(kw, 0.0), max(-kw, 0.0)
-            elif plan is not None:
-                charge, discharge = plan.charge[k], plan.discharge[k]
+            elif plan is not None:  # its own rule, charging from the grid when the plan wants to (D-78)
+                charge, discharge = battery_rule(net, float(plan.grid_charge_kw[k]))
             else:  # the default mode of a home battery: store any surplus, cover any deficit
                 charge, discharge = max(-net, 0.0), max(net, 0.0)
             if battery is not None:
