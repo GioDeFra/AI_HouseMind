@@ -102,7 +102,7 @@ class Service:
         """Offer ``api`` to the web service if a port is set (D-47); return the server or None."""
         if not self.settings.api_port:
             return None
-        return api.serve(self.settings.api_port)
+        return api.serve(self.settings.api_port, self.settings.api_host)
 
     def on(self, topic, event_type, handler):
         """Call ``handler(service, event)`` for every ``event_type`` published on ``topic``."""
