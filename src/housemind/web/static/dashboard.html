@@ -1,50 +1,126 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HouseMind · la casa oggi</title>
-<link rel="stylesheet" href="style.css">
+<title>HouseMind · the home today</title>
+<link rel="stylesheet" href="home.css">
 </head>
 <body>
-<header>
-  <h1>HouseMind · la casa oggi</h1>
-  <nav><a href="./">Configurazione</a><a href="admin.html">Controllo</a><button id="refresh" type="button">Aggiorna</button></nav>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"></span>HouseMind</div>
+  <nav class="pills">
+    <span class="pill" id="planStatus">Loading…</span>
+    <a class="pill" href="./">Setup</a>
+    <a class="pill" href="admin.html">Control</a>
+    <button class="pill" id="refresh" type="button">Refresh</button>
+  </nav>
 </header>
+
 <main>
-  <p id="message" hidden></p>
-  <section class="card">
-    <h2>Risparmio</h2>
-    <div id="savings" class="grid"></div>
+  <p class="note error-note" id="message" hidden></p>
+
+  <section class="stage" aria-label="The home now">
+    <div id="scene" class="scene"></div>
+    <div class="now-panel">
+      <p class="time" id="clockTime"></p>
+      <p class="day" id="clockDay"></p>
+      <div class="story" id="story" aria-live="polite"></div>
+    </div>
   </section>
-  <section class="card">
-    <h2>Consigli</h2>
-    <ul id="advice"></ul>
+
+  <section class="hero" aria-label="Saving">
+    <div class="hero-main">
+      <p class="label">Saving today</p>
+      <p class="big" id="saving-today">–</p>
+      <p class="sub" id="comfort">No indoor sensor.</p>
+    </div>
+    <div class="tiles" id="savings"></div>
   </section>
-  <section class="card">
-    <h2>Consumo e produzione, ultime 24 ore</h2>
-    <div id="today"></div>
+
+  <section class="card year-card" aria-label="Consumption and production, last 24 hours">
+    <div class="card-head">
+      <div>
+        <h2>Consumption and production, last 24 hours</h2>
+        <p class="hint">Measured by Home Assistant, hour by hour, in kW</p>
+      </div>
+      <div class="year-total" id="todayTotal"></div>
+    </div>
+    <div class="legend" id="todayLegend"></div>
+    <div class="chart" id="today"></div>
   </section>
-  <section class="card">
-    <h2>Previsioni, prossime 24 ore</h2>
-    <p class="hint">La linea è la previsione mediana; l'area chiara va dal 10° al 90° percentile.</p>
-    <div id="forecasts"></div>
-  </section>
-  <section class="card">
-    <h2>Piano dei dispositivi</h2>
-    <div id="plan"></div>
-  </section>
-  <section class="card">
-    <h2>Comfort</h2>
-    <div id="comfort"></div>
-  </section>
-  <section class="card">
-    <h2>Chiedi a HouseMind</h2>
-    <p class="hint">Domande sul piano: «perché la lavatrice alle 13?», «quanto risparmio oggi?».</p>
-    <form id="chat"><input id="question" maxlength="500" size="50" placeholder="La tua domanda"><button type="submit">Chiedi</button></form>
-    <p id="answer"></p>
-  </section>
+
+  <div class="grid">
+    <div class="column">
+      <section class="card chart-card">
+        <h2>Plan of the devices</h2>
+        <p class="hint">What each device is planned to use, hour by hour, over the next 24 hours, in kW</p>
+        <div class="legend" id="planLegend"></div>
+        <div class="chart" id="plan"></div>
+        <h3>Battery</h3>
+        <div class="chart" id="soc"></div>
+        <details>
+          <summary>See the values in a table</summary>
+          <div class="table-wrap" id="table"></div>
+        </details>
+      </section>
+
+      <section class="card history-card">
+        <h2>Forecasts, next 24 hours</h2>
+        <p class="hint">The line is the median forecast; the light area goes from the 10th to the 90th percentile.</p>
+        <div id="forecasts"></div>
+      </section>
+    </div>
+
+    <div class="column">
+      <section class="card">
+        <h2>Advice</h2>
+        <p class="hint">What the plan asks of each device in the next 24 hours</p>
+        <ul class="agenda" id="advice"></ul>
+      </section>
+    </div>
+
+    <section class="card wide chat-card" aria-label="Ask HouseMind">
+      <div class="card-head">
+        <div>
+          <h2>Ask HouseMind</h2>
+          <p class="hint">Questions about the plan: “why the washing machine at 13:00?”, “how much do I save today?”.</p>
+        </div>
+      </div>
+      <div class="chat-log" id="chat-log" aria-live="polite"></div>
+      <form class="chat-form" id="chat">
+        <label class="sr" for="question">Your question</label>
+        <input id="question" type="text" autocomplete="off" maxlength="500" placeholder="Your question">
+        <button type="submit">Ask</button>
+      </form>
+    </section>
+
+    <section class="card wide" aria-label="Your home">
+      <div class="card-head">
+        <div>
+          <h2>Your home</h2>
+          <p class="hint">The devices of the home in their rooms: they light up when the plan runs them this hour. Rooms and floors are set for each device in the setup.</p>
+        </div>
+      </div>
+      <p class="plan-live" id="mapLive" aria-live="polite"></p>
+      <div class="floor-tabs" id="floorTabs" role="tablist" aria-label="Floors of the home"></div>
+      <div class="plan" id="map"></div>
+      <p class="hint plan-note"><span class="legend-dot"></span> planned by HouseMind · a dashed outline is a device on its own control</p>
+    </section>
+
+    <section class="card wide rules-card" aria-label="Rules of the home">
+      <div class="card-head">
+        <div>
+          <h2>Rules of the home</h2>
+          <p class="hint">The rules the plan keeps. An administrator changes them in the setup.</p>
+        </div>
+        <span class="pill" id="rulesStatus"></span>
+      </div>
+      <ul class="rules" id="rules"></ul>
+    </section>
+  </div>
 </main>
+<div class="tooltip" id="tooltip" hidden></div>
 <script src="dashboard.js"></script>
 </body>
 </html>

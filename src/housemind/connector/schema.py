@@ -169,4 +169,8 @@ MIGRATIONS = [
     """,
     # 1.0.0: which version of HouseMind applied each migration (HOUSE-125).
     HISTORY,
+    # The interval of the readings of each imported file, found or chosen at import (HOUSE-126).
+    """
+    ALTER TABLE imports ADD COLUMN step_s INTEGER;
+    """,
 ]

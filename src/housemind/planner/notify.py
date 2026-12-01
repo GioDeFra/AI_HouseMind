@@ -55,8 +55,8 @@ def surplus(known, tz):
     first, last = known.start + over[0] * STEP, known.start + (over[-1] + 1) * STEP
     peak = round(float(max(extra)), 1)
     text = (
-        f"Tra le {clock(first, tz)} e le {clock(last, tz)} avanzerà energia dal fotovoltaico (fino a {peak} kW): "
-        "è il momento per lavatrice, lavastoviglie o acqua calda."
+        f"Between {clock(first, tz)} and {clock(last, tz)} the solar panels will make more than the home uses (up to "
+        f"{peak} kW): a good time for the washing machine, the dishwasher or hot water."
     )
     return Trigger(f"surplus:{first.astimezone(tz):%Y-%m-%d}", "surplus", text, {"kw": peak})
 
@@ -69,7 +69,7 @@ def actions(plan, advice, threshold):
     found = []
     for a in advice:
         if a.now or a.at < soon:
-            text = f"{a.text} Risparmio stimato {plan.saving_eur:.2f} €."
+            text = f"{a.text} Estimated saving €{plan.saving_eur:.2f}."
             # the same device's advice, even reworded by a later plan, waits for the pause
             facts = {"saving_eur": round(float(plan.saving_eur), 2), "device": a.device}
             found.append(Trigger(f"action:{a.device}", "action", text, facts))
@@ -85,12 +85,12 @@ def risks(plan):
             out = np.maximum(low - temp, 0) + np.maximum(temp - high, 0)
             if out.max(initial=0) > COMFORT_OUT_C:
                 text = (
-                    f"Nelle prossime ore la temperatura può uscire dalla fascia di comfort di {out.max():.1f} °C "
-                    "anche con la pompa di calore: controlla porte, finestre e termostato."
+                    f"In the next hours the temperature may leave the comfort band by {out.max():.1f} °C even with the "
+                    "heat pump: check doors, windows and thermostat."
                 )
                 found.append(Trigger(f"comfort:{device_id}", "comfort", text, {"out_c": round(float(out.max()), 1)}))
         if planned["kind"] == "tank" and min(planned["heat"][: SURPLUS_AHEAD * 4]) <= 0.05:
-            text = "L'acqua calda potrebbe finire nelle prossime ore: meglio non fare docce lunghe di seguito."
+            text = "Hot water may run out in the next hours: better not to take long showers one after another."
             found.append(Trigger(f"hot_water:{device_id}", "hot_water", text))
     return found
 
@@ -109,10 +109,10 @@ def forecast_off(known):
             continue
         fresh, used = (float(np.mean(v)) for v in zip(*pairs, strict=True))
         if abs(fresh - used) > max(FORECAST_OFF * max(used, 0.1), FORECAST_OFF_KW):
-            name = "il consumo" if quantity == "consumption" else "la produzione solare"
+            name = "the consumption" if quantity == "consumption" else "the solar production"
             text = (
-                f"Nelle prossime due ore {name} sarà diverso dal previsto ({fresh:.1f} kW invece di {used:.1f}): "
-                "il piano si aggiorna."
+                f"In the next two hours {name} will differ from the forecast ({fresh:.1f} kW instead of {used:.1f}): "
+                "the plan is updated."
             )
             found.append(Trigger(f"forecast:{quantity}", "forecast", text, {"fresh_kw": round(fresh, 2)}))
     return found

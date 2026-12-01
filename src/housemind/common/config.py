@@ -50,6 +50,9 @@ EXTRA_KINDS = {
 }
 
 
+PLACE = r"^[^\x00-\x1f<>&]+$"  # a room or floor name: plain text, shown on the dashboard
+
+
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -173,6 +176,9 @@ class Device(Model):
     setpoint_c: float | None = Field(default=None, ge=30, le=80)  # water heater: thermostat setpoint, if known
     # heat pump: forecast and left to its thermostat (the default), or managed by the plan (D-67)
     mode: Literal["forecast", "managed"] | None = None
+    # where the device is, as the family names it, for the map of the dashboard (HOUSE-126); only shown, never planned
+    room: str | None = Field(default=None, min_length=1, max_length=40, pattern=PLACE)
+    floor: str | None = Field(default=None, min_length=1, max_length=40, pattern=PLACE)
 
     @model_validator(mode="after")
     def has_its_limits(self):

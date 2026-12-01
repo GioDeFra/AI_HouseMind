@@ -10,21 +10,21 @@ const HM = {
 };
 
 const BOX_LABELS = {
-  grid_import: 'Prelievo dalla rete',
-  grid_export: 'Immissione in rete',
-  pv: 'Fotovoltaico',
-  consumption: 'Consumo totale',
-  heat_pump: 'Pompa di calore',
-  water_heater: 'Scaldabagno',
-  shiftable_cycle: 'Elettrodomestici spostabili',
-  dehumidifier: 'Deumidificatore',
-  ev_charger: 'Auto elettrica',
-  non_controllable: 'Non controllabili',
-  environment: 'Ambiente (temperatura, umidità)',
-  battery_soc: 'Carica della batteria (% o kWh)',
-  battery_power: 'Potenza della batteria (positiva in carica)',
-  tank_temperature: 'Temperatura del serbatoio (una, o alto e basso)',
-  extras: 'Altri sensori da provare nelle previsioni (lo studio tiene solo quelli utili)',
+  grid_import: 'Grid import',
+  grid_export: 'Grid export',
+  pv: 'Solar (PV)',
+  consumption: 'Total consumption',
+  heat_pump: 'Heat pump',
+  water_heater: 'Water heater',
+  shiftable_cycle: 'Shiftable appliances',
+  dehumidifier: 'Dehumidifier',
+  ev_charger: 'Electric car',
+  non_controllable: 'Not controllable',
+  environment: 'Indoors (temperature, humidity)',
+  battery_soc: 'Battery charge (% or kWh)',
+  battery_power: 'Battery power (positive when charging)',
+  tank_temperature: 'Tank temperature (one, or top and bottom)',
+  extras: 'Other sensors to try in the forecasts (the study keeps only the useful ones)',
 };
 const ENERGY = ['power', 'counter', 'energy'];
 const BOX_KINDS = {
@@ -120,7 +120,7 @@ function readHome() {
 // --- step 2: sensors dragged into boxes (D-33) ---------------------------------------------------------------
 function sparkline(points) {
   const values = points.map((p) => p[1]).filter((v) => v !== null);
-  if (values.length < 2) return HM.el('span', { class: 'spark empty' }, 'nessun dato nelle ultime 24 h');
+  if (values.length < 2) return HM.el('span', { class: 'spark empty' }, 'no data in the last 24 h');
   const low = Math.min(...values);
   const high = Math.max(...values);
   const span = high - low || 1;
@@ -148,7 +148,7 @@ function sensorCard(sensor) {
     ondragstart: (e) => e.dataTransfer.setData('text/plain', sensor.entity),
   },
   HM.el('strong', {}, sensor.name),
-  HM.el('small', {}, `${sensor.entity} · ${sensor.kind} · ${sensor.unit || '-'} · ${sensor.history_days} giorni`),
+  HM.el('small', {}, `${sensor.entity} · ${sensor.kind} · ${sensor.unit || '-'} · ${sensor.history_days} days`),
   sparkline(sensor.last_day || []),
   usable ? null : HM.el('small', { class: 'why' }, sensor.problems[0]));
   return card;
@@ -162,7 +162,7 @@ function showSensorList() {
   for (const sensor of HM.ha.sensors || []) {
     if (filter && sensor.kind !== filter) continue;
     if (boxOf(sensor.entity)) continue;
-    (byRoom[sensor.room || 'Senza stanza'] ||= []).push(sensor);
+    (byRoom[sensor.room || 'No room'] ||= []).push(sensor);
   }
   for (const room of Object.keys(byRoom).sort()) {
     list.append(HM.el('h4', {}, room), ...byRoom[room].map(sensorCard));
@@ -176,7 +176,7 @@ function accepts(box, entity) {
 
 function dropInto(box, entity) {
   if (!accepts(box, entity)) {
-    HM.message(`${entity}: un sensore di tipo ${HM.state.sensors[entity]?.kind} non va in «${BOX_LABELS[box]}».`, 'error');
+    HM.message(`${entity}: a sensor of kind ${HM.state.sensors[entity]?.kind} does not go in “${BOX_LABELS[box]}”.`, 'error');
     return;
   }
   const from = boxOf(entity);
@@ -210,16 +210,16 @@ function showBoxes() {
     for (const entity of HM.state.boxes[box]) {
       const info = HM.state.sensors[entity] || {};
       zone.append(HM.el('div', { class: 'chip' }, `${info.name || entity}`,
-        HM.el('button', { type: 'button', title: 'Togli', onclick: () => { removeFrom(box, entity); showSensors(); } }, '×')));
+        HM.el('button', { type: 'button', title: 'Remove', onclick: () => { removeFrom(box, entity); showSensors(); } }, '×')));
     }
-    if (!HM.state.boxes[box].length) zone.append(HM.el('small', {}, 'vuoto'));
+    if (!HM.state.boxes[box].length) zone.append(HM.el('small', {}, 'empty'));
     area.append(zone);
   }
 }
 
 function showSensors() {
-  if (HM.ha.error) HM.message(`Home Assistant non risponde: ${HM.ha.error}`, 'error');
-  else if (!HM.ha.energy_panel) HM.message('Il pannello Energia di Home Assistant non è configurato: scegli i sensori principali a mano.');
+  if (HM.ha.error) HM.message(`Home Assistant does not answer: ${HM.ha.error}`, 'error');
+  else if (!HM.ha.energy_panel) HM.message('The Energy dashboard of Home Assistant is not set up: choose the main sensors by hand.');
   showSensorList();
   showBoxes();
 }
@@ -242,10 +242,10 @@ async function showSummary() {
     for (const s of [value].flat()) if (s.source) read.push(`${s.source} (${role}, ${s.kind}, ${s.unit})`);
   }
   $('summary').replaceChildren(
-    list('Da correggere prima di salvare', result.errors, 'error') || '',
-    list('Da sapere', result.warnings, 'warning') || '',
-    list('Sensori che HouseMind leggerà', read, '') || '',
-    list('Dispositivi', home.devices.map((d) => `${d.id} (${d.kind})`), '') || '',
+    list('To fix before saving', result.errors, 'error') || '',
+    list('Good to know', result.warnings, 'warning') || '',
+    list('Sensors HouseMind will read', read, '') || '',
+    list('Devices', home.devices.map((d) => `${d.id} (${d.kind})`), '') || '',
     changeQuestion(result.changes || []) || '',
   );
   $('save').disabled = result.errors.length > 0;
@@ -257,12 +257,12 @@ function changeQuestion(changes) {
   const today = new Date().toISOString().slice(0, 10);
   const replaced = changes.some((c) => c.replaced);
   return HM.el('fieldset', { class: 'warning' },
-    HM.el('legend', {}, 'Cambio in casa'),
+    HM.el('legend', {}, 'Change in the home'),
     HM.el('ul', {}, changes.map((c) => HM.el('li', {}, `${c.quantity}: ${c.reasons.join(', ')}`))),
-    HM.el('label', {}, 'Da quando: ', HM.el('input', { id: 'change-date', type: 'date', value: today })),
+    HM.el('label', {}, 'Since: ', HM.el('input', { id: 'change-date', type: 'date', value: today })),
     replaced ? HM.el('label', {}, HM.el('input', { id: 'change-continues', type: 'checkbox' }),
-      ' I sensori nuovi sostituiscono quelli vecchi e ne continuano la serie') : null,
-    HM.el('p', { class: 'hint' }, 'Le previsioni di queste grandezze ripartono dalla regola di base e imparano solo dai giorni dopo il cambio.'));
+      ' The new sensors replace the old ones and continue their series') : null,
+    HM.el('p', { class: 'hint' }, 'The forecasts of these quantities restart from the baseline rule and learn only from the days after the change.'));
 }
 
 function changeAnswer() {
@@ -283,8 +283,8 @@ async function save() {
     link.href = URL.createObjectURL(new Blob([result.yaml], { type: 'text/yaml' }));
     link.hidden = false;
     HM.message(result.saved
-      ? 'File della casa salvato: i servizi ripartono con la nuova configurazione.'
-      : 'Il file della casa non si può scrivere qui: scaricalo e mettilo al suo posto.', result.saved ? 'ok' : 'warning');
+      ? 'Home file saved: the services restart with the new configuration.'
+      : 'The home file cannot be written here: download it and put it in place.', result.saved ? 'ok' : 'warning');
     if (HM.afterSave) await HM.afterSave(result);
   } catch (e) {
     HM.message(e.message, 'error');
@@ -330,7 +330,7 @@ async function start() {
     const me = await HM.api('GET', 'api/me');
     $('user').textContent = me.user.name || '';
     if (!me.user.is_admin) {
-      HM.message('La configurazione è solo per gli amministratori di Home Assistant.', 'error');
+      HM.message('The setup is for Home Assistant administrators only.', 'error');
       document.querySelector('footer').hidden = true;
       return;
     }
@@ -379,9 +379,9 @@ function go(index) {
   showStep();
 }
 
-HM.addStep({ id: 'home', title: 'Casa e contratto', show: showHome, leave: readHome });
-HM.addStep({ id: 'sensors', title: 'Sensori', show: showSensors });
-HM.addStep({ id: 'summary', title: 'Riepilogo', show: showSummary });
+HM.addStep({ id: 'home', title: 'Home and contract', show: showHome, leave: readHome });
+HM.addStep({ id: 'sensors', title: 'Sensors', show: showSensors });
+HM.addStep({ id: 'summary', title: 'Summary', show: showSummary });
 
 $('tariff-type').addEventListener('change', bandsVisible);
 $('sensor-filter').addEventListener('change', showSensorList);

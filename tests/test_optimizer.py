@@ -112,8 +112,8 @@ def test_every_device_with_a_ready_model_is_planned_together(config, models, hou
     plan = plan_home(known(config, models, house, [request]))
     assert not plan.fallback, plan.reason
     assert set(plan.devices) == {"boiler", "washing_machine", "dehumidifier"}
-    assert plan.left_alone["heat_pump"] == "nessun modello ancora"
-    assert plan.left_alone["dishwasher"] == "nessun modello ancora"
+    assert plan.left_alone["heat_pump"] == "no model yet"
+    assert plan.left_alone["dishwasher"] == "no model yet"
     start = plan.devices["washing_machine"]["starts"][7]
     assert start + plan.devices["washing_machine"]["length"] <= 20 * 4  # and ends by the time asked
     # without a battery to store the sun, the washer waits for it
@@ -172,11 +172,11 @@ def test_three_comfort_levels(config, models, house):
 
 
 def test_a_device_whose_model_is_not_ready_keeps_its_controller(config, models, house):
-    waiting = dict(models, boiler={"kind": "tank", "ready": False, "reason": "meno di 14 giorni", "params": {}})
+    waiting = dict(models, boiler={"kind": "tank", "ready": False, "reason": "fewer than 14 days", "params": {}})
     k = known(config, waiting, house)
     problem, details = build(k)
     assert problem.tank is None and "boiler" not in details["in_plan"]
-    assert plan_home(k).left_alone["boiler"] == "meno di 14 giorni"
+    assert plan_home(k).left_alone["boiler"] == "fewer than 14 days"
 
 
 @pytest.mark.requirement("RNF-07")
@@ -184,7 +184,7 @@ def test_without_a_plan_in_time_the_devices_keep_their_controllers(config, model
     k = known(config, models, house)
     monkeypatch.setattr(opt, "solve", lambda problem, attempts=None: opt.Plan(False, "Time limit reached"))
     plan = plan_home(k)
-    assert plan.fallback and plan.reason.startswith("nessun piano nel tempo limite")
+    assert plan.fallback and plan.reason.startswith("no plan within the time limit")
     assert plan.devices == {} and {"boiler", "dehumidifier"} <= set(plan.left_alone)
     battery = config.device("battery")
     assert min(plan.soc) >= 0.1 * battery.capacity_kwh - 1e-6  # the battery-only plan of D-50 still holds its limits

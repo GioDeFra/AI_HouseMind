@@ -2,7 +2,7 @@ import io
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -187,8 +187,8 @@ def test_each_commanded_device_moves_by_its_own_model():
 class FakeHttp:
     """Answers the onboarding calls of Home Assistant and records them."""
 
-    def __init__(self, user_done=False, down=0):
-        self.paths, self.user_done, self.down = [], user_done, down
+    def __init__(self, user_done=False, down=0, onboarded=False):
+        self.paths, self.user_done, self.down, self.onboarded = [], user_done, down, onboarded
 
     def __call__(self, request, timeout):
         path = request.full_url.split("8123", 1)[1]
@@ -196,6 +196,8 @@ class FakeHttp:
             self.down -= 1
             raise URLError("connection refused")
         self.paths.append(path)
+        if self.onboarded and path.startswith("/api/onboarding"):  # the onboarding API is gone once it is done
+            raise HTTPError(request.full_url, 404, "Not Found", {}, None)
         answers = {
             "/api/onboarding": [{"step": "user", "done": self.user_done}],
             "/api/onboarding/users": {"auth_code": "code"},
@@ -220,6 +222,17 @@ def test_onboarding_creates_the_owner_and_keeps_password_and_token(tmp_path):
 def test_an_owner_without_its_token_is_a_clear_error(tmp_path):
     with pytest.raises(OnboardingError, match="remove the homeassistant volume"):
         onboard("http://homeassistant:8123", tmp_path, opener=FakeHttp(user_done=True))
+    with pytest.raises(OnboardingError, match="remove the homeassistant volume"):
+        onboard("http://homeassistant:8123", tmp_path, opener=FakeHttp(onboarded=True), sleep=pytest.fail)
+
+
+def test_a_home_assistant_already_onboarded_is_up_at_once(tmp_path):
+    # HOUSE-126: /api/onboarding answers 404 after the onboarding; that is Home Assistant up, not still starting
+    (tmp_path / "homeassistant").write_text("stored-token")
+    http = FakeHttp(onboarded=True, down=1)
+    slept = []
+    assert onboard("http://homeassistant:8123", tmp_path, opener=http, sleep=slept.append) == "stored-token"
+    assert slept == [5] and http.paths == ["/api/onboarding"]
 
 
 def test_the_connector_takes_the_token_from_a_file(tmp_path):

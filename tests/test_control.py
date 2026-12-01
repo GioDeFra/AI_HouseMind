@@ -66,11 +66,11 @@ def test_automatic_comes_only_after_the_conditions_and_a_trial(planner_db, confi
     battery = config.device("battery")
     missing = missing_for_automatic(planner_db, battery, False, NOW)
     assert missing == [
-        "nessuna entità di comando",
-        "meno di 7 giorni di piani sulla casa",
-        "nessun modello addestrato in uso",
+        "no control entity",
+        "fewer than 7 days of plans for the home",
+        "no trained model in use",
     ]
-    with pytest.raises(ValueError, match="resta in consigli"):
+    with pytest.raises(ValueError, match="stays in advice"):
         set_mode(planner_db, config, "battery", "trial", "Gio", True, NOW)
 
     commanded = config.model_copy(
@@ -79,10 +79,10 @@ def test_automatic_comes_only_after_the_conditions_and_a_trial(planner_db, confi
     plans(planner_db, 8)
     washer = commanded.device("washing_machine")
     assert missing_for_automatic(planner_db, commanded.device("heat_pump"), True, NOW) == [
-        "nessun sensore di potenza proprio",  # without its own meter it stays in advice (D-42)
-        "il modello del dispositivo non è ancora pronto",  # nor without its model (HOUSE-118, D-69)
+        "no power sensor of its own",  # without its own meter it stays in advice (D-42)
+        "the model of the device is not ready yet",  # nor without its model (HOUSE-118, D-69)
     ]
-    assert missing_for_automatic(planner_db, washer, True, NOW) == ["il modello del dispositivo non è ancora pronto"]
+    assert missing_for_automatic(planner_db, washer, True, NOW) == ["the model of the device is not ready yet"]
     with planner_db:
         planner_db.execute(
             """INSERT INTO device_models (device, model) VALUES ('washing_machine', '{"ready": true}')"""
@@ -90,13 +90,13 @@ def test_automatic_comes_only_after_the_conditions_and_a_trial(planner_db, confi
     assert missing_for_automatic(planner_db, washer, True, NOW) == []
     row = set_mode(planner_db, commanded, "battery", "trial", "Gio", True, NOW)
     assert row["mode"] == "trial" and row["trial_started_at"] == utc_text(NOW) and row["changed_by"] == "Gio"
-    with pytest.raises(ValueError, match="24 ore di prova"):
+    with pytest.raises(ValueError, match="24-hour trial"):
         set_mode(planner_db, commanded, "battery", "automatic", "Gio", True, NOW + timedelta(hours=23))
     assert (
         set_mode(planner_db, commanded, "battery", "automatic", "Gio", True, NOW + timedelta(hours=24))["mode"]
         == "automatic"
     )
-    with pytest.raises(ValueError, match="24 ore di prova"):
+    with pytest.raises(ValueError, match="24-hour trial"):
         set_mode(planner_db, commanded, "washing_machine", "automatic", "Gio", True, NOW)  # never without a trial
 
     paused = set_mode(planner_db, commanded, "dishwasher", "paused", "Gio", False, NOW)
@@ -133,7 +133,7 @@ def test_the_planner_api_changes_modes(tmp_path, planner_db, config):
         assert client.put("/modes/battery", {"mode": "paused", "user": "Gio"})["mode"] == "paused"
         with pytest.raises(ApiError) as refused:
             client.put("/modes/battery", {"mode": "trial", "user": "Gio"})
-        assert refused.value.status == 400 and "consigli" in str(refused.value)
+        assert refused.value.status == 400 and "advice" in str(refused.value)
         assert {d["mode"] for d in client.post("/modes/advice", {"user": "Gio"})["devices"].values()} == {"advice"}
     finally:
         server.shutdown()
@@ -231,9 +231,9 @@ def test_the_user_takes_the_data_away_and_deletes_them(connector):
     export = client.get("/export")
     text = export.data.decode()
     assert text.startswith("table,sensor,time") and "'=cmd|calc" in text  # a formula is never run by a spreadsheet
-    with pytest.raises(ApiError, match="CANCELLA"):
+    with pytest.raises(ApiError, match="DELETE"):
         client.post("/delete-everything", {"confirm": "yes"})
-    assert client.post("/delete-everything", {"confirm": "CANCELLA"})["removed"] > 168
+    assert client.post("/delete-everything", {"confirm": "DELETE"})["removed"] > 168
     assert db.execute("SELECT COUNT(*) FROM readings").fetchone()[0] == 0
 
 
@@ -286,7 +286,7 @@ def test_only_administrators_see_the_control_page(page):
     url, web, services, bus = page
     assert ask(url, "/api/control", user="u2")[0] == 403
     status, html = ask(url, "/admin.html", user="u2")
-    assert status == 200 and b"controllo" in html
+    assert status == 200 and b"control" in html
     web.on_health(None, Health(source="planner", status="ok", sent_at=NOW - timedelta(seconds=30)))
     web.on_health(None, Health(source="forecaster", status="error", error="no data", sent_at=NOW))
     status, control = ask(url, "/api/control", user="u1")
@@ -308,8 +308,8 @@ def test_the_administrator_acts_from_the_page(page):
     topic, event, retain = bus.sent[-1]
     assert topic == "housemind/training/decision" and event.approve and event.quantity == "consumption"
     assert ask(url, "/api/training/weather", user="u1", body={"approve": True}, method="POST")[0] == 400
-    ask(url, "/api/delete-everything", user="u1", body={"confirm": "CANCELLA"}, method="POST")
-    assert services.sent[-1] == ("POST", "/delete-everything", {"confirm": "CANCELLA"})
+    ask(url, "/api/delete-everything", user="u1", body={"confirm": "DELETE"}, method="POST")
+    assert services.sent[-1] == ("POST", "/delete-everything", {"confirm": "DELETE"})
     ask(url, "/api/annotations/3", user="u1", method="DELETE")
     assert services.sent[-1] == ("DELETE", "/annotations/3", None)
 

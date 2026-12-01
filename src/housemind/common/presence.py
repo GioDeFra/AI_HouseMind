@@ -52,7 +52,7 @@ def discover(states):
         elif PHONE.match(entity):
             night.append(source("phone", [entity], name, personal=True))
     if people:
-        away.append(source("people", people, "Persone di Home Assistant", personal=True))
+        away.append(source("people", people, "People of Home Assistant", personal=True))
     return {
         "away": {"sources": away, "people": "all"},
         "night": {"sources": night, "schedule": DEFAULT_SCHEDULE},
@@ -103,7 +103,7 @@ def decide(choice, states, local):
                 result["night"], result["night_by"] = found, s["name"]
                 break
     if result["night"] is None:  # the schedule always answers
-        result["night"], result["night_by"] = asleep(choice["night"]["schedule"], local), "Orario di sonno"
+        result["night"], result["night_by"] = asleep(choice["night"]["schedule"], local), "Sleep schedule"
     return result
 
 

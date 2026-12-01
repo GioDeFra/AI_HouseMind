@@ -103,9 +103,9 @@ class Llm:
         """Why the LLM cannot be called now, or None."""
         settings = self.settings()
         if not settings.ready:
-            return "nessun LLM impostato"
+            return "no LLM set"
         if month_spend(db, self.month()) >= settings.monthly_limit_eur:
-            return "limite di spesa del mese raggiunto"
+            return "monthly spending limit reached"
         return None
 
     def chat(self, db, messages, temperature=0.2):

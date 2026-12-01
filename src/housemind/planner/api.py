@@ -111,7 +111,14 @@ class PlannerApi:
         try:
             plan = getattr(self.planner, "last_plan", None)
             comfort = getattr(self.planner, "last_comfort", None)
-            return view(db, plan, comfort, self.clock(), ZoneInfo(self.config.home.timezone))
+            found = view(db, plan, comfort, self.clock(), ZoneInfo(self.config.home.timezone))
+            # the devices of the home where the family put them, for the map (HOUSE-126), and why the plan leaves one
+            left = plan.left_alone if plan else {}
+            found["home_devices"] = [
+                {"id": d.id, "kind": str(d.kind), "room": d.room, "floor": d.floor, "left_alone": left.get(d.id)}
+                for d in self.config.devices
+            ]
+            return found
         finally:
             db.close()
 

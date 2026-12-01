@@ -45,7 +45,7 @@ def clock(t, tz):
 
 def span_text(found, tz, limit=3):
     if len(found) == 1 and found[0][1] - found[0][0] >= timedelta(hours=24):
-        return "per tutte le prossime 24 ore"
+        return "for all of the next 24 hours"
     return ", ".join(f"{clock(a, tz)}-{clock(b, tz)}" for a, b in found[:limit])
 
 
@@ -83,45 +83,45 @@ def for_cycle(device, planned, plan, tz, label, price):
         options = planned["options"].get(key, [start])
         first, last = start_window(plan, price, profile, options, start)
         a, b = plan.times[first], plan.times[last]
-        when = f"alle {clock(a, tz)}" if first == last else f"tra le {clock(a, tz)} e le {clock(b, tz)}"
-        found.append(Advice(device.id, f"Avvia {label} {when}.", a, now=first == 0))
+        when = f"at {clock(a, tz)}" if first == last else f"between {clock(a, tz)} and {clock(b, tz)}"
+        found.append(Advice(device.id, f"Start the {label} {when}.", a, now=first == 0))
     return found
 
 
 def for_tank(device, planned, plan, tz, label):
     on = spans(plan.times, planned["kw"])
     if not on:
-        return [Advice(device.id, f"Non serve scaldare l'acqua ({label}) nelle prossime 24 ore.", plan.times[0])]
+        return [Advice(device.id, f"No need to heat the water ({label}) in the next 24 hours.", plan.times[0])]
     a, b = on[0]
     if a == plan.times[0]:
-        return [Advice(device.id, f"Scalda l'acqua ({label}) adesso, fino alle {clock(b, tz)}.", a, now=True)]
-    return [Advice(device.id, f"Scalda l'acqua ({label}) {span_text(on, tz)}.", a)]
+        return [Advice(device.id, f"Heat the water ({label}) now, until {clock(b, tz)}.", a, now=True)]
+    return [Advice(device.id, f"Heat the water ({label}) {span_text(on, tz)}.", a)]
 
 
 def for_dehumidifier(device, planned, plan, tz, label):
     on = spans(plan.times, planned["kw"])
     if not on:
-        return [Advice(device.id, f"Tieni spento {label} nelle prossime 24 ore.", plan.times[0])]
-    return [Advice(device.id, f"Accendi {label} {span_text(on, tz)}.", on[0][0], now=on[0][0] == plan.times[0])]
+        return [Advice(device.id, f"Keep the {label} off in the next 24 hours.", plan.times[0])]
+    return [Advice(device.id, f"Turn on the {label} {span_text(on, tz)}.", on[0][0], now=on[0][0] == plan.times[0])]
 
 
 def for_heat_pump(device, planned, plan, tz, label):
-    setpoint = f"{planned['temp'][0]:.1f}".replace(".", ",")
-    text = f"Porta il termostato ({label}) a {setpoint} °C per la prossima ora"
+    setpoint = f"{planned['temp'][0]:.1f}"
+    text = f"Set the thermostat ({label}) to {setpoint} °C for the next hour"
     # one value an hour from the hour the plan starts in: a plan made within the hour has one hour more (HOUSE-128)
     first = plan.times[0].replace(minute=0, second=0, microsecond=0)
     hours = [first + k * timedelta(hours=1) for k in range(len(planned["running"]))]
     running = spans(hours, planned["running"], timedelta(hours=1))
-    text += f"; in funzione {span_text(running, tz)}." if running else "; può restare ferma."
+    text += f"; running {span_text(running, tz)}." if running else "; it can stay off."
     return [Advice(device.id, text, plan.times[0], now=True)]
 
 
 def for_battery(plan, tz):
     parts = []
-    for verb, values in (("Carica", plan.charge), ("Usa", plan.discharge)):
+    for verb, values in (("Charge", plan.charge), ("Use", plan.discharge)):
         found = spans(plan.times, values)
         if found:
-            parts.append(f"{verb} la batteria {span_text(found, tz)}")
+            parts.append(f"{verb} the battery {span_text(found, tz)}")
     if not parts:
         return []
     return [Advice("battery", "; ".join(parts) + ".", plan.times[0])]

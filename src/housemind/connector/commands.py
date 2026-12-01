@@ -64,7 +64,7 @@ class Commander:
         controls = {d.id: d.control for d in service.config.devices}
         if controls.get(event.device) != event.entity:  # only the entity the setup chose for that device
             log.warning("command to %s refused: %s is not its entity", event.device, event.entity)
-            self.result(service, event.command_id, event.device, "failed", "entità non scelta nel setup")
+            self.result(service, event.command_id, event.device, "failed", "entity not chosen in the setup")
             return
         try:
             if not (self.settings.ha_url and self.settings.ha_token):

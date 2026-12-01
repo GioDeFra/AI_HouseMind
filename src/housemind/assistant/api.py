@@ -40,7 +40,7 @@ class AssistantApi:
         try:
             return self.limits.propose(db, body.get("kind"), body.get("brand"), body.get("model"))
         except LlmUnavailable as e:
-            raise ApiError(503, f"{e}: inserisci i valori a mano") from None
+            raise ApiError(503, f"{e}: enter the values by hand") from None
         finally:
             db.close()
 

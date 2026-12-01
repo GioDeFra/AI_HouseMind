@@ -2,22 +2,22 @@
 'use strict';
 
 const RULE_LABELS = {
-  battery_reserve: ['Riserva della batteria', { percent: '%' }],
-  comfort_heat: ['Comfort in riscaldamento', { min_c: 'da °C', max_c: 'a °C' }],
-  comfort_cool: ['Comfort in raffrescamento', { min_c: 'da °C', max_c: 'a °C' }],
-  away_widen: ['Fascia allargata con la casa vuota', { degrees: '°C' }],
-  heat_pump_min_on: ['Accensione minima', { hours: 'ore' }],
-  hot_water_ready: ['Acqua calda pronta alle', { at: '' }],
-  max_delay: ['Ritardo massimo', { hours: 'ore' }],
-  quiet_hours: ['Ore di silenzio', { from: 'dalle', to: 'alle' }],
-  humidity_max: ['Umidità massima', { percent: '%' }],
-  ev_ready_by: ['Auto pronta', { weekday: 'feriali alle', weekend: 'weekend alle', mode: 'modo' }],
-  ev_min_charge: ['Carica minima sempre garantita', { percent: '%' }],
+  battery_reserve: ['Battery reserve', { percent: '%' }],
+  comfort_heat: ['Comfort when heating', { min_c: 'from °C', max_c: 'to °C' }],
+  comfort_cool: ['Comfort when cooling', { min_c: 'from °C', max_c: 'to °C' }],
+  away_widen: ['Band widened when the home is empty', { degrees: '°C' }],
+  heat_pump_min_on: ['Minimum run', { hours: 'hours' }],
+  hot_water_ready: ['Hot water ready at', { at: '' }],
+  max_delay: ['Maximum delay', { hours: 'hours' }],
+  quiet_hours: ['Quiet hours', { from: 'from', to: 'to' }],
+  humidity_max: ['Maximum humidity', { percent: '%' }],
+  ev_ready_by: ['Car ready', { weekday: 'weekdays at', weekend: 'weekends at', mode: 'mode' }],
+  ev_min_charge: ['Minimum charge always kept', { percent: '%' }],
 };
-const EV_MODES = [['ready_by', 'Pronta per le…'], ['solar_only', 'Solo sole'], ['now', 'Subito']];
-const PROFILE_NAMES = { saving: 'Risparmio', balanced: 'Equilibrato', comfort: 'Comfort' };
+const EV_MODES = [['ready_by', 'Ready by…'], ['solar_only', 'Sun only'], ['now', 'Now']];
+const PROFILE_NAMES = { saving: 'Saving', balanced: 'Balanced', comfort: 'Comfort' };
 // How much the plan weighs comfort against the bill, the bands staying those of the rules (D-68)
-const COMFORT_NAMES = { saving: 'Risparmio', balanced: 'Bilanciato', comfort: 'Comfort' };
+const COMFORT_NAMES = { saving: 'Saving', balanced: 'Balanced', comfort: 'Comfort' };
 
 HM.state.profile = 'balanced';
 HM.state.comfortLevel = 'balanced';
@@ -73,7 +73,7 @@ function showRuleList() {
       return HM.el('div', { class: 'rule' }, HM.el('span', {}, label),
         ...Object.keys(rule.params).map((key) => HM.el('label', { class: 'inline' }, units[key] || key, ruleInput(rule, key))));
     }))));
-  if (!HM.state.rules.length) $('rule-list').replaceChildren(HM.el('p', { class: 'hint' }, 'Nessun dispositivo con regole.'));
+  if (!HM.state.rules.length) $('rule-list').replaceChildren(HM.el('p', { class: 'hint' }, 'No device with rules.'));
   $('profiles').replaceChildren(...Object.entries(PROFILE_NAMES).map(([key, label]) => HM.el('label', { class: 'inline' },
     HM.el('input', {
       type: 'radio', name: 'profile', value: key, checked: key === HM.state.profile ? 'checked' : null,
@@ -101,9 +101,9 @@ function sourceRow(question, s, index, all) {
     s.personal ? HM.el('label', { class: 'inline consent' }, HM.el('input', {
       type: 'checkbox', checked: s.consent ? 'checked' : null,
       onchange: (e) => { s.consent = e.target.checked; },
-    }), 'Le persone interessate sono d\'accordo') : null,
-    HM.el('button', { type: 'button', title: 'Prima', onclick: () => move(-1) }, '↑'),
-    HM.el('button', { type: 'button', title: 'Dopo', onclick: () => move(1) }, '↓'));
+    }), 'The people concerned agree') : null,
+    HM.el('button', { type: 'button', title: 'Earlier', onclick: () => move(-1) }, '↑'),
+    HM.el('button', { type: 'button', title: 'Later', onclick: () => move(1) }, '↓'));
 }
 
 function showPresence() {
@@ -113,30 +113,30 @@ function showPresence() {
     type: 'time', value: p.night.schedule[day][moment], onchange: (e) => { p.night.schedule[day][moment] = e.target.value; },
   });
   $('presence').replaceChildren(
-    HM.el('h3', {}, 'Casa vuota'),
-    p.away.sources.length ? list('away') : HM.el('p', { class: 'hint' }, 'Nessuna fonte trovata in Home Assistant.'),
-    HM.el('label', { class: 'inline' }, 'Con le persone di Home Assistant la casa è vuota quando',
+    HM.el('h3', {}, 'Home empty'),
+    p.away.sources.length ? list('away') : HM.el('p', { class: 'hint' }, 'No source found in Home Assistant.'),
+    HM.el('label', { class: 'inline' }, 'With the people of Home Assistant the home is empty when',
       HM.el('select', { onchange: (e) => { p.away.people = e.target.value; } },
-        HM.el('option', { value: 'all', selected: p.away.people === 'all' ? 'selected' : null }, 'sono uscite tutte'),
-        HM.el('option', { value: 'any', selected: p.away.people === 'any' ? 'selected' : null }, 'ne basta una fuori'))),
-    HM.el('h3', {}, 'Notte'),
-    p.night.sources.length ? list('night') : HM.el('p', { class: 'hint' }, 'Nessuna fonte trovata in Home Assistant.'),
-    HM.el('p', {}, 'Orario di sonno, sempre l\'ultima fonte:'),
+        HM.el('option', { value: 'all', selected: p.away.people === 'all' ? 'selected' : null }, 'all of them are out'),
+        HM.el('option', { value: 'any', selected: p.away.people === 'any' ? 'selected' : null }, 'any one of them is out'))),
+    HM.el('h3', {}, 'Night'),
+    p.night.sources.length ? list('night') : HM.el('p', { class: 'hint' }, 'No source found in Home Assistant.'),
+    HM.el('p', {}, 'Sleep schedule, always the last source:'),
     HM.el('div', { class: 'grid' },
-      HM.el('label', {}, 'Feriali, a letto', time('weekday', 'sleep')),
-      HM.el('label', {}, 'Feriali, sveglia', time('weekday', 'wake')),
-      HM.el('label', {}, 'Weekend, a letto', time('weekend', 'sleep')),
-      HM.el('label', {}, 'Weekend, sveglia', time('weekend', 'wake'))));
+      HM.el('label', {}, 'Weekdays, bedtime', time('weekday', 'sleep')),
+      HM.el('label', {}, 'Weekdays, wake-up', time('weekday', 'wake')),
+      HM.el('label', {}, 'Weekends, bedtime', time('weekend', 'sleep')),
+      HM.el('label', {}, 'Weekends, wake-up', time('weekend', 'wake'))));
 }
 
 async function preview() {
   try {
     const result = await HM.api('POST', 'api/presence/preview', { presence: HM.state.presence });
     $('presence-preview').replaceChildren(HM.el('table', {},
-      HM.el('tr', {}, HM.el('th', {}, 'Ora'), HM.el('th', {}, 'Casa vuota'), HM.el('th', {}, 'Notte')),
+      HM.el('tr', {}, HM.el('th', {}, 'Hour'), HM.el('th', {}, 'Home empty'), HM.el('th', {}, 'Night')),
       result.hours.map((h) => HM.el('tr', {}, HM.el('td', {}, h.at),
-        HM.el('td', {}, `${h.away ? 'sì' : 'no'}${h.away_by ? ` (${h.away_by})` : ''}`),
-        HM.el('td', {}, `${h.night ? 'sì' : 'no'} (${h.night_by})`)))));
+        HM.el('td', {}, `${h.away ? 'yes' : 'no'}${h.away_by ? ` (${h.away_by})` : ''}`),
+        HM.el('td', {}, `${h.night ? 'yes' : 'no'} (${h.night_by})`)))));
   } catch (e) {
     HM.message(e.message, 'error');
   }
@@ -144,21 +144,21 @@ async function preview() {
 
 // what each rule costs over a month, from the plans of the last weeks made again without it (D-37, HOUSE-114)
 function eur(v) {
-  return `${Math.abs(v).toFixed(2).replace('.', ',')} €`;
+  return `€${Math.abs(v).toFixed(2)}`;
 }
 
 async function showRuleCosts() {
   try {
     const found = await HM.api('GET', 'api/rules/costs');
     const result = found.result;
-    if (found.running) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'Stima in corso…'));
-    else if (!result || !result.plans) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'Nessuna stima ancora.'));
+    if (found.running) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'Estimate running…'));
+    else if (!result || !result.plans) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'No estimate yet.'));
     else {
       $('rule-costs').replaceChildren(HM.el('ul', {}, result.rules.map((r) => HM.el('li', {},
         `${r.device}, ${(RULE_LABELS[r.type] || [r.type])[0]}: `,
-        r.cost_eur_month >= 0 ? `costa ${eur(r.cost_eur_month)} al mese` : `fa risparmiare ${eur(r.cost_eur_month)} al mese`,
-        ` (confronto: ${r.relaxed})`))),
-        HM.el('p', { class: 'hint' }, `Su ${result.plans} piani di ${result.days} giorni.`));
+        r.cost_eur_month >= 0 ? `costs ${eur(r.cost_eur_month)} a month` : `saves ${eur(r.cost_eur_month)} a month`,
+        ` (compared with: ${r.relaxed})`))),
+        HM.el('p', { class: 'hint' }, `Over ${result.plans} plans of ${result.days} days.`));
     }
     if (found.running) setTimeout(showRuleCosts, 5000);
   } catch (e) {
@@ -175,7 +175,7 @@ HM.saveRules = async function () {
   await HM.api('PUT', 'api/rules', {
     profile: HM.state.profile, rules: HM.state.rules, presence: HM.state.presence, comfort_level: HM.state.comfortLevel,
   });
-  HM.message('Regole salvate: il piano si ricalcola subito.', 'ok');
+  HM.message('Rules saved: the plan is made again now.', 'ok');
 };
 
 async function showRules() {
@@ -189,6 +189,6 @@ HM.afterSave = async function (result) {
   if (result.saved && HM.state.rules) await HM.saveRules();
 };
 
-HM.addStep({ id: 'rules', title: 'Regole', show: showRules }, 'summary');
+HM.addStep({ id: 'rules', title: 'Rules', show: showRules }, 'summary');
 $('presence-preview-button').addEventListener('click', preview);
 $('save-rules').addEventListener('click', () => HM.saveRules().catch((e) => HM.message(e.message, 'error')));

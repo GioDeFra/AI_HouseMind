@@ -190,7 +190,7 @@ def home_assistant_view(ha, now):
     ]
     return {
         "home": {
-            "name": config.get("location_name") or "Casa",
+            "name": config.get("location_name") or "Home",
             "latitude": round(config.get("latitude", 0.0), 2),  # two decimals are enough for the weather
             "longitude": round(config.get("longitude", 0.0), 2),
             "timezone": config.get("time_zone", "UTC"),

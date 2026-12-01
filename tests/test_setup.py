@@ -105,6 +105,16 @@ def draft(**changes):
     return base
 
 
+def test_the_room_and_floor_of_a_device_reach_the_home_file():
+    # HOUSE-126: typed on the devices step, kept in the home file for the map of the dashboard
+    devices = [{**d, "room": "Laundry", "floor": "Ground floor"} for d in setup.check(draft())["home"]["devices"]]
+    result = setup.check(draft(devices=devices))
+    assert result["errors"] == []
+    assert {(d["room"], d["floor"]) for d in result["home"]["devices"]} == {("Laundry", "Ground floor")}
+    wrong = setup.check(draft(devices=[{**devices[0], "room": "<script>"}]))
+    assert any("room" in e for e in wrong["errors"])
+
+
 @pytest.mark.requirement("RF-04")
 def test_a_draft_becomes_a_valid_home_file(tmp_path):
     result = setup.check(draft())
@@ -114,7 +124,7 @@ def test_a_draft_becomes_a_valid_home_file(tmp_path):
     assert home["sensors"]["submeters"] == [{"source": "sensor.washer_power", "kind": "power", "unit": "W"}]
     assert home["sensors"]["indoor_temperature"]["source"] == "sensor.living_temperature"
     assert home["devices"] == [{"id": "washer", "kind": "shiftable_cycle", "power": "sensor.washer_power"}]
-    assert any("coprono il 30%" in w for w in result["warnings"])
+    assert any("cover 30%" in w for w in result["warnings"])
 
     path = tmp_path / "home.yaml"
     setup.write_home(path, home)
@@ -131,21 +141,21 @@ def test_without_a_meter_consumption_comes_from_the_balance_or_the_submeters():
     assert setup.check(draft(boxes=boxes))["home"]["sensors"]["consumption"] == {"from": "balance"}
     result = setup.check(draft(boxes={"shiftable_cycle": ["sensor.washer_power"]}))
     assert result["home"]["sensors"]["consumption"] == {"from": "submeters"}
-    assert any("carichi non misurati" in w for w in result["warnings"])
+    assert any("loads not measured" in w for w in result["warnings"])
 
 
 @pytest.mark.requirement("RF-04")
 def test_the_setup_does_not_close_without_the_minimum():
     no_consumption = setup.check(draft(boxes={"environment": ["sensor.living_temperature"]}))
-    assert any("consumo della casa" in e for e in no_consumption["errors"])
-    assert any("almeno un dispositivo" in e for e in no_consumption["errors"])
+    assert any("consumption of the home" in e for e in no_consumption["errors"])
+    assert any("At least one device" in e for e in no_consumption["errors"])
     wrong_box = setup.check(draft(boxes={"consumption": ["sensor.living_temperature"]}))
-    assert any("non va in consumption" in e for e in wrong_box["errors"])
+    assert any("does not go in consumption" in e for e in wrong_box["errors"])
     twice = draft(boxes={"consumption": ["sensor.home_power"], "shiftable_cycle": ["sensor.home_power"]})
-    assert any("un riquadro per sensore" in e for e in setup.check(twice)["errors"])
+    assert any("one box per sensor" in e for e in setup.check(twice)["errors"])
     bad_unit = draft()
     bad_unit["sensors"]["sensor.home_power"] = {"kind": "power", "unit": "MJ"}
-    assert any("unità" in e for e in setup.check(bad_unit)["errors"])
+    assert any("unit" in e for e in setup.check(bad_unit)["errors"])
 
 
 def test_double_counting_and_missing_export_are_warned():
@@ -154,8 +164,8 @@ def test_double_counting_and_missing_export_are_warned():
     )
     d["boxes"]["pv"] = ["sensor.grid_import"]
     result = setup.check(d)
-    assert any("contato due volte" in w for w in result["warnings"])
-    assert any("immissione" in w for w in result["warnings"])
+    assert any("counted twice" in w for w in result["warnings"])
+    assert any("grid export" in w for w in result["warnings"])
     assert [x["id"] for x in result["home"]["devices"]] == ["boiler", "washer"]
 
 
@@ -231,7 +241,7 @@ def test_the_page_checks_and_writes_the_home_file(web, tmp_path):
     status, result = ask(url, "/api/setup/check", user="u1", body=draft(devices=[]), method="POST")
     assert status == 200 and result["errors"] == []
     status, refused = ask(url, "/api/setup/save", user="u1", body=draft(boxes={}), method="POST")
-    assert status == 422 and "consumo della casa" in refused["error"]
+    assert status == 422 and "consumption of the home" in refused["error"]
     status, saved = ask(url, "/api/setup/save", user="u1", body=draft(), method="POST")
     assert status == 200 and saved["saved"] is True
     assert load_config(tmp_path / "home.yaml").home.name == "Casa"

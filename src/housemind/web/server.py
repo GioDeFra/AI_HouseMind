@@ -32,6 +32,7 @@ STATIC = {
     "admin.html": "text/html; charset=utf-8",
     "admin.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
+    "home.css": "text/css; charset=utf-8",
     "dashboard.html": "text/html; charset=utf-8",
     "dashboard.js": "text/javascript; charset=utf-8",
     "llm.js": "text/javascript; charset=utf-8",
@@ -110,9 +111,9 @@ class Web(Api):
 
     def authorize(self, request):
         if self.settings.web_dev_admin:
-            request.user = {"id": "dev", "name": "Sviluppo", "is_admin": True}
+            request.user = {"id": "dev", "name": "Developer", "is_admin": True}
         elif request.peer != self.settings.ingress_proxy or not request.headers.get("x-remote-user-id"):
-            raise ApiError(403, "HouseMind si apre da Home Assistant")
+            raise ApiError(403, "HouseMind opens from Home Assistant")
         else:
             user_id = request.headers["x-remote-user-id"]
             known = self.known_user(user_id)
@@ -122,7 +123,7 @@ class Web(Api):
         if changes and not request.headers.get("content-type", "").startswith(("application/json", "text/csv")):
             raise ApiError(415, "only JSON or CSV bodies")
         if request.path.startswith("/api/") and request.path not in FAMILY and not request.user["is_admin"]:
-            raise ApiError(403, "solo gli amministratori di Home Assistant")
+            raise ApiError(403, "Home Assistant administrators only")
 
     def me(self, request):
         return {"user": request.user, "set_up": setup.current(self.settings.house_config) is not None}
@@ -235,7 +236,7 @@ class Web(Api):
     def saved_home(self):
         home = setup.current(self.settings.house_config)
         if home is None:
-            raise ApiError(409, "salva prima il file della casa")
+            raise ApiError(409, "save the home file first")
         return home
 
     def rules(self, request):
@@ -351,6 +352,17 @@ class Web(Api):
             "plan": self.part("planner", "/dashboard"),
             "forecasts": self.part("forecaster", "/forecasts"),
             "today": self.part("connector", "/today"),
+            "rules": self.shown_rules(),
+        }
+
+    def shown_rules(self):
+        """The rules of the home, shown read-only on the dashboard (HOUSE-126): not the presence sources, which name
+        people."""
+        found = self.part("planner", "/rules")
+        return {
+            k: found[k]
+            for k in ("error", "profile", "profiles", "rules", "comfort_level", "comfort_levels")
+            if k in found
         }
 
     def change_mode(self, request):

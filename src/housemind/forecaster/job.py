@@ -190,9 +190,9 @@ class Forecaster:
             reason = ask_before_training(service.db, quantity, f"level changed by a factor {ratio:.1f}", now)
             if reason:
                 message = (
-                    f"Negli ultimi giorni il livello di {quantity} è {ratio:.1f} volte quello abituale. "
-                    "Se in casa è cambiato qualcosa (un'auto elettrica, una casa vuota) conferma dalla pagina "
-                    "di controllo: fino ad allora il modello non viene riaddestrato."
+                    f"In the last days the level of {quantity} is {ratio:.1f} times the usual one. "
+                    "If something changed in the home (an electric car, an empty home) confirm it on the control "
+                    "page: until then the model is not retrained."
                 )
                 service.bus.publish(
                     NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message)
@@ -224,8 +224,8 @@ class Forecaster:
             return
         log.info("the consumption shows a car charging: the administrator is asked (%s)", found)
         message = (
-            f"Negli ultimi 30 giorni il consumo è salito di circa {found['kw']} kW per ore di fila, in "
-            f"{found['days']} giorni: c'è un'auto elettrica che si carica in casa? Rispondi dalla pagina di controllo."
+            f"In the last 30 days the consumption rose by about {found['kw']} kW for hours at a time, on "
+            f"{found['days']} days: is an electric car charging at home? Answer on the control page."
         )
         service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message))
         metrics.NOTIFICATIONS.labels(service.name).inc()
@@ -313,8 +313,8 @@ class Forecaster:
         if not reason:
             return
         message = (
-            f"Le previsioni di {quantity} sbagliano più del solito da qualche giorno. È cambiato qualcosa in casa "
-            f"dal {day} (un elettrodomestico nuovo, una persona in più)? Rispondi dalla pagina di controllo."
+            f"The forecasts of {quantity} have missed more than usual for a few days. Has something changed in the home "
+            f"since {day} (a new appliance, one more person)? Answer on the control page."
         )
         service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message))
         metrics.NOTIFICATIONS.labels(service.name).inc()

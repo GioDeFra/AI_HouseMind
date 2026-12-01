@@ -62,7 +62,7 @@ def test_a_new_device_touches_consumption_and_a_new_inverter_only_pv():
     more = draft(boxes={**draft()["boxes"], "water_heater": ["sensor.boiler_power"]})
     found = touched(before, home_file(more))
     assert [c["quantity"] for c in found] == ["consumption"] and not found[0]["replaced"]
-    assert "dispositivo nuovo boiler" in found[0]["reasons"]
+    assert "new device boiler" in found[0]["reasons"]
     swapped = draft(boxes={**draft()["boxes"], "consumption": ["sensor.boiler_power"]})
     found = touched(before, home_file(swapped))
     assert found[0]["quantity"] == "consumption" and found[0]["replaced"]  # one sensor for another
@@ -197,7 +197,7 @@ def test_an_undeclared_change_asks_the_administrator_since_when(db, tmp_path):
     forecaster.ask_about_change(service, "consumption", now - timedelta(days=6), now)
     forecaster.ask_about_change(service, "consumption", now - timedelta(days=6), now)  # asked once
     notes = [e for t, e in service.bus.sent if t == "housemind/notifications/send"]
-    assert len(notes) == 1 and "È cambiato qualcosa in casa" in notes[0].message
+    assert len(notes) == 1 and "Has something changed in the home" in notes[0].message
     request = db.execute("SELECT * FROM training_requests").fetchone()
     assert request["kind"] == "change" and request["since"] == (now - timedelta(days=6)).isoformat()
     versions = db.execute("SELECT COUNT(*) FROM models").fetchone()[0]

@@ -101,7 +101,7 @@ def test_the_assistant_api_says_when_to_type_the_values(tmp_path, assistant_db):
     try:
         with pytest.raises(ApiError) as refused:
             client.post("/limits", {"kind": "heat_pump", "brand": "Daikin", "model": "Altherma 3"})
-        assert refused.value.status == 503 and "a mano" in str(refused.value)
+        assert refused.value.status == 503 and "by hand" in str(refused.value)
         assert client.get("/spend") == {"months": []}
     finally:
         server.shutdown()
@@ -126,7 +126,7 @@ def test_proposed_limits_wait_for_the_user(tmp_path):
         assert ask(url, "/api/devices/limits", body=request, method="POST")[0] == 200
         assert assistant.sent == [("/limits", {"kind": "battery", "brand": "Tesla", "model": "Powerwall"})]
         status, result = ask(url, "/api/setup/check", body=draft(devices=[{**battery, "unconfirmed": True}]))
-        assert any("conferma i valori proposti" in e for e in result["errors"])
+        assert any("confirm the values proposed" in e for e in result["errors"])
         status, result = ask(url, "/api/setup/check", body=draft(devices=[{**battery, "unconfirmed": False}]))
         assert result["errors"] == []
         assert battery in result["home"]["devices"]  # the page's own flags never reach the home file
