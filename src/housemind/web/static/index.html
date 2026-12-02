@@ -153,12 +153,14 @@
     </div>
     <h3>Assistant (optional)</h3>
     <p class="hint">An LLM of your choice, with an API compatible with chat completions (a provider or a local
-      server). The key stays among the secrets of the add-on, not in the home file. Without an LLM HouseMind works all
+      server). The key stays among the secrets of the add-on, not in the home file, and never shows in the logs; a
+      model on a machine of the home needs none, and then nothing leaves the home. Without an LLM HouseMind works all
       the same and answers with plain texts.</p>
     <div class="grid">
       <label>API address <input id="llm-url" placeholder="https://…/v1"></label>
       <label>Model <input id="llm-model"></label>
       <label>Key <input id="llm-key" type="password" autocomplete="off"></label>
+      <label><input id="llm-no-key" type="checkbox"> No key: a model on a machine of the home (for example Ollama)</label>
       <label>Price per 1000 tokens (€) <input id="llm-price" type="number" step="0.0001" min="0"></label>
       <label>Monthly spending limit (€) <input id="llm-limit" type="number" step="0.5" min="0"></label>
     </div>

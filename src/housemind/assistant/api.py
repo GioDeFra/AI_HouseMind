@@ -12,9 +12,9 @@ from housemind.common.config import ConfigError, load_config
 
 
 class AssistantApi:
-    def __init__(self, settings, limits=None, llm=None, clients=None):
+    def __init__(self, settings, limits=None, llm=None, clients=None, redact=None):
         self.settings = settings
-        self.llm = llm or Llm(settings.data_dir)
+        self.llm = llm or Llm(settings.data_dir, redact=redact)
         self.limits = limits or Limits(llm=self.llm)
         key = settings.api_key()
         self.clients = clients or {name: Client(url, key) for name, url in settings.api_urls.items()}

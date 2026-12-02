@@ -2,7 +2,8 @@
 servers accept (D-23). No provider is written in the code: address, model and key come from the setup.
 
 The key is a secret of the add-on: it is kept in a file of the assistant's data folder that only the add-on reads
-(mode 600), never in the home file, never sent back to the pages. Every call counts its tokens at the price per
+(mode 600), never in the home file, never sent back to the pages, and hidden in the logs. A model on a machine of
+the home (Ollama, llama.cpp) needs no key: then no Authorization header is sent. Every call counts its tokens at the price per
 1000 tokens the user sets; once the month's spending reaches the limit, the assistant stops calling until the next
 month and HouseMind keeps working with plain templates.
 """
@@ -31,7 +32,7 @@ class LlmSettings:
 
     @property
     def ready(self):
-        return bool(self.base_url and self.model and self.key)
+        return bool(self.base_url and self.model)
 
     def shown(self):
         """What the pages may see: everything but the key."""
@@ -66,7 +67,8 @@ def save_settings(data_dir, values, env=None):
     found = LlmSettings(
         base_url=base_url or None,
         model=values.get("model", current.model) or None,
-        key=values.get("key") or current.key,
+        # an empty key keeps the saved one; "no key" removes it, for a model of the home
+        key=None if values.get("no_key") else values.get("key") or current.key,
         price_per_1k_eur=float(values.get("price_per_1k_eur", current.price_per_1k_eur)),
         monthly_limit_eur=float(values.get("monthly_limit_eur", current.monthly_limit_eur)),
     )
@@ -86,15 +88,27 @@ def month_spend(db, month):
     return row[0] if row else 0.0
 
 
+def headers(key):
+    """The headers of a call: the key only when there is one."""
+    found = {"Content-Type": "application/json"}
+    if key:
+        found["Authorization"] = f"Bearer {key}"
+    return found
+
+
 class Llm:
-    def __init__(self, data_dir=None, env=None, opener=urlopen, clock=None, timeout_s=30):
+    def __init__(self, data_dir=None, env=None, opener=urlopen, clock=None, timeout_s=30, redact=None):
         self.data_dir, self.env = data_dir, env
+        self.redact = redact  # the service's log filter, told of the key saved from the setup
         self.opener = opener
         self.clock = clock or (lambda: datetime.now(UTC))
         self.timeout_s = timeout_s
 
     def settings(self):
-        return load_settings(self.data_dir, self.env)
+        found = load_settings(self.data_dir, self.env)
+        if self.redact is not None:
+            self.redact.add(found.key)
+        return found
 
     def month(self):
         return self.clock().strftime("%Y-%m")
@@ -118,7 +132,7 @@ class Llm:
         request = Request(  # noqa: S310 - address from the setup, http(s) only
             settings.url(),
             data=json.dumps(body).encode(),
-            headers={"Authorization": f"Bearer {settings.key}", "Content-Type": "application/json"},
+            headers=headers(settings.key),
             method="POST",
         )
         if not request.full_url.startswith(("http://", "https://")):

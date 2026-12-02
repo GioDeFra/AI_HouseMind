@@ -8,7 +8,8 @@ from housemind.common.service import Service
 def main():
     # the setup asks for device limits before the home file exists
     service = Service("assistant", MIGRATIONS, wait_for_setup=False)
-    service.serve_api(AssistantApi(service.settings).build(service.settings.api_key()))
+    # the key saved from the setup is hidden in the logs as soon as it is read
+    service.serve_api(AssistantApi(service.settings, redact=service.redact).build(service.settings.api_key()))
     service.run()
 
 
