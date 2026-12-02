@@ -35,6 +35,9 @@ const HMap = (() => {
   // the room drawn last is the one on top
   const roomAt = (floor, x, y) => floor.rooms.findLast((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
   const snap = (v) => Math.round(v / SNAP) * SNAP;
+  // the outline of a floor (HOUSE-146): its rooms stay inside; a map drawn before it has none, the whole plan is it
+  const bounds = (floor) => floor.outline || { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+  const PAD = 20;  // between the outline and the rooms of a new floor
   const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 
   // The SVG of one floor. look(item) gives {name, glyph, state, running, unmanaged}; load(room) the kW running in it.
@@ -61,7 +64,14 @@ const HMap = (() => {
     return `<svg viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-label="${esc(label)}">
       <defs><pattern id="planGrid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1.2" class="plan-grid"/></pattern>
         <pattern id="planTiles" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" class="plan-tile"/></pattern></defs>
-      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#planGrid)" ${editing ? 'data-kind="plan"' : ''}/>${rooms}${items}</svg>`;
+      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#planGrid)" ${editing ? 'data-kind="plan"' : ''}/>${outline(floor, selected, editing)}${rooms}${items}</svg>`;
+  }
+
+  function outline(floor, selected, editing) {
+    const o = bounds(floor), on = editing && selected === 'outline';
+    const handle = on ? `<g class="handle" data-kind="outline-resize" data-id="outline"><rect x="${o.x + o.w - 30}" y="${o.y + o.h - 30}" width="38" height="38" fill="transparent"/><path d="M${o.x + o.w - 20} ${o.y + o.h - 6} L${o.x + o.w - 6} ${o.y + o.h - 20} M${o.x + o.w - 12} ${o.y + o.h - 6} L${o.x + o.w - 6} ${o.y + o.h - 12}"/></g>` : '';
+    return `<g class="outline ${on ? 'selected' : ''}" ${editing ? 'data-kind="outline" data-id="outline"' : ''}>
+      <rect class="outline-area" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}"/>${handle}</g>`;
   }
 
   // Once the SVG is in the page: long room names get a smaller font, each pill goes where it covers least.
@@ -76,21 +86,44 @@ const HMap = (() => {
     const obstacles = floor.items.map((d) => ({ x0: d.x - 32, x1: d.x + 32, y0: d.y - 32, y1: d.y + 32, owner: d.id }));
     floor.rooms.forEach((r) => obstacles.push({ x0: r.x + 10, x1: r.x + r.w - 10, y0: r.y + 12, y1: r.y + 62 }));
     const overlap = (b, o) => Math.max(0, Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0)) * Math.max(0, Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0));
+    const labels = [];
     floor.items.forEach((d, i) => {
       const mark = box.querySelectorAll('.device-mark')[i];
       if (!mark) return;
       const name = mark.querySelector('.device-name'), state = mark.querySelector('.device-state');
-      const width = Math.max(name.getComputedTextLength(), state.getComputedTextLength()) + 22, height = state.textContent ? 42 : 28;
-      const candidates = [[0, 38], [38 + width / 2, -height / 2], [-38 - width / 2, -height / 2], [0, -38 - height], [-width / 3, 38], [width / 3, 38]];
+      const room = roomAt(floor, d.x, d.y) || bounds(floor);
+      const space = { x0: room.x + 6, x1: room.x + room.w - 6, y0: room.y + 6, y1: room.y + room.h - 6 };
+      // a label never wider than its room: a smaller font first, then a shorter name
+      name.style.fontSize = ''; state.style.fontSize = '';
+      const fit = space.x1 - space.x0 - 22;
+      let used = Math.max(name.getComputedTextLength(), state.getComputedTextLength());
+      if (used > fit) {
+        const scale = Math.max(0.75, fit / used);
+        name.style.fontSize = `${14 * scale}px`; state.style.fontSize = `${12 * scale}px`;
+        for (const text of [name, state]) {
+          const full = text.textContent;
+          for (let n = full.length; text.getComputedTextLength() > fit && n > 3; n -= 1) text.textContent = `${full.slice(0, n - 1)}…`;
+        }
+        used = Math.max(name.getComputedTextLength(), state.getComputedTextLength());
+      }
+      const width = used + 22, height = state.textContent ? 42 : 28;
+      const candidates = [[0, 38], [38 + width / 2, -height / 2], [-38 - width / 2, -height / 2], [0, -38 - height],
+        [-width / 3, 38], [width / 3, 38], [-width / 2 + 30, 38], [width / 2 - 30, 38], [0, -38 - height - 20], [0, 58]];
       const boxOf = ([dx, top]) => ({ x0: d.x + dx - width / 2, x1: d.x + dx + width / 2, y0: d.y + top, y1: d.y + top + height });
       const cost = (c) => {
         const b = boxOf(c);
-        const outside = b.x0 < 0 || b.x1 > WIDTH || b.y0 < 0 || b.y1 > HEIGHT ? 1e6 : 0;
-        return outside + obstacles.reduce((sum, o) => sum + (o.owner === d.id ? 0 : overlap(b, o)), 0);
+        // out of the room is worst, on another label next, on a device or a room's name last
+        const out = Math.max(0, space.x0 - b.x0) + Math.max(0, b.x1 - space.x1) + Math.max(0, space.y0 - b.y0) + Math.max(0, b.y1 - space.y1);
+        return out * 1e4 + labels.reduce((sum, o) => sum + overlap(b, o) * 10, 0)
+          + obstacles.reduce((sum, o) => sum + (o.owner === d.id ? 0 : overlap(b, o) * (o.owner ? 4 : 1)), 0);
       };
       const best = candidates.reduce((pick, c) => (cost(c) < cost(pick) ? c : pick), candidates[0]);
-      const [dx, top] = best;
-      obstacles.push(boxOf(best));
+      // what still sticks out is moved back in, along x and y
+      let [dx, top] = best;
+      const b = boxOf(best);
+      dx += Math.max(0, space.x0 - b.x0) - Math.max(0, b.x1 - space.x1);
+      top += Math.max(0, space.y0 - b.y0) - Math.max(0, b.y1 - space.y1);
+      labels.push(boxOf([dx, top]));
       const bg = mark.querySelector('.label-bg');
       bg.setAttribute('x', dx - width / 2); bg.setAttribute('y', top); bg.setAttribute('width', width); bg.setAttribute('height', height);
       name.setAttribute('x', dx); name.setAttribute('y', top + 18);
@@ -114,10 +147,12 @@ const HMap = (() => {
           const k = here.filter((o, j) => j < i && (o.room || 'Home') === (d.room || 'Home')).length;
           return { id: `i_${d.id}`.slice(0, 40), device: d.id, x: clamp(snap(room.x + 70 + (k % 3) * 120), 30, WIDTH - 30), y: clamp(snap(room.y + 110 + Math.floor(k / 3) * 110), 30, HEIGHT - 60) };
         });
-        return { id: `f${f + 1}`, name: floorName, rooms, items };
+        // the outline holds the rooms with a margin (HOUSE-146)
+        const outline = { x: PAD, y: PAD, w: WIDTH - 2 * PAD, h: Math.min(HEIGHT - 2 * PAD, rows * h + 2 * PAD) };
+        return { id: `f${f + 1}`, name: floorName, outline, rooms, items };
       }),
     };
   }
 
-  return { WIDTH, HEIGHT, SNAP, GLYPHS, THINGS, esc, glyphOf, roomAt, snap, clamp, svg, settle, fromDevices };
+  return { WIDTH, HEIGHT, SNAP, PAD, GLYPHS, THINGS, esc, glyphOf, roomAt, bounds, snap, clamp, svg, settle, fromDevices };
 })();

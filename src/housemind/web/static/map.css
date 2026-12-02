@@ -41,6 +41,9 @@
 .room { cursor: pointer; outline: none; }
 .room .floor { fill: var(--floor); }
 .room .walls { fill: none; stroke: var(--wall); stroke-width: 7; stroke-linejoin: miter; }
+.outline-area { fill: color-mix(in srgb, var(--floor) 35%, transparent); stroke: var(--wall); stroke-width: 3; stroke-dasharray: 14 8; }  /* the floor, HOUSE-146 */
+.outline[data-kind] { cursor: pointer; }
+.outline.selected .outline-area { stroke: var(--accent); }
 .room:hover .floor { fill: var(--floor-hover); }
 .room.selected { cursor: move; touch-action: none; }
 .room.selected .walls { stroke: var(--accent); }
