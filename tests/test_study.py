@@ -19,7 +19,14 @@ from housemind.common.settings import Settings
 from housemind.common.store import open_store
 from housemind.connector.job import Connector
 from housemind.connector.schema import MIGRATIONS as CONNECTOR
-from housemind.connector.weather import ARCHIVE_URL, archive_rows, archive_url, coverage, hours_before_archive
+from housemind.connector.weather import (
+    ARCHIVE_URL,
+    archive_days_missing,
+    archive_rows,
+    archive_url,
+    coverage,
+    hours_before_archive,
+)
 from housemind.forecaster.data import Home, store_weather, weather_table
 from housemind.forecaster.job import Forecaster
 from housemind.forecaster.model import champion, promote, train
@@ -365,3 +372,15 @@ def test_the_user_is_told_how_much_of_the_history_has_weather(tmp_path):
     assert hours_before_archive("2018-01-01T00:00:00+00:00", "2018-01-01T23:00:00+00:00") == 24
     assert hours_before_archive("2020-12-31T22:00:00+00:00", "2021-01-05T00:00:00+00:00") == 2
     assert hours_before_archive("2022-01-01T00:00:00+00:00", "2022-02-01T00:00:00+00:00") == 0
+
+    # HOUSE-147: the readings of a sensor the home no longer has (an earlier home) neither count nor ask for weather
+    with db:
+        db.executemany(
+            "INSERT INTO intervals (sensor, resolution, start, role, kind, value, coverage)"
+            " VALUES ('sensor.old_power', '1h', ?, 'consumption', 'power', 1.0, 1)",
+            [((datetime(2024, 1, 1, tzinfo=UTC) + timedelta(hours=h)).isoformat(),) for h in range(30)],
+        )
+    assert coverage(db, now)["hours"] == 46  # every sensor
+    assert coverage(db, now, ["sensor.home_power"])["hours"] == 16  # the home's own
+    assert archive_days_missing(db, now, ["sensor.old_power"])[0].isoformat() == "2024-01-01"  # its own days only
+    assert archive_days_missing(db, now, ["sensor.not_there"]) == []  # no data of the home: no weather to ask

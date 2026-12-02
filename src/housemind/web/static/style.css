@@ -293,3 +293,11 @@ footer button { min-width: 96px; }
 .pairing pre { margin: 6px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
 .steps-list { margin: 6px 0 10px; padding-left: 22px; display: grid; gap: 4px; }
 .steps-list li.done { color: var(--ink-3); }
+/* the training on a PC at a glance (HOUSE-147) */
+.pc-card .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.state { padding: 3px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); color: var(--ink-2); }
+.state.off::before, .state.waiting::before, .state.busy::before, .state.ok::before { content: "● "; }
+.state.waiting { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
+.state.busy { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.state.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+#pc-gain { margin: 6px 0 10px; }

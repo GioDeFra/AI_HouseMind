@@ -211,4 +211,8 @@ MIGRATIONS = [
     """,
     # 1.0.0: which version of HouseMind applied each migration (HOUSE-125).
     HISTORY,
+    # When a paired PC took the data of a study due: the control page shows it at work (HOUSE-147).
+    """
+    ALTER TABLE studies ADD COLUMN started_at TEXT;
+    """,
 ]

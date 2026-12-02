@@ -10,10 +10,31 @@
 <body>
 <header class="top">
   <h1 class="brand"><span class="mark"></span>HouseMind <small>control</small></h1>
-  <nav class="pills"><a class="pill" href="./">Setup</a><a class="pill" href="dashboard.html">The home today</a><button id="refresh" type="button">Refresh</button><span id="user"></span></nav>
+  <nav class="pills"><a class="pill" href="./?setup">Setup</a><a class="pill" href="dashboard.html">The home today</a><button id="refresh" type="button">Refresh</button><span id="user"></span></nav>
 </header>
 <main>
   <p id="message" hidden></p>
+
+  <!-- first: the training on a PC, with its state (HOUSE-147) -->
+  <section class="card pc-card">
+    <div class="card-head"><h2>Training on a PC of the home</h2><span id="pc-state" class="state"></span></div>
+    <p class="hint">A PC of the home with Docker studies the forecasts of this home now and then, at night and at the
+      lowest priority, and sends back a model that is used only if it forecasts better. Without a PC HouseMind still
+      retrains every week on the home server, with fixed settings.</p>
+    <p id="pc-gain"></p>
+    <div id="studies"></div>
+  </section>
+
+  <!-- the rules and the contract, changed from here (HOUSE-147) -->
+  <section class="card">
+    <h2>Rules and contract</h2>
+    <div id="settings"></div>
+    <div class="actions">
+      <a class="pill" href="./?step=rules">Change the rules</a>
+      <a class="pill" href="./?step=home">Change the contract</a>
+      <a class="pill" href="./?setup">Change the whole setup</a>
+    </div>
+  </section>
 
   <section class="card">
     <h2>Services</h2>
@@ -39,14 +60,6 @@
     <h2>Forecasts</h2>
     <div id="weather"></div>
     <div id="forecasts"></div>
-  </section>
-
-  <section class="card">
-    <h2>Study on a PC of the home</h2>
-    <p class="hint">Optional. A PC of the home repeats now and then, at night and at the lowest priority, the study of
-      the forecasts on the data of this home, and sends back only the model, used if it beats the current one. Without
-      a PC HouseMind still retrains every week on the home server, with fixed settings.</p>
-    <div id="studies"></div>
   </section>
 
   <section class="card">

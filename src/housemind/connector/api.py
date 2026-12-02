@@ -23,7 +23,7 @@ from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
 from housemind.connector.series import consumption, production
 from housemind.connector.setup import SetupReads, home_assistant_view, presence_sources, state_history, users
-from housemind.connector.weather import ARCHIVE_SINCE, coverage, hours_before_archive
+from housemind.connector.weather import ARCHIVE_SINCE, coverage, home_sources, hours_before_archive
 
 UPLOAD_FOR_S = 24 * 3600
 TRAINING_WINDOW = timedelta(days=365)  # D-54
@@ -82,7 +82,7 @@ class ConnectorApi:
         """How much of the history has weather forecasts, and whether the live one is fresh (HOUSE-144)."""
         db = self.db()
         try:
-            return coverage(db, self.clock())
+            return coverage(db, self.clock(), home_sources(self.configured()))
         finally:
             db.close()
 

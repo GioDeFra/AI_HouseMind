@@ -15,6 +15,11 @@
 </header>
 <main>
   <nav id="steps" class="pills"></nav>
+  <!-- one step opened from the control page (HOUSE-147) -->
+  <div id="single" class="actions" hidden>
+    <a class="pill" href="admin.html">← Back to the control page</a>
+    <button id="single-save" type="button" class="primary" hidden>Save the contract</button>
+  </div>
   <p id="message" hidden></p>
 
   <section id="step-home" class="step" hidden>
@@ -147,11 +152,6 @@
       22 °C = 72 °F, 24 °C = 75 °F, 26 °C = 79 °F; a difference of 1 °C is 1.8 °F. Pages and messages show °F.</p>
     <div id="profiles" class="actions"></div>
     <div id="rule-list"></div>
-    <h3>What each rule costs</h3>
-    <p class="hint">HouseMind makes again one plan a day of the last two weeks without each rule: the difference in
-      the bill, over a month, is what keeping the rule costs (negative: what it saves).</p>
-    <button id="rule-costs-run" type="button">Estimate</button>
-    <div id="rule-costs"></div>
     <h3>Weight of comfort in the plan</h3>
     <p class="hint">How much saving the plan gives up to stay in the temperature and humidity bands and to keep hot
       water available. The bands stay those of the rules.</p>

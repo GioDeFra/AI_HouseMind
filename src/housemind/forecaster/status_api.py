@@ -118,8 +118,15 @@ class StatusApi:
                     "coverage": (report.get("coverage") or {}).get("calibrated"),
                 }
         pcs = [dict(r) for r in db.execute("SELECT name, created_at, last_seen_at FROM trainer_tokens ORDER BY name")]
+        studying = [
+            dict(r)
+            for r in db.execute(
+                "SELECT quantity, horizon, started_at FROM studies WHERE status = 'due' AND started_at IS NOT NULL"
+            )
+        ]
         return {
             "due": due(db),
+            "studying": studying,  # due and taken by a PC: it is at work (HOUSE-147)
             "waiting_for_pc": bool(waiting_for_pc(db, self.clock())),
             "pcs": pcs,
             "last": last,

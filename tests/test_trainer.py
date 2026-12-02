@@ -323,3 +323,19 @@ def test_prometheus_on_the_pc_reads_the_same_jobs_as_on_the_server():
         assert compose["services"][name]["profiles"] == ["monitoring"]
         assert all(port.startswith("127.0.0.1:") for port in compose["services"][name]["ports"])
     assert "ports" not in compose["services"]["trainer"]
+
+
+def test_the_control_page_sees_the_pc_at_work(db, api, tmp_path):
+    # HOUSE-147: a PC that takes the data of a study due is at work on it, until it sends the study back
+    from housemind.forecaster.studies import request
+
+    request(db, "consumption", "first study", NOW)
+    server = Server(api)
+    server.pair(new_code(db, NOW), "studio")
+    status = StatusApi(SimpleNamespace(database=lambda name: str(tmp_path / "forecaster.sqlite")), ["consumption"])
+    assert status.studies(db)["studying"] == []
+    server.data("consumption")
+    (at_work,) = status.studies(db)["studying"]
+    assert at_work["quantity"] == "consumption" and at_work["horizon"] == "24h" and at_work["started_at"]
+    server.data("consumption")  # asking again keeps the first time
+    assert status.studies(db)["studying"][0]["started_at"] == at_work["started_at"]

@@ -468,7 +468,10 @@ function show(data) {
   renderForecasts(data);
   renderMap(data);
   renderRules(data);
-  $('no-pc').hidden = !data.no_pc;  // a study has waited four weeks and no PC is paired
+  // a study has waited a week and no PC is paired; closed with its ×, it stays closed in this browser (HOUSE-147)
+  let closed = false;
+  try { closed = localStorage.getItem('housemind-no-pc-closed') === '1'; } catch (e) { /* storage blocked: shown */ }
+  $('no-pc').hidden = !data.no_pc || closed;
 }
 
 async function load() {
@@ -521,3 +524,7 @@ load();
 setInterval(load, 5 * 60 * 1000);
 setInterval(() => renderScene(current), 60 * 1000);
 new ResizeObserver(() => { if (current.plan) { renderToday(current); renderPlan(current); renderForecasts(current); } }).observe($('today'));
+$('no-pc-close').addEventListener('click', () => {
+  $('no-pc').hidden = true;
+  try { localStorage.setItem('housemind-no-pc-closed', '1'); } catch (e) { /* storage blocked: closed until the page reloads */ }
+});

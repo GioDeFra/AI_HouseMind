@@ -2,7 +2,7 @@
 
 import io
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import EXAMPLE
@@ -225,3 +225,37 @@ def test_before_the_setup_there_is_nothing_to_import(tmp_path):
         assert refused.value.status == 409
     finally:
         server.shutdown()
+
+
+def test_a_long_rebuild_goes_on_two_weeks_at_a_time(tmp_path):
+    # HOUSE-147: a year imported from a CSV file is rebuilt in parts, so the pages are not kept waiting
+    from housemind.connector.job import REBUILD_PART
+
+    db = open_store(tmp_path / "connector.sqlite", CONNECTOR)
+    start = NOW - timedelta(days=60)
+    with db:
+        db.execute(
+            "INSERT INTO rebuilds (start, end, reason, requested_at) VALUES (?, ?, 'import 1', ?)",
+            (start.isoformat(), (NOW - timedelta(days=1)).isoformat(), NOW.isoformat()),
+        )
+
+    class FakeService:
+        name = "connector"
+        config = load_config(EXAMPLE)
+
+        def __init__(self):
+            self.db = db
+            self.bus = self
+
+        def publish(self, topic, event, retain=False):
+            pass
+
+    service, connector = FakeService(), Connector(Settings.from_env({}), clock=lambda: NOW)
+    connector.rebuilds(service, NOW, budget_s=0)  # one part a run when the time is up
+    (left,) = db.execute("SELECT start FROM rebuilds").fetchall()
+    assert datetime.fromisoformat(left[0]) > start + REBUILD_PART - timedelta(minutes=1)  # it goes on from there
+    runs = 1
+    while db.execute("SELECT COUNT(*) FROM rebuilds").fetchone()[0]:
+        connector.rebuilds(service, NOW, budget_s=0)
+        runs += 1
+    assert runs == 5  # 59 days in parts of 14

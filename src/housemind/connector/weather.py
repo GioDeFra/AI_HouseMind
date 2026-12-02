@@ -80,12 +80,28 @@ def live_issued(db):
     return datetime.fromisoformat(row[0]) if row[0] else None
 
 
-def coverage(db, now):
+def home_sources(config):
+    """The sensors of the home as it is now: the readings of sensors it no longer has stay stored, but do not count."""
+    return sorted({sensor.source for _, sensor in config.sensors.all()}) if config is not None else None
+
+
+def of_home(sources):
+    """SQL condition and parameters keeping the intervals of ``sources`` only; every sensor without them."""
+    if sources is None:
+        return "", []
+    return f" AND sensor IN ({', '.join('?' * len(sources))})", list(sources)
+
+
+def coverage(db, now, sources=None):
     """How much of the history has weather forecasts, and how fresh the live one is (HOUSE-144).
 
     The models learn hours without weather too, from the calendar alone, but worse: the user is told so.
     """
-    hours = {r[0] for r in db.execute("SELECT DISTINCT start FROM intervals WHERE resolution = '1h'")}
+    where, params = of_home(sources)
+    hours = {
+        r[0]
+        for r in db.execute(f"SELECT DISTINCT start FROM intervals WHERE resolution = '1h'{where}", params)  # noqa: S608
+    }
     forecast = {r[0] for r in db.execute("SELECT DISTINCT valid_at FROM weather")}
     since = ARCHIVE_SINCE.isoformat(timespec="seconds")
     newest = live_issued(db)
@@ -94,7 +110,7 @@ def coverage(db, now):
         "with_weather": len(hours & forecast),
         "before_archive": sum(1 for h in hours if h < since),
         "archive_since": ARCHIVE_SINCE.date().isoformat(),
-        "archive_days_pending": len(archive_days_missing(db, now)),
+        "archive_days_pending": len(archive_days_missing(db, now, sources)),
         "newest_issued": newest.isoformat(timespec="seconds") if newest else None,
         "stale": newest is not None and now - newest > STALE_AFTER,
     }
@@ -160,9 +176,12 @@ def store_archive(db, rows, days, fetched_at):
     return len(rows)
 
 
-def archive_days_missing(db, now):
-    """Days of history with data but no live forecast and not yet asked to the archive, oldest first."""
-    first_data = db.execute("SELECT MIN(start) FROM intervals WHERE resolution = '1h'").fetchone()[0]
+def archive_days_missing(db, now, sources=None):
+    """Days of history with data but no live forecast and not yet asked to the archive, oldest first; with
+    ``sources``, the data of those sensors only (a sensor the home no longer has asks for nothing, HOUSE-147)."""
+    where, params = of_home(sources)
+    query = f"SELECT MIN(start) FROM intervals WHERE resolution = '1h'{where}"  # noqa: S608 - placeholders only
+    first_data = db.execute(query, params).fetchone()[0]
     if first_data is None:
         return []
     first_live = db.execute("SELECT MIN(issued_at) FROM weather WHERE archive = 0").fetchone()[0]

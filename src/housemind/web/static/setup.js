@@ -350,6 +350,14 @@ async function start() {
       document.querySelector('footer').hidden = true;
       return;
     }
+    // once the home is saved the administrator's page is the control page; the setup opens from there, whole or
+    // one step at a time (HOUSE-147)
+    const params = new URLSearchParams(location.search);
+    HM.only = params.get('step');
+    if (!params.has('setup') && !HM.only && (await HM.api('GET', 'api/setup/saved')).saved) {
+      location.replace('admin.html');
+      return;
+    }
     const view = await HM.api('GET', 'api/setup');
     HM.ha = view.ha;
     HM.kinds = view.kinds;
@@ -369,7 +377,7 @@ async function start() {
     for (const device of view.proposed || []) {
       if (!HM.state.devices.some((d) => d.kind === device.kind)) HM.state.devices.push(device);
     }
-    HM.current = 0;
+    HM.current = Math.max(0, HM.steps.findIndex((s) => s.id === HM.only));
     showStep();
   } catch (e) {
     HM.message(e.message, 'error');
@@ -377,6 +385,12 @@ async function start() {
 }
 
 function showStep() {
+  // one step opened from the control page: no other steps, a way back, and a save for the contract (HOUSE-147)
+  const single = Boolean(HM.only);
+  $('steps').hidden = single;
+  document.querySelector('footer').hidden = single;
+  $('single').hidden = !single;
+  $('single-save').hidden = HM.only !== 'home';
   const nav = $('steps');
   nav.replaceChildren(...HM.steps.map((s, i) => HM.el('button', {
     type: 'button', class: i === HM.current ? 'active' : '', onclick: () => go(i),
@@ -405,4 +419,8 @@ $('sensor-filter').addEventListener('change', showSensorList);
 $('back').addEventListener('click', () => go(HM.current - 1));
 $('next').addEventListener('click', () => go(HM.current + 1));
 $('save').addEventListener('click', save);
+$('single-save').addEventListener('click', async () => {
+  readHome();  // the contract is part of the home file: saving it restarts the services, as the whole setup does
+  await save();
+});
 window.addEventListener('DOMContentLoaded', start);
