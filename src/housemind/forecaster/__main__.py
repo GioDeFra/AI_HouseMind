@@ -35,6 +35,7 @@ def main():
             service.config,
             model_dir=str(service.settings.data_dir / "models"),
             report_dir=service.settings.data_dir / REPORTS,
+            metrics_urls=service.settings.metrics_urls,
         )
     service.on(TRAINING_DECISION, TrainingDecision, forecaster.on_decision)
     status = StatusApi(service.settings, forecaster.quantities(service.config))

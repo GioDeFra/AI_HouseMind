@@ -1,7 +1,9 @@
 """Training on a PC of the home (D-54): pairing, the trainer API, and hyperparameters used only if better."""
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -24,6 +26,7 @@ from housemind.forecaster.model import ROUNDS, SEARCH_SPACE, clean_params, train
 from housemind.forecaster.pairing import MAX_ATTEMPTS, digest, new_code, pair
 from housemind.forecaster.schema import MIGRATIONS
 from housemind.forecaster.trainer_api import serve
+from housemind.trainer import relay
 from housemind.trainer.__main__ import Server, daemon, next_night, run_due
 
 TZ = ZoneInfo("Europe/Rome")
@@ -258,3 +261,65 @@ def test_the_control_page_pairs_a_pc_and_opens_the_drift_report_in_a_sandbox(db,
     shown = web.drift_report(asked)
     # made on a PC: its scripts run apart from the pages, never as the administrator who opens it
     assert shown.headers == {"Content-Security-Policy": "sandbox allow-scripts"}
+
+
+class Metrics(BaseHTTPRequestHandler):
+    """A service exposing its metrics, as prometheus_client does."""
+
+    def do_GET(self):  # noqa: N802
+        data = b'housemind_up{service="planner"} 1.0\n'
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; version=0.0.4")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.mark.requirement("RNF-01")
+def test_the_metrics_reach_the_pc_only_through_the_token(db, tmp_path):
+    # HOUSE-142: the forecaster passes on the metrics of each service; the trainer relays them to Prometheus
+    planner = ThreadingHTTPServer(("127.0.0.1", 0), Metrics)
+    threading.Thread(target=planner.serve_forever, daemon=True).start()
+    urls = {"planner": f"http://127.0.0.1:{planner.server_port}/metrics", "web": "http://127.0.0.1:9/metrics"}
+    api = serve(
+        0, tmp_path / "forecaster.sqlite", "Europe/Rome", clock=lambda: NOW, host="127.0.0.1", metrics_urls=urls
+    )
+    url = f"http://127.0.0.1:{api.server_address[1]}"
+    try:
+        with pytest.raises(HTTPError) as refused:
+            urlopen(f"{url}/metrics/planner", timeout=10)
+        assert refused.value.code == 401
+        server = Server(url)
+        server.pair(new_code(db, NOW), "studio")
+        text, kind = server.metrics("planner")
+        assert b'housemind_up{service="planner"} 1.0' in text and kind.startswith("text/plain")
+        relayed = relay.serve(0, server, host="127.0.0.1")
+        here = f"http://127.0.0.1:{relayed.server_port}"
+        with urlopen(f"{here}/metrics/planner", timeout=10) as answer:  # Prometheus asks the relay, no token
+            assert b"housemind_up" in answer.read()
+        for path, code in (("/metrics/web", 502), ("/metrics/mosquitto", 404), ("/token", 404)):
+            with pytest.raises(HTTPError) as failed:
+                urlopen(f"{here}{path}", timeout=10)
+            assert failed.value.code == code, path  # a service down shows as down in Prometheus
+        relayed.shutdown()
+    finally:
+        api.shutdown()
+        planner.shutdown()
+
+
+def test_prometheus_on_the_pc_reads_the_same_jobs_as_on_the_server():
+    # the alerts and the dashboard select by job: on the PC the jobs keep the names of the services
+    on_server = yaml.safe_load((ROOT / "deploy/monitoring/prometheus.yml").read_text())
+    on_pc = yaml.safe_load((ROOT / "deploy/monitoring/prometheus-pc.yml").read_text())
+    names = [job["job_name"] for job in on_pc["scrape_configs"]]
+    assert names == [job["job_name"] for job in on_server["scrape_configs"]]
+    assert all(job["metrics_path"] == f"/metrics/{job['job_name']}" for job in on_pc["scrape_configs"])
+    compose = yaml.safe_load((ROOT / "deploy/trainer.compose.yaml").read_text())
+    assert compose["services"]["trainer"]["environment"]["HOUSEMIND_METRICS_PORT"] == "9100"
+    for name in ("prometheus", "grafana"):  # optional, and only on the PC itself
+        assert compose["services"][name]["profiles"] == ["monitoring"]
+        assert all(port.startswith("127.0.0.1:") for port in compose["services"][name]["ports"])
+    assert "ports" not in compose["services"]["trainer"]

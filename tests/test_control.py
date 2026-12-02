@@ -1,10 +1,13 @@
 """Control page for the administrator (HOUSE-89, D-36, D-38, D-40, D-51)."""
 
 import json
+import shutil
+import subprocess
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from conftest import EXAMPLE
 from test_rules import RetainBus
 from test_setup import FakeConnector, ask, web_settings
@@ -345,3 +348,40 @@ def test_the_page_guides_the_pairing_of_a_pc_and_the_dashboard_suggests_one(tmp_
     recent = {"pcs": [], "due": [{"quantity": "consumption", "requested_at": NOW.isoformat()}]}
     web.clients["forecaster"] = Forecaster(recent)
     assert not web.no_pc_for_long()
+
+
+def test_the_pc_gets_one_file_and_one_command(tmp_path):
+    # HOUSE-142: the control page writes the compose file of the PC, with or without the history of the home
+    web = Web(web_settings(tmp_path), clients={})
+    body = {"server": "http://192.168.1.20:8765", "code": "123456", "zone": "Europe/Rome"}
+    plain = yaml.safe_load(web.pc_file(SimpleNamespace(body=body))["yaml"])
+    assert list(plain["services"]) == ["trainer"] and "configs" not in plain
+    trainer = plain["services"]["trainer"]
+    assert trainer["image"] == f"ghcr.io/giodefra/housemind-trainer:{__version__}" and "build" not in trainer
+    assert trainer["environment"]["HOUSEMIND_CODE"] == "123456" and trainer["environment"]["TZ"] == "Europe/Rome"
+    assert "HOUSEMIND_METRICS_PORT" not in trainer["environment"] and trainer["read_only"] is True
+    text = web.pc_file(SimpleNamespace(body={**body, "history": True}))["yaml"]
+    found = yaml.safe_load(text)
+    assert list(found["services"]) == ["trainer", "prometheus", "grafana"]
+    assert all(not v.startswith("./") for s in found["services"].values() for v in s.get("volumes", []))
+    assert all(
+        p.startswith("127.0.0.1:") for name in ("prometheus", "grafana") for p in found["services"][name]["ports"]
+    )
+    # the settings are inside the file, and the $ of the alerts survive compose's variables
+    assert "/metrics/forecaster" in found["configs"]["prometheus-pc_yml"]["content"]
+    assert "$$labels.job" in found["configs"]["alerts_yml"]["content"] and "${" not in text.replace("$${", "")
+    for wrong in ({"server": "http://x:8765; rm -rf /"}, {"code": "12"}, {"zone": "Europe/Rome\nevil: 1"}):
+        with pytest.raises(ApiError) as refused:
+            web.pc_file(SimpleNamespace(body={**body, **wrong}))
+        assert refused.value.status == 400
+
+
+@pytest.mark.skipif(not shutil.which("docker"), reason="docker compose checks the file")
+def test_docker_compose_accepts_the_file_of_the_pc(tmp_path):
+    web = Web(web_settings(tmp_path), clients={})
+    body = {"server": "http://192.168.1.20:8765", "code": "123456", "zone": "Europe/Rome", "history": True}
+    path = tmp_path / "housemind-pc.yaml"
+    path.write_text(web.pc_file(SimpleNamespace(body=body))["yaml"])
+    command = [shutil.which("docker"), "compose", "-f", str(path), "config", "-q"]
+    checked = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 - our own file
+    assert checked.returncode == 0, checked.stderr

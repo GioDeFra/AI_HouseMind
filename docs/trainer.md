@@ -29,17 +29,25 @@ page says that no PC is studying.
 - With the Home Assistant add-on: the option **trainer** on (Settings → Add-ons → HouseMind → Configuration),
   a number for port 8765 under **Network** (8765 itself is fine), then a restart of the add-on.
 - A **pairing code**: on the control page of HouseMind, under "Study on a PC of the home", **Pair a PC** shows six
-  digits, valid ten minutes and once, with the command to run on the PC already filled in. In development the
+  digits, valid ten minutes and once, with the file for the PC already filled in. In development the
   code is also printed by `docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing`.
-- A copy of this repository on the PC (`git clone`, or the ZIP from GitHub).
+- Only for sections 3 to 8: a copy of this repository on the PC (`git clone`, or the ZIP from GitHub).
 
-## 2. The quick way: one command
+## 2. The quick way: one file, one command
 
 With the setup saved and the option **trainer** on, the control page of HouseMind guides the pairing: **Pair a PC**
-gives the code and the whole `docker run` command, already filled in with the address of Home Assistant, the code
-and the image of the trainer published with each release (`ghcr.io/giodefra/housemind-trainer:<version>`, for x86
-and ARM PCs). Paste it in a terminal of the PC with Docker (Docker Desktop on Windows and macOS); nothing else is
-needed, not even this repository. `docker logs -f housemind-trainer` shows what it does.
+gives the code and **Download the file for the PC**, `housemind-pc.yaml`, already filled in with the address of Home
+Assistant, the code and the image of the trainer published with each release
+(`ghcr.io/giodefra/housemind-trainer:<version>`, for x86 and ARM PCs). Ticking **Also keep the history of the home**
+adds Prometheus and Grafana to the same file (section 8). On the PC with Docker (Docker Desktop on Windows and
+macOS), in the folder of the file:
+
+```bash
+docker compose -f housemind-pc.yaml up -d
+```
+
+Nothing else is needed, not even this repository. `docker logs -f housemind-trainer` shows what it does; with the
+history, Grafana is on http://127.0.0.1:3000.
 
 The sections below build the same trainer from the repository instead, for development or to change its settings.
 
@@ -110,7 +118,32 @@ To stop it: `docker compose -f deploy/trainer.compose.yaml down`. To remove the 
 of a study in progress as well: `docker compose -f deploy/trainer.compose.yaml down --volumes`. Pairing again
 needs a new code.
 
-## 8. Without Docker
+## 8. History of the home server: Prometheus and Grafana on the PC
+
+The decisions stay on the home server, which is always on: the fallback rule, the retraining after drift, the
+notifications. The PC can keep the history of it, to look at later: the drift of each input week after week, the
+trainings, the plans, the failed commands. The simplest way is the file of the control page with **Also keep the
+history of the home** ticked (section 2). With the repository on the PC instead:
+
+```bash
+HOUSEMIND_SERVER=http://192.168.1.20:8765 docker compose -f deploy/trainer.compose.yaml --profile monitoring up -d --build
+```
+
+Grafana opens on http://127.0.0.1:3000 with the *HouseMind* dashboard, read only and reached from this PC
+only; Prometheus is on http://127.0.0.1:9090, with the alerts of `deploy/monitoring/alerts.yml` (for example
+`DataDrift`). The add-on needs its option `trainer` on and the PC paired, as for the studies: no other port opens.
+
+How it travels: each service of the add-on exposes its metrics on 127.0.0.1 only, inside the container; the
+trainer API passes them on (`/metrics/<service>`) only with the token of the pairing; the trainer on the PC relays
+them to Prometheus on the internal network of compose, so Prometheus never holds the token. The data stay in the
+home: only counts, durations, errors and scores, no reading of the home.
+
+Prometheus reads only while the PC is on: when it is off the graphs have gaps. The counters (trainings, plans,
+commands) are totals, so when the PC is back they still say how many happened meanwhile; only the shape of the
+values in between is lost. For the reason of a drift, the Evidently report of the last study is on the control
+page.
+
+## 9. Without Docker
 
 For development, on a machine with the conda environment of the repository:
 

@@ -3,6 +3,8 @@
 #     docker compose -f deploy/trainer.compose.yaml up -d --build
 #   docker compose -f deploy/trainer.compose.yaml logs -f trainer
 # The code is needed only the first time: the token it gives is kept in the "trainer" volume.
+# With --profile monitoring, Prometheus and Grafana run here too and keep the history of the home server
+# (HOUSE-142): Grafana on http://127.0.0.1:3000, read only. The add-on needs its option "trainer" on.
 services:
   trainer:
     build:
@@ -15,6 +17,8 @@ services:
       HOUSEMIND_TRAINER_AT: ${HOUSEMIND_TRAINER_AT:-01:30}  # the nightly check, in the PC's time zone
       HOUSEMIND_TRAINER_HOURS: ${HOUSEMIND_TRAINER_HOURS:-5}  # most hours of work in one night
       TZ: ${TZ:-Europe/Rome}
+      # the metrics of the home server, for Prometheus below; on the internal network only, never published
+      HOUSEMIND_METRICS_PORT: "9100"
     volumes:
       - trainer:/state
     # starts again with the PC and after a crash, but not if the user stopped it
@@ -30,5 +34,43 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./monitoring/prometheus-pc.yml:/etc/prometheus/prometheus.yml:ro,Z
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro,Z
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - trainer
+    restart: unless-stopped
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:11.4.0
+    environment:
+      # only this PC reaches it: read without an account, nothing to change
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/files/housemind.json
+    volumes:
+      - ./monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/housemind.yml:ro,Z
+      - ./monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/housemind.yml:ro,Z
+      - ./monitoring/grafana/housemind.json:/etc/grafana/provisioning/dashboards/files/housemind.json:ro,Z
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
 volumes:
   trainer:
+  prometheus:
+  grafana:

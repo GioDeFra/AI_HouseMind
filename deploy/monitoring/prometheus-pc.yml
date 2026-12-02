@@ -1,0 +1,27 @@
+# Prometheus on a paired PC of the home (HOUSE-142, deploy/trainer.compose.yaml, profile monitoring).
+# It reads the five services of the home server through the trainer, which relays them with the token of the
+# pairing. The job names are those of prometheus.yml, so alerts.yml and the Grafana dashboard work unchanged.
+# With the PC off nothing is read: the history has gaps, the counters keep the totals.
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: connector
+    metrics_path: /metrics/connector
+    static_configs: [{targets: ["trainer:9100"]}]
+  - job_name: forecaster
+    metrics_path: /metrics/forecaster
+    static_configs: [{targets: ["trainer:9100"]}]
+  - job_name: planner
+    metrics_path: /metrics/planner
+    static_configs: [{targets: ["trainer:9100"]}]
+  - job_name: assistant
+    metrics_path: /metrics/assistant
+    static_configs: [{targets: ["trainer:9100"]}]
+  - job_name: web
+    metrics_path: /metrics/web
+    static_configs: [{targets: ["trainer:9100"]}]

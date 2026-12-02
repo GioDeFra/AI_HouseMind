@@ -5,6 +5,10 @@
     GET  /data?quantity=q&horizon=h                                -> observations and weather forecasts
     POST /study             {"id", "model", "report", "reference", "settings", "drift_html"}
     POST /hyperparameters   {"quantity", "params", "pinball", "trials"}
+    GET  /metrics/<service>                                        -> the Prometheus metrics of that service
+
+The metrics (HOUSE-142) are read from each service on 127.0.0.1 and passed on as they are, so Prometheus and
+Grafana run on the PC with the history of the home, while the decisions stay on the server.
 
 The data never leave the home's machines: the PC is in the same home, or the user's own machine reached
 through Tailscale (D-54). What comes back is checked: a model must read exactly the inputs this home has, and
@@ -20,7 +24,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
+from urllib.request import urlopen
 
 from housemind.common import metrics
 from housemind.common.times import utc_text
@@ -36,6 +42,7 @@ HORIZONS = {"24h", "2h"}
 MAX_BODY = 64 * 1024
 MAX_STUDY_BODY = 64 * 1024 * 1024  # a model of a few hundred trees per group of leads
 MAX_REPORT = 24 * 1024 * 1024  # an Evidently report carries its own scripts
+METRICS_TIMEOUT_S = 5
 
 
 def report_path(report_dir, quantity, horizon):
@@ -55,7 +62,7 @@ def series(db, quantity, horizon):
     return [[r["start"], r["kw"]] for r in db.execute(query, (quantity,))]
 
 
-def handler_for(db_path, home, clock, model_dir=None, report_dir=None):
+def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_urls=None, opener=urlopen):
     class Handler(BaseHTTPRequestHandler):
         server_version = "HouseMind"
         sys_version = ""
@@ -147,14 +154,33 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None):
             log.info("hyperparameters for %s received from a home PC (%d trials)", quantity, trials)
             return self.reply(202, {"accepted": True})
 
+        def metrics(self, service):
+            """The metrics of one service, as it exposes them; 502 when it does not answer, so Prometheus sees it down."""
+            if service not in (metrics_urls or {}):
+                return self.reply(404)
+            try:
+                with opener(metrics_urls[service], timeout=METRICS_TIMEOUT_S) as answer:
+                    data, kind = answer.read(), answer.headers.get("Content-Type", "text/plain")
+            except (URLError, OSError):
+                return self.reply(502, {"error": f"{service} does not answer"})
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            metrics.TRAINER_REQUESTS.labels(f"/metrics/{service}", "200").inc()
+
         def do_GET(self):  # noqa: N802 - name required by BaseHTTPRequestHandler
             db = connect(db_path)
             try:
                 url = urlparse(self.path)
-                if url.path not in ("/data", "/study"):
+                service = url.path.removeprefix("/metrics/") if url.path.startswith("/metrics/") else None
+                if url.path not in ("/data", "/study") and service is None:
                     return self.reply(404)
                 if not self.token_ok(db):
                     return self.reply(401, {"error": "not paired"})
+                if service is not None:
+                    return self.metrics(service)
                 if url.path == "/study":
                     return self.reply(200, {"due": due(db)})
                 query = parse_qs(url.query)
@@ -205,13 +231,22 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None):
     return Handler
 
 
-def serve(port, db_path, home, clock=lambda: datetime.now(UTC), host="0.0.0.0", model_dir=None, report_dir=None):  # noqa: S104 - home network
+def serve(  # noqa: PLR0913 - the parts of the forecaster the API reads
+    port,
+    db_path,
+    home,
+    clock=lambda: datetime.now(UTC),
+    host="0.0.0.0",  # noqa: S104 - home network
+    model_dir=None,
+    report_dir=None,
+    metrics_urls=None,
+):
     """Start the API in a background thread; return the server (port 0 picks a free one, for tests).
 
     ``home`` is the home configuration (or a bare time zone): the study needs its clock, place and holidays.
     """
     model_dir = model_dir or str(db_path) + "-models"
-    handler = handler_for(str(db_path), Home.of(home), clock, model_dir, report_dir)
+    handler = handler_for(str(db_path), Home.of(home), clock, model_dir, report_dir, metrics_urls)
     server = ThreadingHTTPServer((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

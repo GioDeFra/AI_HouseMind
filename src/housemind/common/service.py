@@ -131,7 +131,7 @@ class Service:
         """Run ``job(service)`` every ``every_s`` seconds until SIGTERM or SIGINT."""
         signal.signal(signal.SIGTERM, lambda *_: self.stopping.set())
         signal.signal(signal.SIGINT, lambda *_: self.stopping.set())
-        metrics.serve(self.settings.metrics_port)
+        metrics.serve(self.settings.metrics_port, self.settings.api_host)
         metrics.UP.labels(self.name).set(1)
         self.bus.start()
         self.health("starting")

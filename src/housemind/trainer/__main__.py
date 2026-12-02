@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from housemind.trainer import relay
 from housemind.trainer.study import TRIALS, run_study
 
 log = logging.getLogger("housemind.trainer")
@@ -44,6 +45,15 @@ class Server:
         request = Request(f"{self.url}{path}", data=data, headers=headers, method=method)  # noqa: S310 - checked above
         with self.opener(request, timeout=timeout) as response:
             return json.loads(response.read() or b"{}")
+
+    def metrics(self, service):
+        """(text, content type) of the Prometheus metrics of one service of the server (HOUSE-142)."""
+        if not self.url.startswith(("http://", "https://")):
+            raise ValueError("the server address must start with http:// or https://")
+        headers = {"Authorization": f"Bearer {self.token}"}
+        request = Request(f"{self.url}/metrics/{service}", headers=headers)  # noqa: S310 - checked above
+        with self.opener(request, timeout=10) as response:
+            return response.read(), response.headers.get("Content-Type", "text/plain")
 
     def pair(self, code, name):
         self.token = self.call("POST", "/pair", {"code": code, "name": name})["token"]
@@ -186,6 +196,12 @@ def main(argv=None):
         default=float(os.environ.get("HOUSEMIND_TRAINER_HOURS", 5)),
         help="most hours of work in one night",
     )
+    parser.add_argument(
+        "--metrics-port",
+        type=int,
+        default=int(os.environ.get("HOUSEMIND_METRICS_PORT", 0)),
+        help="relay the metrics of the home server to Prometheus on this port (0: off)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level="INFO", format="%(asctime)s %(message)s")
     if not args.server:
@@ -202,6 +218,8 @@ def main(argv=None):
         sys.exit("not paired yet: run again with --code and the code shown by HouseMind")
     if args.daemon:
         background()
+        if args.metrics_port:
+            relay.serve(args.metrics_port, server)
         daemon(server, STATE, args)
         return
     sent = run_due(server, STATE, args.minutes, args.trials)
