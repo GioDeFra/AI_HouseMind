@@ -301,10 +301,10 @@ def test_the_key_saved_from_the_setup_never_reaches_the_logs(tmp_path, fake, db,
     redact = Redact([])
     caplog.handler.addFilter(redact)
     llm = Llm(tmp_path, env={}, clock=lambda: NOW, redact=redact)
-    save_settings(tmp_path, {"base_url": fake.url, "model": "m", "key": "sk-saved-in-the-setup-123"}, env={})
+    save_settings(tmp_path, {"base_url": fake.url, "model": "m", "key": "saved-in-the-setup-123"}, env={})
     llm.chat(db, [{"role": "user", "content": "hi"}])
-    logging.getLogger("housemind.test").warning("provider said: invalid key sk-saved-in-the-setup-123")
-    assert "sk-saved-in-the-setup-123" not in caplog.text and "***" in caplog.text
+    logging.getLogger("housemind.test").warning("provider said: invalid key saved-in-the-setup-123")
+    assert "saved-in-the-setup-123" not in caplog.text and "***" in caplog.text
 
 
 def test_a_model_of_the_home_needs_no_key(tmp_path, fake, db):
