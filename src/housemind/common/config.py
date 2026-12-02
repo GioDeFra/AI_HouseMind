@@ -264,11 +264,43 @@ class MapItem(Model):
         return self
 
 
+class Outline(Model):
+    """The outline of a floor (HOUSE-146): its rooms stay inside it."""
+
+    x: int = Field(ge=0, le=MAP_WIDTH - 80)
+    y: int = Field(ge=0, le=MAP_HEIGHT - 80)
+    w: int = Field(ge=80, le=MAP_WIDTH)
+    h: int = Field(ge=80, le=MAP_HEIGHT)
+
+    @model_validator(mode="after")
+    def inside(self):
+        if self.x + self.w > MAP_WIDTH or self.y + self.h > MAP_HEIGHT:
+            raise ValueError("the outline of a floor goes beyond the map")
+        return self
+
+    def holds(self, room):
+        return (
+            self.x <= room.x
+            and self.y <= room.y
+            and room.x + room.w <= self.x + self.w
+            and room.y + room.h <= self.y + self.h
+        )
+
+
 class MapFloor(Model):
     id: str = Field(pattern=MAP_ID)
     name: str = Field(min_length=1, max_length=40, pattern=PLACE)
+    # None: the whole map, as in the maps drawn before HOUSE-146
+    outline: Outline | None = None
     rooms: list[MapRoom] = Field(default=[], max_length=40)
     items: list[MapItem] = Field(default=[], max_length=80)
+
+    @model_validator(mode="after")
+    def rooms_inside(self):
+        outside = [r.name for r in self.rooms if self.outline is not None and not self.outline.holds(r)]
+        if outside:
+            raise ValueError(f"room {', '.join(outside)} goes beyond the floor {self.name}")
+        return self
 
     def room_at(self, x, y):
         """The room under a point; where rooms overlap, the one drawn last, which the map shows on top."""

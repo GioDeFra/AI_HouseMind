@@ -72,7 +72,8 @@ function drawDetail() {
   } else {
     box.replaceChildren(HM.el('div', { class: 'detail-head' }, HM.el('span', { class: 'detail-icon room-icon', 'aria-hidden': 'true' }), HM.el('div', {}, HM.el('h3', {}, floor.name), HM.el('span', { class: 'tag' }, 'Floor or area'))),
       field('Name', floor.name, (v) => { floor.name = v; box.querySelector('h3').textContent = v; drawTabsOnly(); }),
-      HM.el('p', { class: 'hint' }, `${floor.rooms.length} rooms, ${floor.items.length} devices. Tap a room or a device to change it; drag them to move them.`),
+      HM.el('p', { class: 'hint' }, `${floor.rooms.length} rooms, ${floor.items.length} devices. Tap a room or a device to change it; drag them to move them. `
+        + 'The thick line is the outline of the floor: tap it and resize it from its bottom right corner; rooms stay inside it.'),
       remove('Remove this floor', () => { HM.state.map.floors.splice(mapEdit.floor, 1); mapEdit.floor = Math.max(0, mapEdit.floor - 1); }, HM.state.map.floors.length < 2));
   }
 }
@@ -113,6 +114,14 @@ function setUpMap() {
     const { kind, id } = target.dataset;
     if (kind === 'plan') { mapSelect(null); return; }
     const floor = mapFloor();
+    if (kind === 'outline' || kind === 'outline-resize') {  // the outline of the floor (HOUSE-146)
+      floor.outline = floor.outline || HMap.bounds(floor);
+      if (kind === 'outline-resize') {
+        mapEdit.drag = { kind, id, start: mapPointIn(event), w: floor.outline.w, h: floor.outline.h, moved: false };
+        event.preventDefault();
+      } else mapSelect('outline');
+      return;
+    }
     const owner = kind === 'item' ? floor.items.find((i) => i.id === id) : floor.rooms.find((r) => r.id === id);
     // a room moves only once selected, so a finger can still scroll the page across it
     if (kind === 'item' || kind === 'resize' || mapEdit.selected === id) {
@@ -127,20 +136,30 @@ function setUpMap() {
     const at = mapPointIn(event), dx = at.x - drag.start.x, dy = at.y - drag.start.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
     const floor = mapFloor(), { snap, clamp, WIDTH, HEIGHT } = HMap;
+    const o = HMap.bounds(floor);
+    if (drag.kind === 'outline-resize') {
+      // never smaller than its rooms, never beyond the plan
+      const right = Math.max(o.x + 80, ...floor.rooms.map((r) => r.x + r.w)), bottom = Math.max(o.y + 80, ...floor.rooms.map((r) => r.y + r.h));
+      floor.outline.w = clamp(snap(drag.w + dx), right - o.x, WIDTH - o.x);
+      floor.outline.h = clamp(snap(drag.h + dy), bottom - o.y, HEIGHT - o.y);
+      drawMapOnly();
+      return;
+    }
     if (drag.kind === 'item') {
       const item = floor.items.find((i) => i.id === drag.id);
-      item.x = clamp(snap(drag.x + dx), 30, WIDTH - 30);
-      item.y = clamp(snap(drag.y + dy), 30, HEIGHT - 60);
+      item.x = clamp(snap(drag.x + dx), o.x + 30, o.x + o.w - 30);
+      item.y = clamp(snap(drag.y + dy), o.y + 30, o.y + o.h - 60);
       area.querySelector(`[data-item="${CSS.escape(item.id)}"]`).setAttribute('transform', `translate(${item.x} ${item.y})`);
       return;
     }
     const room = floor.rooms.find((r) => r.id === drag.id);
+    // a room stays inside the outline of its floor (HOUSE-146)
     if (drag.kind === 'room') {
-      room.x = clamp(snap(drag.x + dx), 0, WIDTH - room.w);
-      room.y = clamp(snap(drag.y + dy), 0, HEIGHT - room.h);
+      room.x = clamp(snap(drag.x + dx), o.x, o.x + o.w - room.w);
+      room.y = clamp(snap(drag.y + dy), o.y, o.y + o.h - room.h);
     } else {
-      room.w = clamp(snap(drag.w + dx), 80, WIDTH - room.x);
-      room.h = clamp(snap(drag.h + dy), 80, HEIGHT - room.y);
+      room.w = clamp(snap(drag.w + dx), 80, o.x + o.w - room.x);
+      room.h = clamp(snap(drag.h + dy), 80, o.y + o.h - room.y);
     }
     drawMapOnly();
   });
@@ -150,16 +169,17 @@ function setUpMap() {
   });
   area.addEventListener('keydown', (event) => {
     const target = event.target.closest('[data-kind]');
-    if (!target || target.dataset.kind === 'plan') return;
+    if (!target || ['plan', 'outline', 'outline-resize'].includes(target.dataset.kind)) return;
     const { kind, id } = target.dataset;
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); mapSelect(id); return; }
     const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!move) return;
     event.preventDefault();
-    const floor = mapFloor(), { SNAP, clamp, WIDTH, HEIGHT } = HMap;
+    const floor = mapFloor(), { SNAP, clamp } = HMap, o = HMap.bounds(floor);
     const owner = kind === 'item' ? floor.items.find((i) => i.id === id) : floor.rooms.find((r) => r.id === id);
-    owner.x = clamp(owner.x + move[0] * SNAP, kind === 'item' ? 30 : 0, WIDTH - (owner.w || 30));
-    owner.y = clamp(owner.y + move[1] * SNAP, kind === 'item' ? 30 : 0, HEIGHT - (owner.h || 60));
+    const item = kind === 'item';
+    owner.x = clamp(owner.x + move[0] * SNAP, o.x + (item ? 30 : 0), o.x + o.w - (item ? 30 : owner.w));
+    owner.y = clamp(owner.y + move[1] * SNAP, o.y + (item ? 30 : 0), o.y + o.h - (item ? 60 : owner.h));
     drawMapOnly();
     drawDetail();
     area.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus();
@@ -168,14 +188,16 @@ function setUpMap() {
     const button = event.target.closest('[data-device], [data-thing]');
     if (!button) return;
     const floor = mapFloor(), count = floor.items.length;
-    const item = { id: mapId('i'), x: 100 + ((count * 70) % 800), y: 100 + ((count * 50) % 400) };
+    const o = HMap.bounds(floor);  // a new device starts inside the floor
+    const item = { id: mapId('i'), x: HMap.snap(o.x + 60 + ((count * 70) % Math.max(1, o.w - 120))), y: HMap.snap(o.y + 60 + ((count * 50) % Math.max(1, o.h - 140))) };
     if (button.dataset.device) item.device = button.dataset.device; else item.thing = button.dataset.thing;
     floor.items.push(item);
     mapEdit.selected = item.id;
     drawMap();
   });
   $('map-add-room').addEventListener('click', () => {
-    const room = { id: mapId('r'), name: 'New room', x: 40, y: 40, w: 200, h: 160 };
+    const o = HMap.bounds(mapFloor());  // a new room starts inside the floor, as big as it allows
+    const room = { id: mapId('r'), name: 'New room', x: o.x + HMap.PAD, y: o.y + HMap.PAD, w: Math.min(200, o.w - 2 * HMap.PAD), h: Math.min(160, o.h - 2 * HMap.PAD) };
     mapFloor().rooms.push(room);
     mapEdit.selected = room.id;
     drawMap();
@@ -190,7 +212,8 @@ function setUpMap() {
   $('map-floors').addEventListener('click', (event) => {
     if (event.target.closest('#map-add-floor')) {
       const floors = HM.state.map.floors;
-      floors.push({ id: mapId('f'), name: `Floor ${floors.length + 1}`, rooms: [{ id: mapId('r'), name: 'New room', x: 40, y: 40, w: 400, h: 300 }], items: [] });
+      floors.push({ id: mapId('f'), name: `Floor ${floors.length + 1}`, outline: { x: HMap.PAD, y: HMap.PAD, w: HMap.WIDTH - 2 * HMap.PAD, h: HMap.HEIGHT - 2 * HMap.PAD },
+        rooms: [{ id: mapId('r'), name: 'New room', x: 40, y: 40, w: 400, h: 300 }], items: [] });
       mapEdit.floor = floors.length - 1;
       mapEdit.selected = null;
       drawMap();

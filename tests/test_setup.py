@@ -155,8 +155,12 @@ def test_a_wrong_map_is_never_written():
             ]
         },
         {"floors": []},
+        # HOUSE-146: a room beyond the outline of its floor
+        {"floors": [{**drawn_map()["floors"][0], "outline": {"x": 100, "y": 100, "w": 300, "h": 300}}]},
     ):
         assert setup.check(draft(map=wrong))["errors"], wrong
+    inside = {"floors": [{**drawn_map()["floors"][0], "outline": {"x": 20, "y": 20, "w": 1060, "h": 640}}]}
+    assert setup.check(draft(map=inside))["errors"] == []
 
 
 def test_without_a_map_the_room_typed_before_stays():
