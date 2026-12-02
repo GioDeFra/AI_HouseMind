@@ -212,7 +212,7 @@ In the add-on the metrics stay inside the container; with a paired PC the same P
 run on the PC, which reads them through the trainer API with the token of the pairing
 ([docs/trainer.md](docs/trainer.md), section 8).
 
-For the family, the connector writes four sensors in Home Assistant (`sensor.housemind_status`, `_data_age`, `_forecast`, `_saving`) and sends a notification to the phone (`NOTIFY_SERVICE`, for example `notify.mobile_app_<phone>`) when a service stops answering or the readings stop arriving, and again when the problem is over.
+For the family, the connector writes four sensors in Home Assistant (`sensor.housemind_status`, `_data_age`, `_forecast`, `_saving`) and sends a notification to the phone (`NOTIFY_SERVICE`, for example `notify.mobile_app_<phone>`) when a service stops answering, the readings stop arriving or no new weather forecast arrives for 3 hours, and again when the problem is over. The control page and the CSV import say how much of the history has weather forecasts: Open-Meteo keeps none before 2021, and those hours are learned from the calendar only.
 
 ### Test home
 

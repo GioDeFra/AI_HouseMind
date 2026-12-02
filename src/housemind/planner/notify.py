@@ -8,8 +8,9 @@ A message goes out only when there is something to do or to know:
 - a risk for comfort or hot water: the plan keeps the house out of its band, or the tank near empty;
 - a forecast far off: the 2-hour forecast and the 24-hour one the plan used disagree a lot for the next hours.
 
-The same message is not sent again before a pause, nothing is sent in the quiet hours (the family's sleep
-schedule, else 22:30-07:00), and at most three messages go out a day.
+The same message is not sent again before a pause and nothing is sent in the quiet hours (the family's sleep
+schedule, else 22:30-07:00). There is no daily limit: each message is worth sending by the rules above, and a cap
+would drop the later ones of a busy day, a risk for comfort included.
 """
 
 from dataclasses import dataclass, field
@@ -23,7 +24,6 @@ from housemind.planner.home import STEP, per_step
 
 THRESHOLD_EUR = 0.20
 COOLDOWN = timedelta(hours=4)
-PER_DAY = 3
 SURPLUS_KW = 1.0
 SURPLUS_AHEAD = 6  # hours
 COMFORT_OUT_C = 0.5
@@ -129,16 +129,11 @@ def quiet(known, now, tz):
 
 
 def to_send(db, found, now, in_quiet):
-    """The triggers that go out now: none in the quiet hours, none repeated before the pause, at most PER_DAY."""
+    """The triggers that go out now: none in the quiet hours, none repeated before the pause."""
     if in_quiet:
         return []
-    sent_today = db.execute(
-        "SELECT COUNT(*) FROM notified WHERE sent_at >= ?", (utc_text(floor(now, timedelta(days=1))),)
-    ).fetchone()[0]
     chosen = []
     for trigger in found:
-        if sent_today + len(chosen) >= PER_DAY:
-            break
         last = db.execute("SELECT MAX(sent_at) FROM notified WHERE key = ?", (trigger.key,)).fetchone()[0]
         if last is not None and now - datetime.fromisoformat(last) < COOLDOWN:
             continue

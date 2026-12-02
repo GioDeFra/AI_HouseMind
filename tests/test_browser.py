@@ -177,6 +177,7 @@ def test_the_control_page_sends_every_device_back_to_advice(open_as, home):
     # the forecaster down before the setup is saved: the page says why and still opens (HOUSE-140)
     expect(page.locator("#forecasts")).to_contain_text("start once the setup is saved")
     expect(page.locator("#studies")).to_contain_text("Save the setup")
+    expect(page.locator("#studies")).not_to_contain_text("null")  # the missing pairing card leaves no text
     page.click("#all-advice")
     expect(page.locator("#message")).to_have_text("All devices are in advice.")
     assert ("POST", "/modes/advice", {"user": "Gio"}) in services.changes

@@ -9,7 +9,7 @@ The plan is made again every hour, and at once when something changes: the rules
 start when convenient (from Home Assistant), the home left empty or the night beginning (HOUSE-105).
 
 The plan is kept with its steps and turned into advice, one sentence per device (``advice.py``). The family is
-notified only when the plan saves something worth a message, at most three times a day (O4, RF-16); otherwise
+notified only when the plan saves something worth a message, never twice the same before a pause (O4, RF-16); otherwise
 HouseMind stays silent. Nothing is commanded yet: every device
 starts in advice mode, and automatic mode comes after the first trained model and a trial (D-36, D-43).
 """

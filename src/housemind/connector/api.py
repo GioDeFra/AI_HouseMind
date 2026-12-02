@@ -22,6 +22,7 @@ from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
 from housemind.connector.series import consumption, production
 from housemind.connector.setup import SetupReads, home_assistant_view, presence_sources, state_history, users
+from housemind.connector.weather import ARCHIVE_SINCE, coverage, hours_before_archive
 
 UPLOAD_FOR_S = 24 * 3600
 TRAINING_WINDOW = timedelta(days=365)  # D-54
@@ -57,6 +58,7 @@ class ConnectorApi:
         api.route("GET", "/presence/sources", self.presence_sources)
         api.route("GET", "/presence/history", self.presence_history)
         api.route("GET", "/quality", self.quality)
+        api.route("GET", "/weather", self.weather)
         api.route("GET", "/today", self.today)
         api.route("GET", "/annotations", self.annotations)
         api.route("POST", "/annotations/effect", self.annotation_effect)
@@ -72,6 +74,14 @@ class ConnectorApi:
         db = self.db()
         try:
             return {"sensors": quality(db, config, self.clock(), int(request.arg("days", 7)))}
+        finally:
+            db.close()
+
+    def weather(self, request):
+        """How much of the history has weather forecasts, and whether the live one is fresh (HOUSE-144)."""
+        db = self.db()
+        try:
+            return coverage(db, self.clock())
         finally:
             db.close()
 
@@ -288,6 +298,9 @@ class ConnectorApi:
             "from": span[0],
             "to": span[1],
             "interval": interval,
+            # hours the weather archive does not reach: the models learn them from the calendar only (HOUSE-144)
+            "without_weather_hours": hours_before_archive(span[0], span[1]) if span[0] else 0,
+            "archive_since": ARCHIVE_SINCE.date().isoformat(),
         }
 
     def imports(self, request):

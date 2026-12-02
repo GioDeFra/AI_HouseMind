@@ -368,6 +368,7 @@ class Web(Api):
             "forecasts": self.part("forecaster", "/status"),
             "questions": self.part("forecaster", "/questions"),
             "quality": self.part("connector", "/quality"),
+            "weather": self.part("connector", "/weather"),
             "annotations": self.part("connector", "/annotations"),
             "imports": self.part("connector", "/imports"),
             "llm": self.part("assistant", "/spend"),

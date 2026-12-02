@@ -65,6 +65,7 @@ from housemind.connector.weather import (
     fetch_forecast,
     forecast_rows,
     last_issued,
+    live_issued,
     store_archive,
     store_forecast,
 )
@@ -219,6 +220,7 @@ class Connector:
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""
+        self.monitor.newest_weather = live_issued(service.db)
         self.monitor.publish(now, newest_reading(service.db))
 
     def retention(self, service, now):

@@ -122,6 +122,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 16px 32px; }
 #message.error, .error h3, p.error { color: var(--error); }
 #message.error { border-color: color-mix(in srgb, var(--error) 45%, var(--line)); }
 #message.warning, .warning h3, .warning legend { color: var(--warning); }
+#weather p.warning { color: var(--warning); }  /* HOUSE-144 */
 #message.warning { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
 #message.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
 fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 12px 0; }

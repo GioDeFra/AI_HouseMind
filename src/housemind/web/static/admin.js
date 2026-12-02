@@ -242,7 +242,7 @@ function showStudies(trainer, forecasts) {
   } else if (trainer.set_up) {
     parts.push(el('p', { class: 'hint' }, 'The forecasts are starting: the studies show here in a minute.'));
   }
-  $('studies').replaceChildren(...parts);
+  $('studies').replaceChildren(...parts.filter(Boolean));  // no pairing card yet: nothing, not "null"
 }
 
 function bars(days) {
@@ -306,6 +306,26 @@ async function annotate() {
   }
 }
 
+// HOUSE-144: how much of the history has weather forecasts, and whether the live one keeps arriving
+function showWeather(weather) {
+  if (failed(weather)) { $('weather').replaceChildren(); return; }
+  const lines = [];
+  if (weather.hours) {
+    lines.push(el('p', {}, `Weather forecasts: ${weather.with_weather} of ${weather.hours} hours of the history have one (${weather.with_weather && weather.with_weather < weather.hours / 100 ? 'less than 1 %' : percent(weather.with_weather / weather.hours)}).`));
+  }
+  if (weather.before_archive) {
+    lines.push(el('p', { class: 'warning' }, `${weather.before_archive} hours are before ${weather.archive_since}: Open-Meteo keeps no forecasts so old, `
+      + 'so the models learn those hours from the calendar only and forecast worse there.'));
+  }
+  if (weather.archive_days_pending) lines.push(el('p', { class: 'hint' }, `Weather of ${weather.archive_days_pending} more days of history still to fetch: a month every few minutes.`));
+  if (weather.stale) {
+    lines.push(el('p', { class: 'warning' }, `No new weather forecast since ${when(weather.newest_issued)}: is the home online? The plan goes on with the last one.`));
+  } else {
+    lines.push(el('p', { class: 'hint' }, weather.newest_issued ? `Latest weather forecast: ${when(weather.newest_issued)}.` : 'No live weather forecast yet: the first one comes within the hour.'));
+  }
+  $('weather').replaceChildren(...lines);
+}
+
 async function load() {
   const control = await api('GET', 'api/control');
   showServices(control.services);
@@ -314,6 +334,7 @@ async function load() {
   showStudies(control.trainer, control.forecasts);
   showQuestions(control.questions);
   showQuality(control.quality);
+  showWeather(control.weather);
   showAnnotations(control.annotations);
   showImports(control.imports);
   showLlm(control.llm);

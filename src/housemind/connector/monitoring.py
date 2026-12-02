@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 SERVICES = ("connector", "forecaster", "planner", "assistant", "web")
 SILENT_AFTER = timedelta(minutes=3)  # services report every minute
 STALE_AFTER = timedelta(minutes=30)  # readings arrive every 5 minutes
+WEATHER_STALE_AFTER = timedelta(hours=3)  # a forecast is fetched every hour
 
 
 def api_url(base_url, path):
@@ -59,6 +60,8 @@ class Monitor:
         self.methods = {}
         self.plan = None
         self.problems = set()
+        self.newest_weather = None  # the newest live weather forecast, set by the job before each check
+        self.started = None
         self.forecasts = {}
         url = settings.api_urls.get("assistant")
         self.assistant = Client(url, settings.api_key(), timeout_s=10) if url else None
@@ -97,6 +100,11 @@ class Monitor:
                 found.add(f"{name} in error")
         if newest_reading is None or now - newest_reading > STALE_AFTER:
             found.add("no recent reading from Home Assistant")
+        # no new weather forecast for three hours: no internet, or Open-Meteo does not answer (HOUSE-144)
+        self.started = self.started or now
+        weather = self.newest_weather or self.started
+        if now - weather > WEATHER_STALE_AFTER:
+            found.add("no new weather forecast for 3 hours (no internet?)")
         return found
 
     def check(self, now, newest_reading):
