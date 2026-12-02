@@ -39,6 +39,9 @@ STATIC = {
     "dashboard.html": "text/html; charset=utf-8",
     "dashboard.js": "text/javascript; charset=utf-8",
     "llm.js": "text/javascript; charset=utf-8",
+    "homemap.js": "text/javascript; charset=utf-8",
+    "map.js": "text/javascript; charset=utf-8",
+    "map.css": "text/css; charset=utf-8",
 }
 # the rules the user can add, by device kind, with their starting values (D-80)
 ADDABLE_VIEW = {kind: {"device_kind": device_kind, "params": params} for kind, (device_kind, params) in ADDABLE.items()}

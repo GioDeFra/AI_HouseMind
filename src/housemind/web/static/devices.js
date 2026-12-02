@@ -68,9 +68,6 @@ function deviceCard(device) {
       HM.el('label', {}, 'Brand', input('brand')),
       HM.el('label', {}, 'Model', input('model')),
       HM.el('label', {}, 'Control entity', input('control', { list: 'controls', placeholder: 'optional' })),
-      // where it is, for the map of the dashboard (HOUSE-126): optional, the family's own names
-      HM.el('label', {}, 'Room', input('room', { maxlength: 40, placeholder: 'optional, e.g. Kitchen' })),
-      HM.el('label', {}, 'Floor', input('floor', { maxlength: 40, placeholder: 'optional, e.g. Ground floor' })),
       ...Object.entries(spec.fields).map(([key, unit]) => HM.el('label', {},
         `${NUMBER_LABELS[key] || key} (${unit})`, input(key, { type: 'number', step: 'any', min: '0' }))),
       device.kind === 'shiftable_cycle' ? HM.el('label', {}, 'Start when it pays: finish time from',  // HOUSE-105

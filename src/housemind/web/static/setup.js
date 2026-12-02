@@ -227,7 +227,7 @@ function showSensors() {
 
 // --- step 3: summary -------------------------------------------------------------------------------------
 HM.draft = function () {
-  return { home: HM.state.home, tariff: HM.state.tariff, boxes: HM.state.boxes, sensors: HM.state.sensors, devices: HM.state.devices };
+  return { home: HM.state.home, tariff: HM.state.tariff, boxes: HM.state.boxes, sensors: HM.state.sensors, devices: HM.state.devices, map: HM.state.map || null };
 };
 
 function list(title, items, kind) {
@@ -344,7 +344,7 @@ async function start() {
     if (view.current) {
       const { boxes, sensors } = fromCurrent(view.current);
       HM.state.sensors = { ...sensors, ...HM.state.sensors };
-      Object.assign(HM.state, { home: view.current.home, tariff: view.current.tariff, boxes, devices: view.current.devices });
+      Object.assign(HM.state, { home: view.current.home, tariff: view.current.tariff, boxes, devices: view.current.devices, map: view.current.map || null });
     } else {
       HM.state.home = HM.ha.home || {};
       HM.state.tariff = view.example_tariff;

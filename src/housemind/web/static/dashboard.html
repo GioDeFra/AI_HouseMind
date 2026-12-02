@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>HouseMind · the home today</title>
 <link rel="stylesheet" href="home.css">
+<link rel="stylesheet" href="map.css">
 </head>
 <body>
 <header class="top">
@@ -102,7 +103,7 @@
       <div class="card-head">
         <div>
           <h2>Your home</h2>
-          <p class="hint">The devices of the home in their rooms: they light up when the plan runs them this hour. Rooms and floors are set for each device in the setup.</p>
+          <p class="hint">The devices of the home in their rooms: they light up when the plan runs them this hour. The map is drawn in the setup.</p>
         </div>
       </div>
       <p class="plan-live" id="mapLive" aria-live="polite"></p>
@@ -124,6 +125,7 @@
   </div>
 </main>
 <div class="tooltip" id="tooltip" hidden></div>
+<script src="homemap.js"></script>
 <script src="dashboard.js"></script>
 </body>
 </html>

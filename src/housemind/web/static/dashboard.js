@@ -301,23 +301,9 @@ function renderForecasts(data) {
 // of its own, named so, until they are set. The rooms are laid out in a grid: the map shows where, not how big.
 const NO_ROOM = 'Room not set';
 const NO_FLOOR = 'Floor not set';
-const GLYPHS = {
-  washer: '<rect x="-11" y="-12" width="22" height="24" rx="3"/><circle cy="2" r="6"/><path d="M-7-8h4"/>',
-  dryer: '<rect x="-11" y="-12" width="22" height="24" rx="3"/><circle cy="2" r="6"/><path d="M-3 2c2-2 4 2 6 0M7-8h-3"/>',
-  dishwasher: '<rect x="-11" y="-12" width="22" height="24" rx="3"/><path d="M-11-6h22M-6 2h12M-6 7h12"/>',
-  water_heater: '<rect x="-8" y="-13" width="16" height="26" rx="7"/><path d="M0-4c4 5 4 9 0 10-4-1-4-5 0-10z"/>',
-  heat_pump: '<rect x="-13" y="-10" width="26" height="20" rx="3"/><circle r="6"/><path d="M0-6v12M-6 0h12"/>',
-  dehumidifier: '<rect x="-9" y="-13" width="18" height="26" rx="3"/><path d="M0-7c4 5 4 8 0 9-4-1-4-4 0-9zM-5 9h10"/>',
-  battery: '<rect x="-9" y="-12" width="18" height="25" rx="3"/><path d="M-3-15h6M2-7l-5 7h5l-3 7"/>',
-  ev_charger: '<path d="M-13 5v-5l4-7h14l5 7v5zM-8 5v3M8 5v3"/><path d="M1-4l-3 4h3l-2 3"/>',
-  other: '<circle r="11"/><path d="M-5 0h10M0-5v10"/>',
-};
 let shownFloor = 0;
 
-function glyphOf(device) {
-  if (device.kind !== 'shiftable_cycle') return GLYPHS[device.kind] || GLYPHS.other;
-  return device.id.includes('dish') ? GLYPHS.dishwasher : device.id.includes('dry') ? GLYPHS.dryer : GLYPHS.washer;
-}
+const glyphOf = HMap.glyphOf;
 
 function liveState(device, plan) {
   if (device.left_alone) return { on: false, kw: 0, text: 'on its own control', unmanaged: true };
@@ -339,6 +325,7 @@ function renderMap(data) {
     $('map').innerHTML = `<p class="empty" style="padding:16px">${failed(plan) ? 'Not available now.' : 'No devices in the home file.'}</p>`;
     return;
   }
+  if (plan.map) { drawnMap(plan, devices); return; }
   const floors = [...new Set(devices.map((d) => d.floor || NO_FLOOR))];
   shownFloor = Math.min(shownFloor, floors.length - 1);
   $('floorTabs').innerHTML = floors.map((name, i) => `<button type="button" role="tab" class="floor-tab ${i === shownFloor ? 'on' : ''}" data-floor="${i}" aria-selected="${i === shownFloor}">
@@ -379,6 +366,31 @@ function renderMap(data) {
   const running = devices.map((d) => [d, liveState(d, plan)]).filter(([, live]) => live.on);
   $('mapLive').innerHTML = running.length
     ? `<span class="live-dot"></span>Running now: ${running.map(([d, live]) => `<span class="live-chip">${esc(label(d.id))} <b>${esc(live.text)}</b>${floors.length > 1 ? ` <i>${esc(d.floor || NO_FLOOR)}</i>` : ''}</span>`).join('')}`
+    : '<span class="live-dot off"></span>No planned device is running this hour.';
+}
+
+function drawnMap(plan, devices) {
+  // the map drawn in the setup (HOUSE-141): its floors and rooms, the devices where the family put them
+  const floors = plan.map.floors;
+  const byId = Object.fromEntries(devices.map((d) => [d.id, d]));
+  shownFloor = Math.min(shownFloor, floors.length - 1);
+  const floor = floors[shownFloor];
+  $('floorTabs').innerHTML = floors.length < 2 ? '' : floors.map((f, i) => `<button type="button" role="tab" class="floor-tab ${i === shownFloor ? 'on' : ''}" data-floor="${i}" aria-selected="${i === shownFloor}">
+    ${esc(f.name)}<span>${f.items.filter((it) => it.device).length || ''}</span></button>`).join('');
+  const look = (item) => {
+    const d = byId[item.device];
+    if (!d) return { name: item.name || HMap.THINGS[item.thing] || 'Other', glyph: HMap.GLYPHS[item.thing] || HMap.GLYPHS.other, state: '', unmanaged: true };
+    const live = liveState(d, plan);
+    return { name: label(d.id), glyph: glyphOf(d), state: live.text, running: live.on, unmanaged: live.unmanaged };
+  };
+  const load = (room) => sum(floor.items.filter((it) => byId[it.device] && HMap.roomAt(floor, it.x, it.y) === room).map((it) => liveState(byId[it.device], plan).kw));
+  const box = $('map');
+  box.innerHTML = HMap.svg(floor, { look, load, label: `Map of the home, ${floor.name}` });
+  HMap.settle(box, floor);
+  const floorOf = Object.fromEntries(floors.flatMap((f) => f.items.filter((it) => it.device).map((it) => [it.device, f.name])));
+  const running = devices.map((d) => [d, liveState(d, plan)]).filter(([, live]) => live.on);
+  $('mapLive').innerHTML = running.length
+    ? `<span class="live-dot"></span>Running now: ${running.map(([d, live]) => `<span class="live-chip">${esc(label(d.id))} <b>${esc(live.text)}</b>${floors.length > 1 && floorOf[d.id] ? ` <i>${esc(floorOf[d.id])}</i>` : ''}</span>`).join('')}`
     : '<span class="live-dot off"></span>No planned device is running this hour.';
 }
 
