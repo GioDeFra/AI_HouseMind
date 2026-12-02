@@ -74,11 +74,11 @@
           <option value="single">Single price</option>
         </select>
       </label>
-      <label class="bands">F1 <span class="cur">€</span>/kWh <input id="tariff-F1" type="number" step="0.001" min="0"></label>
-      <label class="bands">F2 <span class="cur">€</span>/kWh <input id="tariff-F2" type="number" step="0.001" min="0"></label>
-      <label class="bands">F3 <span class="cur">€</span>/kWh <input id="tariff-F3" type="number" step="0.001" min="0"></label>
-      <label class="single">Price <span class="cur">€</span>/kWh <input id="tariff-single" type="number" step="0.001" min="0"></label>
-      <label>Sale of exported energy <span class="cur">€</span>/kWh <input id="tariff-sell" type="number" step="0.001" min="0"></label>
+      <label class="bands"><span>F1 <span class="cur">€</span>/kWh</span> <input id="tariff-F1" type="number" step="0.001" min="0"></label>
+      <label class="bands"><span>F2 <span class="cur">€</span>/kWh</span> <input id="tariff-F2" type="number" step="0.001" min="0"></label>
+      <label class="bands"><span>F3 <span class="cur">€</span>/kWh</span> <input id="tariff-F3" type="number" step="0.001" min="0"></label>
+      <label class="single"><span>Price <span class="cur">€</span>/kWh</span> <input id="tariff-single" type="number" step="0.001" min="0"></label>
+      <label><span>Sale of exported energy <span class="cur">€</span>/kWh</span> <input id="tariff-sell" type="number" step="0.001" min="0"></label>
       <label>Contracted power kW <input id="tariff-contracted" type="number" step="0.5" min="0"></label>
     </div>
     <p class="hint">Final prices, with charges and taxes: the starting values are an example to replace with your bill.</p>
@@ -189,8 +189,8 @@
       <label>Model <input id="llm-model"></label>
       <label>Key <input id="llm-key" type="password" autocomplete="off"></label>
       <label><input id="llm-no-key" type="checkbox"> No key: a model on a machine of the home (for example Ollama)</label>
-      <label>Price per 1000 tokens (<span class="cur">€</span>) <input id="llm-price" type="number" step="0.0001" min="0"></label>
-      <label>Monthly spending limit (<span class="cur">€</span>) <input id="llm-limit" type="number" step="0.5" min="0"></label>
+      <label><span>Price per 1000 tokens (<span class="cur">€</span>)</span> <input id="llm-price" type="number" step="0.0001" min="0"></label>
+      <label><span>Monthly spending limit (<span class="cur">€</span>)</span> <input id="llm-limit" type="number" step="0.5" min="0"></label>
     </div>
     <p id="llm-state" class="hint"></p>
     <button id="llm-save" type="button">Save the assistant</button>
