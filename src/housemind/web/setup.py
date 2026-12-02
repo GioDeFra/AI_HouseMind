@@ -16,7 +16,16 @@ import yaml
 
 from pydantic import ValidationError
 
-from housemind.common.config import FORMAT_VERSION, UNITS, ConfigError, Device, HouseConfig, Kind, load_config
+from housemind.common.config import (
+    FORMAT_VERSION,
+    UNITS,
+    ConfigError,
+    Device,
+    HomeMap,
+    HouseConfig,
+    Kind,
+    load_config,
+)
 from housemind.common.devices import BOXES, DEVICE_BOXES
 
 # Example contract the page starts from: Italian time bands, editable (D-32).
@@ -133,7 +142,7 @@ def home_file(draft):
         if role and role not in section:
             section[role] = sensor_entry(entity, sensors)
     tariff = {k: v for k, v in (draft.get("tariff") or EXAMPLE_TARIFF).items() if v not in (None, "")}
-    return {
+    found = {
         "version": FORMAT_VERSION,
         "home": {k: v for k, v in draft.get("home", {}).items() if v not in (None, "")},
         "tariff": tariff,
@@ -142,6 +151,29 @@ def home_file(draft):
             {k: v for k, v in d.items() if k in Device.model_fields and v not in (None, "", [])} for d in devices
         ],
     }
+    if draft.get("map"):
+        found["map"] = map_of(draft["map"], found["devices"])
+    return found
+
+
+def map_of(drawn, devices):
+    """The map of the page (HOUSE-141), without the devices removed since; room and floor of each device follow it."""
+    ids = {d["id"] for d in devices}
+    floors = [
+        {**f, "items": [i for i in f.get("items", []) if i.get("device") is None or i["device"] in ids]}
+        for f in drawn.get("floors", [])
+    ]
+    try:
+        placed = HomeMap.model_validate({"floors": floors})
+    except ValidationError:
+        return {"floors": floors}  # the check of the whole file says what is wrong
+    for device in devices:
+        device.pop("room", None)
+        device.pop("floor", None)
+        where = placed.place_of(device["id"])
+        if where:
+            device.update({k: v for k, v in zip(("room", "floor"), where, strict=True) if v})
+    return {"floors": floors}
 
 
 def box_problems(draft):

@@ -220,12 +220,78 @@ class Tariff(Model):
     contracted_kw: float | None = Field(default=None, gt=0)  # limit on grid import, asked by the setup (D-32)
 
 
+# The map of the home (HOUSE-141): floors with rooms drawn on a plan of 1100 x 680, and the devices placed in them.
+# It is only shown, never planned; the room and the floor of each device placed follow from it.
+MAP_WIDTH, MAP_HEIGHT = 1100, 680
+MAP_ID = r"^[A-Za-z0-9_-]{1,40}$"
+# things of the home shown on the map that HouseMind does not plan
+MAP_THINGS = Literal["fridge", "oven", "tv", "other"]
+
+
+class MapRoom(Model):
+    id: str = Field(pattern=MAP_ID)
+    name: str = Field(min_length=1, max_length=40, pattern=PLACE)
+    x: int = Field(ge=0, le=MAP_WIDTH - 80)
+    y: int = Field(ge=0, le=MAP_HEIGHT - 80)
+    w: int = Field(ge=80, le=MAP_WIDTH)
+    h: int = Field(ge=80, le=MAP_HEIGHT)
+
+    @model_validator(mode="after")
+    def inside(self):
+        if self.x + self.w > MAP_WIDTH or self.y + self.h > MAP_HEIGHT:
+            raise ValueError(f"room {self.id} goes beyond the map")
+        return self
+
+    def holds(self, x, y):
+        return self.x <= x <= self.x + self.w and self.y <= y <= self.y + self.h
+
+
+class MapItem(Model):
+    id: str = Field(pattern=MAP_ID)
+    device: str | None = None  # a device of the home file
+    thing: MAP_THINGS | None = None  # or a thing HouseMind does not plan
+    name: str | None = Field(default=None, min_length=1, max_length=40, pattern=PLACE)
+    x: int = Field(ge=0, le=MAP_WIDTH)
+    y: int = Field(ge=0, le=MAP_HEIGHT)
+
+    @model_validator(mode="after")
+    def one_of(self):
+        if (self.device is None) == (self.thing is None):
+            raise ValueError(f"map item {self.id} is either a device or a thing")
+        return self
+
+
+class MapFloor(Model):
+    id: str = Field(pattern=MAP_ID)
+    name: str = Field(min_length=1, max_length=40, pattern=PLACE)
+    rooms: list[MapRoom] = Field(default=[], max_length=40)
+    items: list[MapItem] = Field(default=[], max_length=80)
+
+    def room_at(self, x, y):
+        """The room under a point; where rooms overlap, the one drawn last, which the map shows on top."""
+        return next((r for r in reversed(self.rooms) if r.holds(x, y)), None)
+
+
+class HomeMap(Model):
+    floors: list[MapFloor] = Field(min_length=1, max_length=10)
+
+    def place_of(self, device_id):
+        """(room, floor) of a device placed on the map, or None; the room is None outside every room."""
+        for floor in self.floors:
+            for item in floor.items:
+                if item.device == device_id:
+                    room = floor.room_at(item.x, item.y)
+                    return (room.name if room else None), floor.name
+        return None
+
+
 class HouseConfig(Model):
     version: int
     home: Home
     tariff: Tariff
     sensors: Sensors
     devices: list[Device] = Field(min_length=1)
+    map: HomeMap | None = None
 
     @model_validator(mode="after")
     def consistent(self):
@@ -251,6 +317,16 @@ class HouseConfig(Model):
                     raise ValueError(f"{device.id}: {source} is not a declared {kind} sensor")
             if len(temperature) > 2:
                 raise ValueError(f"{device.id}: a tank has one temperature sensor, or two (top and bottom)")
+        if self.map is not None:
+            placed = [i.device for f in self.map.floors for i in f.items if i.device is not None]
+            unknown = sorted(set(placed) - set(ids))
+            if unknown:
+                raise ValueError(f"the map places {', '.join(unknown)}, which is not a device")
+            if len(placed) != len(set(placed)):
+                raise ValueError("the map places a device twice")
+            for found in ([f.id for f in self.map.floors], [x.id for f in self.map.floors for x in f.rooms + f.items]):
+                if len(found) != len(set(found)):
+                    raise ValueError("two parts of the map have the same id")
         return self
 
     def device(self, device_id):

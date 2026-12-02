@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>HouseMind</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="map.css">
 </head>
 <body>
 <header class="top">
@@ -83,12 +84,32 @@
     <h2>Devices</h2>
     <p class="hint">Brand and model of each device: HouseMind asks the language model for the technical data and
       proposes them; only brand and model leave the home, no data of the home. Without a network the values are typed
-      by hand.</p>
+      by hand. Where each device is goes on the next step, the map.</p>
     <div id="device-list"></div>
     <datalist id="controls"></datalist>
     <div class="actions">
       <select id="new-device-kind"></select>
       <button id="add-device" type="button">Add a device</button>
+    </div>
+  </section>
+
+  <section id="step-map" class="step" hidden>
+    <h2>Map of the home</h2>
+    <p class="hint">Draw the floors and the rooms, then drag each device where it is: its room and floor follow from
+      the map. The dashboard shows the same map with the devices that run this hour. Only shown, never planned.</p>
+    <div class="floor-tabs" id="map-floors" role="tablist" aria-label="Floors of the home"></div>
+    <div class="plan" id="map-plan"></div>
+    <div class="plan-tools">
+      <div class="plan-add">
+        <h3>Add to this floor</h3>
+        <p class="hint" id="map-missing"></p>
+        <div class="catalog" id="map-catalog"></div>
+        <div class="actions">
+          <button id="map-add-room" type="button">+ Room</button>
+          <button id="map-reset" type="button">Draw again from the devices</button>
+        </div>
+      </div>
+      <div class="plan-detail" id="map-detail"></div>
     </div>
   </section>
 
@@ -165,6 +186,8 @@
 <script src="setup.js"></script>
 <script src="devices.js"></script>
 <script src="rules.js"></script>
+<script src="homemap.js"></script>
+<script src="map.js"></script>
 <script src="llm.js"></script>
 </body>
 </html>

@@ -62,6 +62,7 @@ def test_the_plan_carries_what_the_dashboards_show(planned, tmp_path):
     assert [(d["id"], d["room"], d["floor"]) for d in shown["home_devices"]] == [
         (d.id, d.room, d.floor) for d in service.config.devices
     ]
+    assert shown["map"] is None  # no map drawn in this home: the page lays the rooms out by itself (HOUSE-141)
 
 
 def plan_event(planned):

@@ -107,11 +107,61 @@ def draft(**changes):
     return base
 
 
-def test_the_room_and_floor_of_a_device_reach_the_home_file():
-    # HOUSE-126: typed on the devices step, kept in the home file for the map of the dashboard
+def drawn_map(*items):
+    rooms = [{"id": "r1", "name": "Laundry", "x": 40, "y": 40, "w": 300, "h": 200}]
+    return {"floors": [{"id": "f1", "name": "Ground floor", "rooms": rooms, "items": list(items)}]}
+
+
+def test_the_map_gives_the_room_and_floor_of_each_device(tmp_path):
+    # HOUSE-141: the map drawn in the setup goes into the home file; room and floor follow where the device is
+    washer = {"id": "i1", "device": "washer", "x": 100, "y": 100}
+    fridge = {"id": "i2", "thing": "fridge", "name": "Old fridge", "x": 600, "y": 400}
+    result = setup.check(draft(map=drawn_map(washer, fridge)))
+    assert result["errors"] == []
+    (device,) = result["home"]["devices"]
+    assert (device["room"], device["floor"]) == ("Laundry", "Ground floor")
+    assert result["home"]["map"]["floors"][0]["items"] == [washer, fridge]
+    path = tmp_path / "home.yaml"
+    setup.write_home(path, result["home"])
+    assert load_config(path).map.place_of("washer") == ("Laundry", "Ground floor")
+    assert setup.current(path)["map"] == result["home"]["map"]  # the setup opens again on the same map
+    # out of every room, the device keeps only its floor
+    outside = setup.check(draft(map=drawn_map({**washer, "x": 600, "y": 400})))["home"]["devices"][0]
+    assert "room" not in outside and outside["floor"] == "Ground floor"
+    # a device removed from the home leaves the map with it
+    gone = setup.check(draft(map=drawn_map({**washer, "device": "dryer"}, fridge)))
+    assert gone["errors"] == [] and gone["home"]["map"]["floors"][0]["items"] == [fridge]
+
+
+def test_a_wrong_map_is_never_written():
+    washer = {"id": "i1", "device": "washer", "x": 100, "y": 100}
+    for wrong in (
+        drawn_map(washer, {**washer, "id": "i2"}),  # the same device twice
+        drawn_map({**washer, "thing": "tv"}),  # a device and a thing at once
+        drawn_map({"id": "i3", "thing": "sofa", "x": 10, "y": 10}),  # not a thing of the map
+        {
+            "floors": [
+                {
+                    **drawn_map()["floors"][0],
+                    "rooms": [{"id": "r1", "name": "Big", "x": 900, "y": 0, "w": 300, "h": 100}],
+                }
+            ]
+        },
+        {
+            "floors": [
+                {**drawn_map()["floors"][0], "rooms": [{"id": "r1", "name": "<b>", "x": 0, "y": 0, "w": 100, "h": 100}]}
+            ]
+        },
+        {"floors": []},
+    ):
+        assert setup.check(draft(map=wrong))["errors"], wrong
+
+
+def test_without_a_map_the_room_typed_before_stays():
+    # home files written before HOUSE-141 keep the room and floor typed for each device
     devices = [{**d, "room": "Laundry", "floor": "Ground floor"} for d in setup.check(draft())["home"]["devices"]]
     result = setup.check(draft(devices=devices))
-    assert result["errors"] == []
+    assert result["errors"] == [] and "map" not in result["home"]
     assert {(d["room"], d["floor"]) for d in result["home"]["devices"]} == {("Laundry", "Ground floor")}
     wrong = setup.check(draft(devices=[{**devices[0], "room": "<script>"}]))
     assert any("room" in e for e in wrong["errors"])

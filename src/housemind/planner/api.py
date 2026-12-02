@@ -118,6 +118,8 @@ class PlannerApi:
                 {"id": d.id, "kind": str(d.kind), "room": d.room, "floor": d.floor, "left_alone": left.get(d.id)}
                 for d in self.config.devices
             ]
+            # the map drawn in the setup (HOUSE-141); without one the page lays the rooms out by itself
+            found["map"] = self.config.map.model_dump(mode="json", exclude_none=True) if self.config.map else None
             return found
         finally:
             db.close()

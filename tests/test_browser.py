@@ -121,6 +121,28 @@ def test_an_administrator_goes_through_the_setup_and_saves_the_home(open_as, hom
     assert load_config(path).home.name == "Test home"
 
 
+def test_the_map_is_drawn_in_the_setup_and_saved_with_the_home(open_as, home):
+    # HOUSE-141: the map starts from the devices, a room is added, and the room of each device follows the map
+    _, _, path = home
+    page = open_as(ADMIN)
+    expect(page.locator("#home-name")).to_be_visible()
+    page.locator("#steps button").filter(has_text="Map").click()
+    expect(page.locator("#map-missing")).to_have_text("Every device of the home is on the map.")
+    marks = page.locator("#map-plan .device-mark")
+    expect(marks.first).to_be_visible()
+    placed = marks.count()
+    page.click("#map-add-room")
+    expect(page.locator("#map-detail h3")).to_have_text("New room")
+    page.locator("#map-catalog [data-thing=fridge]").click()
+    expect(marks).to_have_count(placed + 1)
+    page.locator("#steps button").filter(has_text="Summary").click()
+    page.click("#save")
+    expect(page.locator("#message")).to_contain_text("Home file saved")
+    saved = load_config(path)
+    assert [r.name for r in saved.map.floors[0].rooms][-1] == "New room"
+    assert all(d.floor for d in saved.devices) and any(i.thing == "fridge" for i in saved.map.floors[0].items)
+
+
 def test_a_family_member_cannot_open_the_setup_or_the_control_page(open_as, home):
     url, services, path = home
     page = open_as(FAMILY)
