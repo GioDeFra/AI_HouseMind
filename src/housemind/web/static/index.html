@@ -173,6 +173,7 @@
     <div id="summary"></div>
     <button id="save" type="button" class="primary">Save the home file</button>
     <a id="download" hidden download="home.yaml">Download the home file</a>
+    <div id="next-steps" class="card optional" hidden></div>
     <div class="card optional">
       <h3>Better forecasts with a PC of the home (optional)</h3>
       <p class="hint">A PC of the home with Docker can study the forecasts on the data of this home now and then, at night
@@ -197,7 +198,7 @@
   </section>
 
   <section id="step-history" class="step" hidden>
-    <h2>CSV history (optional)</h2>
+    <h2>CSV history (optional, after saving)</h2>
     <p class="hint">A history older than that of Home Assistant, such as the 15-minute curve of the distributor or
       the export of the inverter, brings the forecasts of the model sooner. Readings every 15 minutes or finer serve
       both models; hourly readings serve only the 24-hour model. It is uploaded after the home file is saved; where the

@@ -276,9 +276,13 @@ function changeQuestion(changes) {
     HM.el('legend', {}, 'Change in the home'),
     HM.el('ul', {}, changes.map((c) => HM.el('li', {}, `${c.quantity}: ${c.reasons.join(', ')}`))),
     HM.el('label', {}, 'Since: ', HM.el('input', { id: 'change-date', type: 'date', value: today })),
-    replaced ? HM.el('label', {}, HM.el('input', { id: 'change-continues', type: 'checkbox' }),
-      ' The new sensors replace the old ones and continue their series') : null,
-    HM.el('p', { class: 'hint' }, 'The forecasts of these quantities restart from the baseline rule and learn only from the days after the change.'));
+    replaced ? HM.el('label', { class: 'inline' }, HM.el('input', { id: 'change-continues', type: 'checkbox' }),
+      'The new sensors replace the old ones and continue their series') : null,
+    HM.el('label', { class: 'inline' }, HM.el('input', { id: 'change-correction', type: 'checkbox' }),
+      'This only corrects a mistake of the setup (for example a sensor in the wrong box): keep all the history'),
+    HM.el('p', { class: 'hint' }, 'Saving a real change makes the forecasts of these quantities start again from the base rule: '
+      + 'they learn only from the days after the change, and the history before it, imported files included, is no longer '
+      + 'used for them. Tick the correction above if nothing changed in the home.'));
 }
 
 function changeAnswer() {
@@ -289,7 +293,12 @@ function changeAnswer() {
   const sign = offset >= 0 ? '+' : '-';
   const pad = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
   const continues = $('change-continues');
-  return { date: `${date.value}T00:00:00${sign}${pad(offset / 60)}:${pad(offset % 60)}`, continues: Boolean(continues && continues.checked) };
+  const correction = $('change-correction');
+  return {
+    date: `${date.value}T00:00:00${sign}${pad(offset / 60)}:${pad(offset % 60)}`,
+    continues: Boolean(continues && continues.checked),
+    correction: Boolean(correction && correction.checked),  // HOUSE-149
+  };
 }
 
 async function save() {
@@ -301,10 +310,24 @@ async function save() {
     HM.message(result.saved
       ? 'Home file saved: the services restart with the new configuration.'
       : 'The home file cannot be written here: download it and put it in place.', result.saved ? 'ok' : 'warning');
+    if (result.saved && !HM.only) showNext();  // the next steps, now that the home file exists (HOUSE-149)
     if (HM.afterSave) await HM.afterSave(result);
   } catch (e) {
     HM.message(e.message, 'error');
   }
+}
+
+// after the first save: what comes next, optional (HOUSE-149)
+function showNext() {
+  const history = HM.steps.findIndex((s) => s.id === 'history');
+  $('next-steps').replaceChildren(
+    HM.el('h3', {}, 'Saved. Next, optional'),
+    HM.el('ul', {},
+      HM.el('li', {}, HM.el('a', { href: '#', onclick: (e) => { e.preventDefault(); go(history); } }, 'Import past readings from a CSV file →'),
+        ' the forecasts get good sooner with a history.'),
+      HM.el('li', {}, HM.el('a', { href: 'admin.html' }, 'Pair a PC of the home →'), ' it studies the forecasts and sends back a better model.'),
+      HM.el('li', {}, HM.el('a', { href: 'dashboard.html' }, 'See the home today →'))));
+  $('next-steps').hidden = false;
 }
 
 // --- start ------------------------------------------------------------------------------------------------

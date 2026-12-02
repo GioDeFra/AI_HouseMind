@@ -295,6 +295,17 @@ def touched(old, new):
     return found
 
 
+def plain(err):
+    """A mistake of the draft as the page tells it: in plain words where it can, else where it is (HOUSE-149)."""
+    loc = [str(x) for x in err["loc"]]
+    if loc[:1] == ["map"] and loc[-1] == "name":
+        what = "A room" if "rooms" in loc else "A floor" if "floors" in loc and len(loc) == 4 else "Something"
+        return f"{what} on the map has no name, or a name with < > &: give it one in the Map step."
+    if loc[:1] == ["map"]:
+        return f"The map: {err['msg'].removeprefix('Value error, ')}. Fix it in the Map step."
+    return f"{'.'.join(loc) or 'file'}: {err['msg']}"
+
+
 def check(draft, current=None):
     """{"home": the file, "errors": [...], "warnings": [...], "changes": [...]}: the summary step of the page.
 
@@ -316,7 +327,7 @@ def check(draft, current=None):
         try:
             HouseConfig.model_validate(home)
         except ValidationError as e:
-            errors += [f"{'.'.join(map(str, err['loc'])) or 'file'}: {err['msg']}" for err in e.errors()]
+            errors += [plain(err) for err in e.errors()]
     return {
         "home": home,
         "errors": errors,

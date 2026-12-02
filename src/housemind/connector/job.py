@@ -117,7 +117,7 @@ class Connector:
             self.read_back,
             self.retention,
         )
-        for step in (*steps, self.monitoring):
+        for step in (*steps, self.monitoring, self.tell):
             try:
                 step(service, now)
             except Exception as e:
@@ -266,6 +266,20 @@ class Connector:
             for _, valid, irr, temp, cloud, hum in rows
         ]
         service.bus.publish(WEATHER_UPDATED, WeatherUpdated(source=service.name, issued_at=issued_at, hours=hours))
+
+    def tell(self, service, now):
+        """What the connector is doing, in plain words, for the control page (HOUSE-149)."""
+        row = service.db.execute("SELECT start, end FROM rebuilds ORDER BY id LIMIT 1").fetchone()
+        if row is not None:
+            service.activity = (
+                f"Rebuilding the imported history: done up to {row['start'][:10]}, it ends at {row['end'][:10]}"
+            )
+            return
+        days = len(archive_days_missing(service.db, now, home_sources(service.config)))
+        if days:
+            service.activity = f"Fetching the past weather: {days} days of history left, a month every few minutes"
+            return
+        service.activity = "Reading Home Assistant every 5 minutes"
 
     def past_weather(self, service, now):
         """Past forecasts for the days of history before the first live forecast, one month per run (D-62)."""

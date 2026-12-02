@@ -58,7 +58,7 @@ function drawDetail() {
   if (room) {
     const inside = floor.items.filter((i) => HMap.roomAt(floor, i.x, i.y) === room).map((i) => lookOf(i).name);
     box.replaceChildren(HM.el('div', { class: 'detail-head' }, HM.el('span', { class: 'detail-icon room-icon', 'aria-hidden': 'true' }), HM.el('div', {}, HM.el('h3', {}, room.name), HM.el('span', { class: 'tag' }, 'Room'))),
-      field('Name', room.name, (v) => { room.name = v; box.querySelector('h3').textContent = v; }),
+      field('Name', room.name, (v) => { room.name = v.trim() ? v : room.name; box.querySelector('h3').textContent = room.name; }),  // never empty (HOUSE-149)
       HM.el('p', { class: 'hint' }, `${inside.length ? `Inside: ${inside.join(', ')}.` : 'No device inside.'} Drag it to move it, use the bottom right corner to resize it.`),
       remove('Remove the room', () => { floor.rooms = floor.rooms.filter((r) => r !== room); }));
   } else if (item) {
@@ -71,7 +71,7 @@ function drawDetail() {
       remove('Take off the map', () => { floor.items = floor.items.filter((i) => i !== item); }));
   } else {
     box.replaceChildren(HM.el('div', { class: 'detail-head' }, HM.el('span', { class: 'detail-icon room-icon', 'aria-hidden': 'true' }), HM.el('div', {}, HM.el('h3', {}, floor.name), HM.el('span', { class: 'tag' }, 'Floor or area'))),
-      field('Name', floor.name, (v) => { floor.name = v; box.querySelector('h3').textContent = v; drawTabsOnly(); }),
+      field('Name', floor.name, (v) => { floor.name = v.trim() ? v : floor.name; box.querySelector('h3').textContent = floor.name; drawTabsOnly(); }),
       HM.el('p', { class: 'hint' }, `${floor.rooms.length} rooms, ${floor.items.length} devices. Tap a room or a device to change it; drag them to move them. `
         + 'The thick line is the outline of the floor: tap it and resize it from its bottom right corner; rooms stay inside it.'),
       remove('Remove this floor', () => { HM.state.map.floors.splice(mapEdit.floor, 1); mapEdit.floor = Math.max(0, mapEdit.floor - 1); }, HM.state.map.floors.length < 2));

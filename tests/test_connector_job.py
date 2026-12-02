@@ -220,3 +220,25 @@ def test_without_internet_the_readings_still_arrive(db, config, tmp_path):
 def test_add_on_settings_use_the_supervisor():
     settings = Settings.from_env({"SUPERVISOR_TOKEN": "abc"})
     assert (settings.ha_url, settings.ha_token) == ("http://supervisor/core", "abc")
+
+
+def test_each_part_tells_what_it_is_doing(db, config, tmp_path):
+    # HOUSE-149: in plain words, for the control page: a rebuild under way, the past weather to fetch, else the routine
+    from types import SimpleNamespace
+
+    from housemind.common.settings import Settings
+    from housemind.connector.job import Connector
+
+    service = SimpleNamespace(name="connector", db=db, config=config, activity=None)
+    connector = Connector(Settings.from_env({}))
+    with db:
+        db.execute(
+            "INSERT INTO rebuilds (start, end, reason, requested_at) VALUES (?, ?, 'import 1', ?)",
+            ("2018-03-01T00:00:00+00:00", "2019-01-01T00:00:00+00:00", "2026-03-01T00:00:00+00:00"),
+        )
+    connector.tell(service, datetime(2026, 3, 1, tzinfo=UTC))
+    assert service.activity == "Rebuilding the imported history: done up to 2018-03-01, it ends at 2019-01-01"
+    with db:
+        db.execute("DELETE FROM rebuilds")
+    connector.tell(service, datetime(2026, 3, 1, tzinfo=UTC))
+    assert service.activity == "Reading Home Assistant every 5 minutes"

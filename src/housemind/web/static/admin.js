@@ -64,6 +64,28 @@ async function act(promise, done) {
   }
 }
 
+// what each part of HouseMind is doing, as it tells it with its health every minute (HOUSE-149)
+const NOW_NAMES = { connector: 'Data', forecaster: 'Forecasts', planner: 'Plan', assistant: 'Assistant', web: 'Pages' };
+function showNow(services, forecasts) {
+  const rows = [];
+  for (const name of ['connector', 'forecaster', 'planner']) {
+    const s = services[name] || {};
+    const text = s.status === 'error' ? `Not working: ${s.error || 'see the log of the add-on'}`
+      : s.seconds_ago === null || s.seconds_ago === undefined ? 'Not answering yet: starting, or busy'
+        : s.activity || 'Working';
+    rows.push(el('li', { class: s.status === 'error' ? 'bad' : '' }, el('b', {}, `${NOW_NAMES[name]}: `), text));
+  }
+  // the PC, from the studies: at work on a study, or waiting for one
+  const studies = forecasts && !forecasts.error ? forecasts.studies : null;
+  if (studies && studies.pcs.length) {
+    const busy = studies.studying.length;
+    rows.push(el('li', {}, el('b', {}, 'PC: '), busy
+      ? `studying ${studies.studying.map((s) => `${s.quantity} ${s.horizon}`).join(', ')} since ${when(studies.studying[0].started_at)}`
+      : studies.due.length ? `a study is due (${studies.due[0].quantity}): the PC takes it when it starts or at 01:30` : 'paired, no study to run'));
+  }
+  $('now').replaceChildren(...rows);
+}
+
 function showServices(services) {
   $('services').replaceChildren(table(['Service', 'Status', 'Last signal', 'Error'],
     Object.entries(services).map(([name, s]) => [name, STATUS_LABELS[s.status] || s.status,
@@ -170,6 +192,7 @@ async function pairPc() {
 }
 
 let keepHistory = false;
+let pcServer = null;  // the address written in the file of the PC (HOUSE-149)
 
 async function downloadPcFile(server) {
   // one file for the PC, filled in by the web service (HOUSE-142): no repository, no command to edit
@@ -187,14 +210,21 @@ async function downloadPcFile(server) {
 
 function pairingCard(trainer) {
   if (!pairing || Date.now() > pairing.until) return null;
-  const server = `http://${location.hostname}:${trainer.port}`;
+  // the address the PC uses: a name such as "homeassistant" works in the browser but often not inside Docker, so an IP
+  // address (of the home network or of Tailscale) is safer; it can be changed here before the file is made (HOUSE-149)
+  pcServer = pcServer || `http://${location.hostname}:${trainer.port}`;
+  const named = !/^\[?[\d.:a-f]+\]?$/i.test(location.hostname);
   const command = 'docker compose -f housemind-pc.yaml up -d';
   return el('div', { class: 'card pairing' },
     el('p', {}, `Pairing code, valid ${pairing.valid_minutes} minutes and once:`),
     el('p', { class: 'code' }, pairing.code),
-    el('label', {}, el('input', { type: 'checkbox', checked: keepHistory ? 'checked' : null, onchange: (e) => { keepHistory = e.target.checked; } }),
-      ' Also keep the history of the home on the PC (Prometheus and Grafana)'),
-    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'primary', onclick: () => downloadPcFile(server) }, 'Download the file for the PC')),
+    el('label', {}, 'Address of HouseMind for the PC',
+      el('input', { value: pcServer, size: 34, onchange: (e) => { pcServer = e.target.value.trim(); } })),
+    named ? el('p', { class: 'hint warning' }, `"${location.hostname}" is a name: inside Docker it may not be found. Better an IP address `
+      + `of Home Assistant, of the home network or of Tailscale, for example http://100.x.y.z:${trainer.port}.`) : null,
+    el('label', { class: 'inline' }, el('input', { type: 'checkbox', checked: keepHistory ? 'checked' : null, onchange: (e) => { keepHistory = e.target.checked; } }),
+      'Also keep the history of the home on the PC (Prometheus and Grafana)'),
+    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'primary', onclick: () => downloadPcFile(pcServer) }, 'Download the file for the PC')),
     el('p', {}, 'On the PC, with Docker installed (Docker Desktop on Windows and macOS), in the folder of the file:'),
     el('pre', {}, command),
     el('div', { class: 'actions' }, el('button', {
@@ -203,8 +233,7 @@ function pairingCard(trainer) {
         try { await navigator.clipboard.writeText(command); message('Command copied', 'ok'); } catch (e) { message('Select the command and copy it', 'error'); }
       },
     }, 'Copy the command')),
-    el('p', { class: 'hint' }, `The file already holds the code, the address of Home Assistant as this browser reaches it (${server}; `
-      + 'from outside the home, put its Tailscale address in the file) and the trainer of this version. The PC asks every night at 01:30 '
+    el('p', { class: 'hint' }, 'The file already holds the code, the address above and the trainer of this version. The PC asks every night at 01:30 '
       + 'and studies only when a study is due; with the history, Grafana opens on http://127.0.0.1:3000 on the PC. '
       + 'To see what it does: docker logs -f housemind-trainer. More in docs/trainer.md.'));
 }
@@ -405,6 +434,7 @@ async function load() {
   const control = await api('GET', 'api/control');
   currency = control.currency || 'EUR';
   showServices(control.services);
+  showNow(control.services, control.forecasts);
   showDevices(control.modes);
   showForecasts(control.forecasts, control.trainer);
   showStudies(control.trainer, control.forecasts);
