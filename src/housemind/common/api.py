@@ -57,6 +57,7 @@ class Raw:
     content_type: str
     filename: str | None = None
     headers: dict | None = None
+    status: int = 200  # 302 with a Location header sends the browser to another page (HOUSE-149)
 
 
 def pattern(path):
@@ -115,7 +116,7 @@ class Api:
             def serve(self):
                 url = urlparse(self.path)
                 headers = {k.lower(): v for k, v in self.headers.items()}
-                request = ApiRequest(url.path, {}, parse_qs(url.query), headers=headers)
+                request = ApiRequest(url.path, {}, parse_qs(url.query, keep_blank_values=True), headers=headers)
                 request.peer = self.client_address[0]
                 try:
                     api.authorize(request)
@@ -138,7 +139,8 @@ class Api:
                     except json.JSONDecodeError:
                         return self.reply(400, {"error": "body is not JSON"})
                 try:
-                    return self.reply(200, handler(request))
+                    result = handler(request)
+                    return self.reply(result.status if isinstance(result, Raw) else 200, result)
                 except ApiError as e:
                     return self.reply(e.status, {"error": str(e)})
                 except (ValueError, KeyError, TypeError) as e:

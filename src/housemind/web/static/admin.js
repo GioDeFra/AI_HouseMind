@@ -329,23 +329,6 @@ function follow() {
   }, 5000);
 }
 
-// the rules and the contract as they are now, each changed from here (HOUSE-147)
-const BAND_NAMES = { F1: 'F1', F2: 'F2', F3: 'F3' };
-function showSettings(contract, rules) {
-  const parts = [];
-  if (contract) {
-    const prices = typeof contract.buy_eur_kwh === 'object'
-      ? Object.entries(contract.buy_eur_kwh).map(([band, p]) => `${BAND_NAMES[band] || band} ${number(p, 3)}`).join(' · ')
-      : number(contract.buy_eur_kwh, 3);
-    parts.push(el('p', {}, `Contract: ${contract.type === 'single' ? 'single price' : 'time bands'} ${prices} ${currency}/kWh, `
-      + `exported energy ${number(contract.sell_eur_kwh, 3)} ${currency}/kWh${contract.contracted_kw ? `, ${contract.contracted_kw} kW contracted` : ''}.`));
-  }
-  if (rules && !rules.error) {
-    parts.push(el('p', {}, `Rules: profile ${rules.profile || '-'}, comfort weight ${rules.comfort_level || '-'}, ${(rules.rules || []).length} rules`
-      + `${(rules.rules || []).some((r) => r.added) ? `, of which ${(rules.rules || []).filter((r) => r.added).length} added` : ''}.`));
-  }
-  $('settings').replaceChildren(...(parts.length ? parts : [el('p', { class: 'hint' }, 'Not available now.')]));
-}
 
 function bars(days) {
   return el('span', { class: 'bars', title: days.map(percent).join(' · ') },
@@ -439,8 +422,7 @@ async function load() {
   showForecasts(control.forecasts, control.trainer);
   showStudies(control.trainer, control.forecasts);
   showPc(control.trainer, control.forecasts);
-  showSettings(control.contract, control.rules);
-  showNight(control.night);
+  if (typeof startRules === 'function') startRules(control);  // the rules and the contract, edited here (HOUSE-149)
   showQuestions(control.questions);
   showQuality(control.quality);
   showWeather(control.weather);
@@ -473,21 +455,3 @@ $('delete-everything').addEventListener('click', () => {
   act(api('POST', 'api/delete-everything', { confirm: 'DELETE' }), 'All the data of the home has been deleted.');
 });
 window.addEventListener('DOMContentLoaded', start);
-
-// the night button (HOUSE-148), as on the dashboard: everyone is in bed until the next wake-up of the schedule
-function showNight(night) {
-  const on = Boolean(night && !night.error && night.on);
-  const button = $('night');
-  button.hidden = Boolean(!night || night.error);
-  button.classList.toggle('on', on);
-  button.setAttribute('aria-pressed', String(on));
-  button.textContent = on ? `🌙 Night until ${new Date(night.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : '🌙 Night';
-}
-
-$('night').addEventListener('click', async () => {
-  try {
-    showNight(await api('POST', 'api/night', { on: $('night').getAttribute('aria-pressed') !== 'true' }));
-  } catch (e) {
-    message(e.message, 'error');
-  }
-});

@@ -389,4 +389,11 @@ a.pill:hover, button.pill:hover { border-color: var(--accent); color: var(--ink)
 .rule.read-only { grid-template-columns: 34px minmax(0, 1fr); }
 .rule-value { margin: 0 2px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-weight: 600; }
 #no-pc .close { float: right; border: 0; background: transparent; color: inherit; font-size: 18px; cursor: pointer; line-height: 1; }  /* HOUSE-147 */
-.pill.night.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }  /* HOUSE-148 */
+.toggle-note { margin: 0; }  /* HOUSE-149 */
+.toggle:disabled { opacity: 0.5; cursor: default; }
+/* the heat pump and the car of the scene (HOUSE-149) */
+#heatPumpRing { stroke: transparent; }
+#heatPumpUnit.managed #heatPumpRing { stroke: #eb6834; }
+#heatPumpUnit.clickable { cursor: pointer; }
+#heatPumpUnit.clickable:hover #heatPumpRing, #heatPumpUnit.clickable:focus-visible #heatPumpRing { stroke: var(--accent); }
+#heatPumpUnit { outline: none; }

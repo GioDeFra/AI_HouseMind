@@ -13,10 +13,8 @@
   <div class="brand"><span class="mark" aria-hidden="true"></span>HouseMind</div>
   <nav class="pills">
     <span class="pill" id="planStatus">Loading…</span>
-    <a class="pill" href="./">Setup</a>
-    <a class="pill" href="admin.html">Control</a>
-    <!-- the night button (HOUSE-148): everyone is in bed, until the next wake-up -->
-    <button class="pill night" id="night" type="button" aria-pressed="false">🌙 Night</button>
+    <!-- the control page is for the administrators only: the link shows for them (HOUSE-149) -->
+    <a class="pill" href="admin.html" id="toControl" hidden>Control</a>
     <button class="pill" id="refresh" type="button">Refresh</button>
   </nav>
 </header>
@@ -26,6 +24,15 @@
   <p class="note" id="no-pc" hidden>💡 The forecasts could be better: a PC of the home with Docker can study them on the
     data of this home now and then. The administrator pairs it on the <a href="admin.html">control page</a>.
     <button type="button" id="no-pc-close" class="close" aria-label="Close">×</button></p>
+
+  <!-- the switches of the home, as in the prototype (HOUSE-148, HOUSE-149) -->
+  <section class="controls" aria-label="Switches of the home">
+    <div class="toggles">
+      <button class="toggle" id="nightButton" type="button" aria-pressed="false">Night</button>
+      <button class="toggle" id="climateButton" type="button" aria-pressed="false" hidden>Climate managed</button>
+    </div>
+    <p class="hint toggle-note" id="toggleNote"></p>
+  </section>
 
   <section class="stage" aria-label="The home now">
     <div id="scene" class="scene"></div>

@@ -146,8 +146,7 @@ def test_the_map_is_drawn_in_the_setup_and_saved_with_the_home(open_as, home):
 def test_a_family_member_cannot_open_the_setup_or_the_control_page(open_as, home):
     url, services, path = home
     page = open_as(FAMILY)
-    expect(page.locator("#message")).to_have_text("The setup is for Home Assistant administrators only.")
-    expect(page.locator("footer")).to_be_hidden()
+    expect(page).to_have_url(url + "dashboard.html")  # HOUSE-149: the server sends the family to the dashboard
     page.goto(url + "admin.html")
     expect(page.locator("#message")).to_have_text("This page is for Home Assistant administrators only.")
     expect(page.locator("#all-advice")).to_be_hidden()
