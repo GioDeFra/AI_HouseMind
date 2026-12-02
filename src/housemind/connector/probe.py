@@ -60,6 +60,7 @@ class Candidate:
     state_class: str | None
     history_days: int = 0
     five_minute_days: int = 0
+    has_statistics: bool | None = None  # any statistic at all, even of a few hours; None: as many days as history
     problems: list = field(default_factory=list)
 
     @property
@@ -120,7 +121,10 @@ def problems_of(c):
         found.append("energy with state_class measurement: it should be total or total_increasing")
     if c.state in ("unavailable", "unknown", ""):
         found.append(f"state is {c.state or 'empty'} right now")
-    if c.state_class is not None and c.history_days == 0:
+    # a sensor created today has hours of statistics, not yet a whole day: enough to choose it, its past can come
+    # from a CSV file (HOUSE-145)
+    has = c.has_statistics if c.has_statistics is not None else c.history_days > 0
+    if c.state_class is not None and not has:
         found.append("no long-term statistics yet")
     return found
 
@@ -211,6 +215,7 @@ def probe(ha, now):
     recent = days_with_data(ha, with_stats, now - RECENT, now, "5minute")
     for c in found:
         c.history_days, c.five_minute_days = history.get(c.entity, 0), recent.get(c.entity, 0)
+        c.has_statistics = c.entity in history or c.entity in recent
         c.problems = problems_of(c)
     return config, prefs, found
 

@@ -99,10 +99,14 @@ function showHome() {
 
 // the symbol of the chosen currency next to every price of the page (HOUSE-145)
 const SYMBOLS = { EUR: '€', USD: '$', GBP: '£', JPY: '¥', INR: '₹', AUD: 'A$', CAD: 'C$' };
-HM.symbol = () => SYMBOLS[HM.state.home.currency || 'EUR'] || `${HM.state.home.currency} `;
+HM.symbol = () => {
+  const code = $('home-currency').value || HM.state.home.currency || 'EUR';  // the choice on the page, saved or not
+  return SYMBOLS[code] || `${code} `;
+};
 function showCurrency() {
   const code = $('home-currency').value || 'EUR';
   document.querySelectorAll('.cur').forEach((n) => { n.textContent = SYMBOLS[code] || code; });
+  if (HM.showSpent) HM.showSpent();  // the assistant's spending, written before the currency was known
 }
 
 function bandsVisible() {
