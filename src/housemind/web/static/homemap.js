@@ -100,11 +100,12 @@ const HMap = (() => {
 
   // A first map from the rooms and floors already typed for the devices (HOUSE-126): rooms in a grid, devices inside.
   function fromDevices(devices) {
-    const floorNames = [...new Set(devices.map((d) => d.floor || 'Ground floor'))];
+    // a home without devices yet still starts with one floor and one room to draw on
+    const floorNames = devices.length ? [...new Set(devices.map((d) => d.floor || 'Ground floor'))] : ['Ground floor'];
     return {
       floors: floorNames.map((floorName, f) => {
         const here = devices.filter((d) => (d.floor || 'Ground floor') === floorName);
-        const roomNames = [...new Set(here.map((d) => d.room || 'Home'))];
+        const roomNames = here.length ? [...new Set(here.map((d) => d.room || 'Home'))] : ['Home'];
         const columns = Math.min(roomNames.length, 3), rows = Math.ceil(roomNames.length / columns);
         const w = snap((WIDTH - 80) / columns), h = snap(Math.min(300, (HEIGHT - 80) / rows));
         const rooms = roomNames.map((name, i) => ({ id: `r${f + 1}_${i + 1}`, name, x: 40 + (i % columns) * w, y: 40 + Math.floor(i / columns) * h, w, h }));

@@ -10,6 +10,8 @@ const mapId = (prefix) => `${prefix}${Date.now().toString(36)}${Math.floor(Math.
 function mapFloor() { return HM.state.map.floors[mapEdit.floor]; }
 
 function syncMap() {
+  // the devices of the boxes, as the devices step makes them, even when that step was skipped
+  syncDevices();
   // a device removed in the previous step leaves the map; a map not drawn yet starts from the rooms typed so far
   if (!HM.state.map || !HM.state.map.floors || !HM.state.map.floors.length) HM.state.map = HMap.fromDevices(HM.state.devices);
   const ids = new Set(HM.state.devices.map((d) => d.id));
