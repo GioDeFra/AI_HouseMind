@@ -18,6 +18,9 @@ RUN pip install --no-cache-dir . \
     && python -m pip uninstall -y pip \
     && rm -rf /usr/local/lib/python3*/ensurepip
 COPY deploy/mosquitto/acl /etc/housemind/acl
+# what the control page writes into the one file for a PC of the home (HOUSE-142, web/pc_file.py)
+COPY deploy/trainer.compose.yaml /etc/housemind/deploy/
+COPY deploy/monitoring /etc/housemind/deploy/monitoring
 RUN chown root:mosquitto /etc/housemind/acl && chmod 0640 /etc/housemind/acl
 # the launcher runs as root to prepare /data; each service then runs as this user, the broker as its own
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin housemind

@@ -72,6 +72,12 @@ services:
       API_PORT: "8080"
       LOG_LEVEL: INFO
       TRAINER_PORT: "8765"  # API for a paired PC of the home (D-54)
+      # the metrics it passes on to that PC (HOUSE-142)
+      CONNECTOR_METRICS: http://connector:9100/metrics
+      FORECASTER_METRICS: http://localhost:9100/metrics
+      PLANNER_METRICS: http://planner:9100/metrics
+      ASSISTANT_METRICS: http://assistant:9100/metrics
+      WEB_METRICS: http://web:9100/metrics
     ports:
       - "8765:8765"  # on the home network, so the PC can reach it
 

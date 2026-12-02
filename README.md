@@ -208,6 +208,10 @@ docker compose -f deploy/compose.yaml --profile monitoring up -d --build
 
 Prometheus answers on http://127.0.0.1:9090 and Grafana on http://127.0.0.1:3000 (user `admin`, password generated at the first start: `docker compose -f deploy/compose.yaml exec grafana cat /run/housemind/secrets/grafana`).
 
+In the add-on the metrics stay inside the container; with a paired PC the same Prometheus, alerts and dashboard
+run on the PC, which reads them through the trainer API with the token of the pairing
+([docs/trainer.md](docs/trainer.md), section 8).
+
 For the family, the connector writes four sensors in Home Assistant (`sensor.housemind_status`, `_data_age`, `_forecast`, `_saving`) and sends a notification to the phone (`NOTIFY_SERVICE`, for example `notify.mobile_app_<phone>`) when a service stops answering or the readings stop arriving, and again when the problem is over.
 
 ### Test home

@@ -35,6 +35,8 @@ class Settings:
     api_port: int = 0
     api_host: str = "0.0.0.0"  # noqa: S104 - one container per service in compose; 127.0.0.1 in the add-on
     api_urls: dict = field(default_factory=dict)
+    # where the forecaster reads the /metrics of each service, to pass them to a paired PC (HOUSE-142)
+    metrics_urls: dict = field(default_factory=dict)
     web_port: int = 0
     ingress_proxy: str = "172.30.32.2"
     web_dev_admin: bool = False
@@ -65,6 +67,7 @@ class Settings:
             api_port=int(env.get("API_PORT", "0")),
             api_host=env.get("API_HOST", "0.0.0.0"),  # noqa: S104
             api_urls={s: env[f"{s.upper()}_API"] for s in SERVICES if env.get(f"{s.upper()}_API")},
+            metrics_urls={s: env[f"{s.upper()}_METRICS"] for s in SERVICES if env.get(f"{s.upper()}_METRICS")},
             # the pages, through Ingress: only the Supervisor's proxy may call them (HOUSE-86)
             web_port=int(env.get("WEB_PORT", "0")),
             ingress_proxy=env.get("INGRESS_PROXY", "172.30.32.2"),

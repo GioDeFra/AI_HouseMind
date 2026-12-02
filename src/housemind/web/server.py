@@ -22,6 +22,7 @@ from housemind.common.presence import check_presence, decide, states_at
 from housemind import __version__
 from housemind.common.rules import ADDABLE, COMFORT_LABELS, LIMITS, PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
+from housemind.web.pc_file import pc_file
 
 log = logging.getLogger(__name__)
 ADMINS_FOR_S = 300
@@ -91,6 +92,7 @@ class Web(Api):
         self.route("POST", "/api/chat", lambda r: self.client("assistant").post("/chat", r.body))
         self.route("GET", "/api/llm", lambda r: self.client("assistant").get("/llm"))
         self.route("POST", "/api/trainer/pairing", lambda r: self.client("forecaster").post("/pairing", {}))
+        self.route("POST", "/api/trainer/pc-file", self.pc_file)
         self.route("GET", "/api/studies/{quantity}/{horizon}/drift", self.drift_report)
         self.route("PUT", "/api/llm", lambda r: self.client("assistant").put("/llm", r.body))
         self.route("PUT", "/api/modes/{device}", self.change_mode)
@@ -371,6 +373,21 @@ class Web(Api):
             "llm": self.part("assistant", "/spend"),
             "trainer": self.trainer_view(),
         }
+
+    def pc_file(self, request):
+        """The compose file for a PC of the home, with the code just given (HOUSE-142)."""
+        body = request.body or {}
+        try:
+            text = pc_file(
+                str(body.get("server", "")),
+                str(body.get("code", "")),
+                str(body.get("zone", "")),
+                f"{TRAINER_IMAGE}:{__version__}",
+                bool(body.get("history")),
+            )
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
+        return {"yaml": text}
 
     def trainer_view(self):
         """What the page needs to guide the pairing of a PC, also before the setup and with the trainer off."""

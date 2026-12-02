@@ -50,11 +50,17 @@ def test_everything_is_kept_under_data_and_the_apis_stay_inside():
         settings = Settings.from_env(env)
         assert str(settings.database(name)).startswith("/data/") and str(settings.house_config) == "/data/home.yaml"
         assert str(settings.mqtt_secrets) == "/data/secrets" and settings.mqtt_host == "127.0.0.1"
-        assert settings.api_host == "127.0.0.1" and settings.metrics_port == 0
+        # the metrics of each service only inside the container, on a port of its own (HOUSE-142)
+        assert settings.api_host == "127.0.0.1" and settings.metrics_port == addon.METRICS_PORTS[name]
         assert set(settings.api_urls) == set(addon.API_PORTS) - {name}
     assert Settings.from_env(envs["web"]).web_port == 8099 and "TRAINER_PORT" not in envs["forecaster"]
     on = addon.service_env("forecaster", {**addon.OPTIONS, "trainer": True}, BASE)
     assert Settings.from_env(on).trainer_port == addon.TRAINER_PORT
+    # with a PC that may train, the forecaster reads the metrics of every service to pass them on (HOUSE-142)
+    assert Settings.from_env(on).metrics_urls == {
+        s: f"http://127.0.0.1:{port}/metrics" for s, port in addon.METRICS_PORTS.items()
+    }
+    assert Settings.from_env(envs["forecaster"]).metrics_urls == {}
     # the pages know the trainer is on and link the add-on's configuration (HOUSE-140)
     web = Settings.from_env(
         addon.service_env("web", {**addon.OPTIONS, "trainer": True}, {**BASE, "HOSTNAME": "625bac82-housemind"})

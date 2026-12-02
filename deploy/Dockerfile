@@ -13,6 +13,9 @@ RUN pip install --no-cache-dir . \
     && python -m pip uninstall -y pip \
     && rm -rf /usr/local/lib/python3*/ensurepip
 COPY houses ./houses
+# the sources of the one file for a PC of the home, written by the control page (HOUSE-142)
+COPY deploy/trainer.compose.yaml /etc/housemind/deploy/
+COPY deploy/monitoring /etc/housemind/deploy/monitoring
 # the services never run as root: a service that is taken over cannot touch the rest of the system
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin housemind \
     && mkdir -p /data /run/housemind/testhome && chown housemind /data /run/housemind/testhome

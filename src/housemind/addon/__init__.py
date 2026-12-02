@@ -30,6 +30,7 @@ USER = "housemind"
 WEB_PORT = 8099  # ingress_port in housemind/config.yaml
 API_PORTS = {"connector": 8081, "forecaster": 8082, "planner": 8083, "assistant": 8084}
 TRAINER_PORT = 8765  # the add-on's one port on the home network, for a PC that trains (D-54)
+METRICS_PORTS = {"connector": 9101, "forecaster": 9102, "planner": 9103, "assistant": 9104, "web": 9105}
 MQTT_PORT = 1883
 RESTART_S, MAX_RESTART_S = 2, 300
 OPTIONS = {"log_level": "info", "notify_service": "notify.notify", "trainer": False, "history_days": 365}
@@ -83,7 +84,8 @@ def service_env(name, options, base, data=DATA):
         "MQTT_PORT": str(MQTT_PORT),
         "MQTT_SECRETS": str(data / "secrets"),
         "LOG_LEVEL": str(options["log_level"]).upper(),
-        "API_HOST": "127.0.0.1",
+        "API_HOST": "127.0.0.1",  # the metrics too: only inside the container
+        "METRICS_PORT": str(METRICS_PORTS[name]),
         "PYTHONUNBUFFERED": "1",
     }
     if name in API_PORTS:
@@ -100,6 +102,8 @@ def service_env(name, options, base, data=DATA):
             env["SUPERVISOR_TOKEN"] = base["SUPERVISOR_TOKEN"]
     if name in ("forecaster", "web") and options["trainer"]:  # the web service only tells the pages it is on
         env["TRAINER_PORT"] = str(TRAINER_PORT)
+    if name == "forecaster" and options["trainer"]:  # passed on to the paired PC, behind its token (HOUSE-142)
+        env |= {f"{s.upper()}_METRICS": f"http://127.0.0.1:{port}/metrics" for s, port in METRICS_PORTS.items()}
     return env
 
 

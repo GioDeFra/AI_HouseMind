@@ -49,7 +49,7 @@ NOTIFICATIONS = Counter("housemind_notifications_total", "Notifications sent to 
 COMMANDS = Counter("housemind_commands_total", "Commands to the devices, by what became of them", ["device", "result"])
 
 
-def serve(port):
+def serve(port, host="0.0.0.0"):  # noqa: S104 - one container per service in compose; 127.0.0.1 in the add-on
     """Expose /metrics on ``port`` (0: off). Only on the internal network: the port is never published."""
     if port:
-        start_http_server(port)
+        start_http_server(port, addr=host)

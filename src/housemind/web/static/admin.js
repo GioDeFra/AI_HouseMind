@@ -168,20 +168,33 @@ async function pairPc() {
   }
 }
 
+let keepHistory = false;
+
+async function downloadPcFile(server) {
+  // one file for the PC, filled in by the web service (HOUSE-142): no repository, no command to edit
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Rome';
+    const found = await api('POST', 'api/trainer/pc-file', { server, code: pairing.code, zone, history: keepHistory });
+    const link = el('a', { href: URL.createObjectURL(new Blob([found.yaml], { type: 'text/yaml' })), download: 'housemind-pc.yaml' });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } catch (e) {
+    message(e.message, 'error');
+  }
+}
+
 function pairingCard(trainer) {
   if (!pairing || Date.now() > pairing.until) return null;
   const server = `http://${location.hostname}:${trainer.port}`;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Rome';
-  // the same limits as deploy/trainer.compose.yaml: low priority, bounded, read-only, its own volume
-  const command = ['docker run -d --name housemind-trainer --restart unless-stopped',
-    '--cpu-shares 256 --cpus 2 --memory 4g --read-only --tmpfs /tmp --security-opt no-new-privileges:true',
-    `-v housemind-trainer:/state -e TZ=${zone}`,
-    `-e HOUSEMIND_SERVER=${server} -e HOUSEMIND_CODE=${pairing.code}`,
-    trainer.image].join(' ');
+  const command = 'docker compose -f housemind-pc.yaml up -d';
   return el('div', { class: 'card pairing' },
     el('p', {}, `Pairing code, valid ${pairing.valid_minutes} minutes and once:`),
     el('p', { class: 'code' }, pairing.code),
-    el('p', {}, 'On the PC, with Docker installed (Docker Desktop on Windows and macOS), paste in a terminal:'),
+    el('label', {}, el('input', { type: 'checkbox', checked: keepHistory ? 'checked' : null, onchange: (e) => { keepHistory = e.target.checked; } }),
+      ' Also keep the history of the home on the PC (Prometheus and Grafana)'),
+    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'primary', onclick: () => downloadPcFile(server) }, 'Download the file for the PC')),
+    el('p', {}, 'On the PC, with Docker installed (Docker Desktop on Windows and macOS), in the folder of the file:'),
     el('pre', {}, command),
     el('div', { class: 'actions' }, el('button', {
       type: 'button',
@@ -189,9 +202,10 @@ function pairingCard(trainer) {
         try { await navigator.clipboard.writeText(command); message('Command copied', 'ok'); } catch (e) { message('Select the command and copy it', 'error'); }
       },
     }, 'Copy the command')),
-    el('p', { class: 'hint' }, `${server} is Home Assistant as this browser reaches it; from outside the home, use its Tailscale `
-      + 'address instead. The PC then asks every night at 01:30 (HOUSEMIND_TRAINER_AT to change it) and the study works only when '
-      + 'one is due. To see what it does: docker logs -f housemind-trainer. More in docs/trainer.md.'));
+    el('p', { class: 'hint' }, `The file already holds the code, the address of Home Assistant as this browser reaches it (${server}; `
+      + 'from outside the home, put its Tailscale address in the file) and the trainer of this version. The PC asks every night at 01:30 '
+      + 'and studies only when a study is due; with the history, Grafana opens on http://127.0.0.1:3000 on the PC. '
+      + 'To see what it does: docker logs -f housemind-trainer. More in docs/trainer.md.'));
 }
 
 function lastStudies(studies) {
@@ -211,7 +225,7 @@ function showStudies(trainer, forecasts) {
   step(trainer.enabled, 'Turn on "trainer" in the add-on\'s Configuration, give port 8765 a number under Network and restart the add-on.',
     !trainer.enabled && trainer.addon_config ? [' ', el('a', { href: trainer.addon_config, target: '_top' }, 'Open the add-on configuration')] : null);
   const paired = Boolean(studies && studies.pcs.length);
-  step(paired, 'Pair a PC with Docker: the button gives a code and the command to paste on it.');
+  step(paired, 'Pair a PC with Docker: the button gives a code and a file for the PC, started with one command.');
   const ready = trainer.set_up && trainer.enabled && studies;
   const parts = [el('ol', { class: 'steps-list' }, steps),
     el('div', { class: 'actions' }, el('button', { type: 'button', disabled: ready ? null : 'disabled', onclick: pairPc }, paired ? 'Pair another PC' : 'Pair a PC')),
