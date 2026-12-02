@@ -91,7 +91,15 @@ def test_a_study_is_due_the_first_time_then_when_the_data_double_or_after_three_
     assert due_reason(db, "consumption", now) == "first study"
     first = request(db, "consumption", "first study", now)
     assert first and request(db, "consumption", "first study", now) is None  # one at a time
-    assert due(db) == [{"id": first, "quantity": "consumption", "horizon": "24h", "reason": "first study"}]
+    assert due(db) == [
+        {
+            "id": first,
+            "quantity": "consumption",
+            "horizon": "24h",
+            "reason": "first study",
+            "requested_at": now.isoformat(),
+        }
+    ]
     with db:
         db.execute("UPDATE studies SET status = 'done', finished_at = ? WHERE id = ?", (now.isoformat(), first))
     assert due_reason(db, "consumption", now + timedelta(days=1)) is None

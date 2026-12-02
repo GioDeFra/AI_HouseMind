@@ -90,13 +90,15 @@ def service_env(name, options, base, data=DATA):
         env["API_PORT"] = str(API_PORTS[name])
     if name == "web":
         env["WEB_PORT"] = str(WEB_PORT)
+        if base.get("HOSTNAME"):  # the Supervisor names the container after the slug, with dashes
+            env["ADDON_SLUG"] = base["HOSTNAME"].replace("-", "_")
     env |= {f"{s.upper()}_API": f"http://127.0.0.1:{port}" for s, port in API_PORTS.items() if s != name}
     if name == "connector":
         env["NOTIFY_SERVICE"] = str(options["notify_service"])
         env["HISTORY_DAYS"] = str(options["history_days"])
         if base.get("SUPERVISOR_TOKEN"):
             env["SUPERVISOR_TOKEN"] = base["SUPERVISOR_TOKEN"]
-    if name == "forecaster" and options["trainer"]:
+    if name in ("forecaster", "web") and options["trainer"]:  # the web service only tells the pages it is on
         env["TRAINER_PORT"] = str(TRAINER_PORT)
     return env
 

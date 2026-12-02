@@ -143,3 +143,23 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
           docker tag "$IMAGE:ci" "$IMAGE:${GITHUB_REF_NAME#v}"
           docker push "$IMAGE:${GITHUB_REF_NAME#v}"
+
+  trainer:
+    name: Trainer image for a PC of the home (release tags)
+    # the PC runs it with one docker run, the command the control page shows (HOUSE-140); x86 and ARM PCs, Macs too
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/giodefra/housemind-trainer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and publish
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker buildx build --file deploy/trainer/Dockerfile --platform linux/amd64,linux/arm64 \
+            --tag "$IMAGE:${GITHUB_REF_NAME#v}" --push .

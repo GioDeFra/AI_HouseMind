@@ -114,7 +114,11 @@ function showDevices(modes) {
       RESULT_LABELS[c.result] || c.result, c.detail || ''])));
 }
 
-function showForecasts(status) {
+function showForecasts(status, trainer) {
+  if (failed(status) && trainer && !trainer.set_up) {
+    $('forecasts').replaceChildren(el('p', { class: 'hint' }, 'The forecasts start once the setup is saved.'));
+    return;
+  }
   if (failed(status)) { $('forecasts').replaceChildren(failed(status)); return; }
   const parts = status.quantities.map((q) => el('div', {},
     el('h3', {}, `${q.quantity}: ${q.in_use === status.baseline ? 'baseline rule' : `model ${q.in_use}`}`),
@@ -127,7 +131,7 @@ function showForecasts(status) {
     el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'primary', onclick: () => act(api('POST', `api/training/${p.quantity}`, { approve: true }), 'Training approved') }, 'Approve'),
       el('button', { type: 'button', onclick: () => act(api('POST', `api/training/${p.quantity}`, { approve: false }), 'Training refused for 7 days') }, 'Refuse'))));
-  $('forecasts').replaceChildren(...pending, ...parts, ...showStudies(status.studies));
+  $('forecasts').replaceChildren(...pending, ...parts);
 }
 
 function showQuestions(found) {
@@ -164,45 +168,67 @@ async function pairPc() {
   }
 }
 
-function pairingCard(port) {
+function pairingCard(trainer) {
   if (!pairing || Date.now() > pairing.until) return null;
-  const server = `http://${location.hostname}:${port || 8765}`;
-  const command = `HOUSEMIND_SERVER=${server} HOUSEMIND_CODE=${pairing.code} docker compose -f deploy/trainer.compose.yaml up -d --build`;
+  const server = `http://${location.hostname}:${trainer.port}`;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Rome';
+  // the same limits as deploy/trainer.compose.yaml: low priority, bounded, read-only, its own volume
+  const command = ['docker run -d --name housemind-trainer --restart unless-stopped',
+    '--cpu-shares 256 --cpus 2 --memory 4g --read-only --tmpfs /tmp --security-opt no-new-privileges:true',
+    `-v housemind-trainer:/state -e TZ=${zone}`,
+    `-e HOUSEMIND_SERVER=${server} -e HOUSEMIND_CODE=${pairing.code}`,
+    trainer.image].join(' ');
   return el('div', { class: 'card pairing' },
-    el('p', {}, 'Pairing code, valid ', `${pairing.valid_minutes} minutes and once:`),
+    el('p', {}, `Pairing code, valid ${pairing.valid_minutes} minutes and once:`),
     el('p', { class: 'code' }, pairing.code),
-    el('p', {}, 'On the PC, with Docker installed, from the folder of the HouseMind repository:'),
+    el('p', {}, 'On the PC, with Docker installed (Docker Desktop on Windows and macOS), paste in a terminal:'),
     el('pre', {}, command),
-    el('p', { class: 'hint' }, `${server} is the address of Home Assistant as this browser reaches it, with the port of the add-on's `
-      + 'Network settings. From outside the home use the Tailscale address of Home Assistant. Windows and macOS: docs/trainer.md.'));
+    el('div', { class: 'actions' }, el('button', {
+      type: 'button',
+      onclick: async () => {
+        try { await navigator.clipboard.writeText(command); message('Command copied', 'ok'); } catch (e) { message('Select the command and copy it', 'error'); }
+      },
+    }, 'Copy the command')),
+    el('p', { class: 'hint' }, `${server} is Home Assistant as this browser reaches it; from outside the home, use its Tailscale `
+      + 'address instead. The PC then asks every night at 01:30 (HOUSEMIND_TRAINER_AT to change it) and the study works only when '
+      + 'one is due. To see what it does: docker logs -f housemind-trainer. More in docs/trainer.md.'));
 }
 
-function showStudies(studies) {
-  if (!studies) return [];
-  const last = Object.entries(studies.last).map(([name, s]) => el('li', {},
+function lastStudies(studies) {
+  return Object.entries(studies.last).map(([name, s]) => el('li', {},
     `${name}: study of ${when(s.finished_at)}, window ${s.window}, pinball ${number(s.pinball)} (baseline rule ${number(s.baseline_pinball)}), coverage ${percent(s.coverage)}`,
     s.drift_report
       ? [' · ', el('a', { href: `api/studies/${encodeURIComponent(s.quantity)}/${encodeURIComponent(s.horizon)}/drift`, target: '_blank', rel: 'noopener' }, 'Drift report (Evidently)')]
       : ' · no drift report'));
-  const pcs = studies.pcs.length
-    ? `Paired PCs: ${studies.pcs.map((p) => `${p.name} (last request ${p.last_seen_at ? when(p.last_seen_at) : 'never'})`).join(', ')}.`
-    : 'No paired PC.';
-  const due = studies.due.length ? `Studies to run: ${studies.due.map((s) => `${s.quantity} (${s.reason})`).join(', ')}.` : 'No study to run.';
-  const off = !studies.trainer_port;
-  return [el('h3', {}, 'Study on a PC of the home'),
-    el('p', { class: 'hint' }, 'A PC of the home repeats every night, at the lowest priority, the study of the forecasts on the data '
-      + 'of this home and sends back only the model, which is used if it beats the current one. The data leave the PC once the study is sent.'),
-    el('p', {}, `${pcs} ${due}`),
-    studies.waiting_for_pc || !studies.pcs.length
-      ? el('p', { class: 'hint' }, 'No PC is running the study: the home stays on the baseline rule or on the current model, retrained every week.')
-      : null,
-    off
-      ? el('p', { class: 'error' }, 'The "trainer" option of the add-on is off: turn it on in Settings → Add-ons → HouseMind → Configuration, '
-        + 'give port 8765 a number under Network and restart the add-on.')
-      : null,
-    el('div', { class: 'actions' }, el('button', { type: 'button', disabled: off ? 'disabled' : null, onclick: pairPc }, 'Pair a PC')),
-    off ? null : pairingCard(studies.trainer_port),
-    last.length ? el('ul', {}, last) : null];
+}
+
+// the section guides step by step: setup, then the add-on's option, then the code, then what the PC did
+function showStudies(trainer, forecasts) {
+  const studies = forecasts && !forecasts.error ? forecasts.studies : null;
+  const steps = [];
+  const step = (done, text, extra) => steps.push(el('li', { class: done ? 'done' : '' }, done ? '✓ ' : '', text, extra || null));
+  step(trainer.set_up, 'Save the setup: the study needs the data of the home.');
+  step(trainer.enabled, 'Turn on "trainer" in the add-on\'s Configuration, give port 8765 a number under Network and restart the add-on.',
+    !trainer.enabled && trainer.addon_config ? [' ', el('a', { href: trainer.addon_config, target: '_top' }, 'Open the add-on configuration')] : null);
+  const paired = Boolean(studies && studies.pcs.length);
+  step(paired, 'Pair a PC with Docker: the button gives a code and the command to paste on it.');
+  const ready = trainer.set_up && trainer.enabled && studies;
+  const parts = [el('ol', { class: 'steps-list' }, steps),
+    el('div', { class: 'actions' }, el('button', { type: 'button', disabled: ready ? null : 'disabled', onclick: pairPc }, paired ? 'Pair another PC' : 'Pair a PC')),
+    ready ? pairingCard(trainer) : null];
+  if (studies) {
+    const pcs = paired
+      ? `Paired PCs: ${studies.pcs.map((p) => `${p.name} (last request ${p.last_seen_at ? when(p.last_seen_at) : 'never'})`).join(', ')}.`
+      : 'No paired PC.';
+    const due = studies.due.length ? `Studies to run: ${studies.due.map((s) => `${s.quantity} (${s.reason})`).join(', ')}.` : 'No study to run.';
+    parts.push(el('p', {}, `${pcs} ${due}`));
+    if (paired && studies.waiting_for_pc) parts.push(el('p', { class: 'hint' }, 'The paired PC has not run the due study for two weeks: is it on at the time of the study?'));
+    const last = lastStudies(studies);
+    if (last.length) parts.push(el('ul', {}, last));
+  } else if (trainer.set_up) {
+    parts.push(el('p', { class: 'hint' }, 'The forecasts are starting: the studies show here in a minute.'));
+  }
+  $('studies').replaceChildren(...parts);
 }
 
 function bars(days) {
@@ -270,7 +296,8 @@ async function load() {
   const control = await api('GET', 'api/control');
   showServices(control.services);
   showDevices(control.modes);
-  showForecasts(control.forecasts);
+  showForecasts(control.forecasts, control.trainer);
+  showStudies(control.trainer, control.forecasts);
   showQuestions(control.questions);
   showQuality(control.quality);
   showAnnotations(control.annotations);

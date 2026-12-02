@@ -448,6 +448,7 @@ function show(data) {
   renderForecasts(data);
   renderMap(data);
   renderRules(data);
+  $('no-pc').hidden = !data.no_pc;  // a study has waited four weeks and no PC is paired
 }
 
 async function load() {

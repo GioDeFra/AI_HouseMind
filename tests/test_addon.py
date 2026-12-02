@@ -55,6 +55,11 @@ def test_everything_is_kept_under_data_and_the_apis_stay_inside():
     assert Settings.from_env(envs["web"]).web_port == 8099 and "TRAINER_PORT" not in envs["forecaster"]
     on = addon.service_env("forecaster", {**addon.OPTIONS, "trainer": True}, BASE)
     assert Settings.from_env(on).trainer_port == addon.TRAINER_PORT
+    # the pages know the trainer is on and link the add-on's configuration (HOUSE-140)
+    web = Settings.from_env(
+        addon.service_env("web", {**addon.OPTIONS, "trainer": True}, {**BASE, "HOSTNAME": "625bac82-housemind"})
+    )
+    assert web.trainer_port == addon.TRAINER_PORT and web.addon_slug == "625bac82_housemind"
 
 
 def test_the_options_of_the_supervisor_with_their_defaults(tmp_path):
