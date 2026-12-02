@@ -214,6 +214,10 @@ class Web(Api):
         for change in changes:
             if change["replaced"] and answer.get("continues"):
                 continue
+            # only a mistake of the setup corrected (a sensor in the wrong box): the history stays the home's own,
+            # but a switch of the heat pump is a real change all the same (HOUSE-149)
+            if answer.get("correction") and not change.get("mode"):
+                continue
             self.client("connector").post(
                 "/annotations",
                 {
@@ -370,6 +374,7 @@ class Web(Api):
                 "status": "ok" if name == "web" else (event.status if event else "unknown"),
                 "seconds_ago": 0 if name == "web" else age,
                 "error": event.error if event else None,
+                "activity": event.activity if event else None,  # HOUSE-149
             }
         return {
             "services": services,

@@ -54,6 +54,8 @@ class Health(Event):
     status: Literal["starting", "ok", "error", "stopping"]
     last_work_at: datetime | None = None
     error: str | None = None
+    # what the service is doing now, in plain words, for the control page (HOUSE-149)
+    activity: str | None = None
 
 
 class ReadingsReady(Event):

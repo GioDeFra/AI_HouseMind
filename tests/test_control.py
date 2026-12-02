@@ -295,7 +295,7 @@ def test_only_administrators_see_the_control_page(page):
     web.on_health(None, Health(source="forecaster", status="error", error="no data", sent_at=NOW))
     status, control = ask(url, "/api/control", user="u1")
     assert status == 200
-    assert control["services"]["planner"] == {"status": "ok", "seconds_ago": 30, "error": None}
+    assert control["services"]["planner"] == {"status": "ok", "seconds_ago": 30, "error": None, "activity": None}
     assert control["services"]["forecaster"]["error"] == "no data"
     assert control["services"]["connector"]["status"] == "unknown"
     assert control["llm"] == {"error": "assistant down"}  # one service down leaves only its part empty
@@ -403,3 +403,13 @@ def test_the_control_page_shows_the_contract_and_the_rules(tmp_path):
     shown = web.control(None)
     assert shown["contract"]["type"] == "time_bands" and shown["currency"] == "EUR"
     assert shown["rules"]["profile"] == "balanced"
+
+
+def test_the_control_page_says_what_each_part_is_doing(tmp_path):
+    # HOUSE-149: the health of each service carries its activity, in plain words
+    web = Web(web_settings(tmp_path), clients={}, now=lambda: NOW)
+    web.on_health(
+        None, Health(source="forecaster", status="ok", activity="Forecasting every hour with the model of pv")
+    )
+    shown = web.control(None)["services"]["forecaster"]
+    assert shown["activity"] == "Forecasting every hour with the model of pv"

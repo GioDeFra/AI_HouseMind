@@ -147,6 +147,7 @@ class Forecaster:
             quarter = floor(now, QUARTER)
             if self.last_quarter.get(quantity) != quarter and self.forecast_2h(service, quantity, home, quarter):
                 self.last_quarter[quantity] = quarter
+        service.activity = self.what_now(service)
         plans_devices = any(d.kind != "battery" for d in service.config.devices)
         if self.last_devices != today and plans_devices and has_data(service.db, "consumption"):
             # a device model that fails to fit must not stop the forecasts: its device keeps its own controller
@@ -155,6 +156,25 @@ class Forecaster:
             except Exception:
                 log.exception("device models not fitted")
             self.last_devices = today
+
+    def what_now(self, service):
+        """What the forecaster does, in plain words, for the control page (HOUSE-149)."""
+        with_model, waiting = [], []
+        for quantity in self.quantities(service.config):
+            row = champion(service.db, quantity)
+            if row is not None:
+                with_model.append(quantity)
+                continue
+            change = since_change(service.db, quantity)
+            waiting.append(f"{quantity} (since {change:%Y-%m-%d})" if change else quantity)
+        parts = []
+        if with_model:
+            parts.append(f"Forecasting every hour with the model of {', '.join(with_model)}")
+        if waiting:
+            parts.append(
+                f"Base rule for {', '.join(waiting)}: a model needs four weeks of data of the home, ending today"
+            )
+        return "; ".join(parts) or "Waiting for the first readings"
 
     def sources_of(self, service, quantity, home, horizon="24h"):
         """The sources a model of ``quantity`` reads here: the home's, with the extra sensors its study kept."""

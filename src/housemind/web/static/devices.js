@@ -135,27 +135,47 @@ function intervalNote() {
   return HM.el('div', { class: `interval ${!found.regular || hourly ? 'warning' : ''}` }, HM.el('p', {}, found.error || found.text), choose);
 }
 
+// the import as a list (HOUSE-149): the file, the time, then one row per column with its first values, the sensor
+// it goes to and its unit; nothing to scroll sideways
 function showMapping() {
   const { preview, mapping, sensors } = upload;
-  const sensorOptions = [['', '—'], ...sensors.map((s) => [s.source, `${s.source} (${s.role})`])];
-  const head = preview.header.map((column) => {
-    if (column === mapping.time_column) return HM.el('th', {}, column, HM.el('br'), HM.el('small', {}, 'time'));
-    return HM.el('th', {}, column, HM.el('br'), select(sensorOptions, mapping.columns[column] || '', (v) => {
-      if (v) mapping.columns[column] = v; else delete mapping.columns[column];
-      const sensor = sensors.find((s) => s.source === v);
-      if (sensor && !mapping.units[column]) mapping.units[column] = sensor.unit;
-    }));
+  const sensorOptions = [['', '— not imported'], ...sensors.map((s) => [s.source, `${s.source} (${s.role})`])];
+  const timeAt = preview.header.indexOf(mapping.time_column);
+  const offset = timeAt >= 0 && preview.rows.length && /([+-]\d\d:?\d\d|Z)$/.test(String(preview.rows[0][timeAt]).trim());
+  const columns = preview.header.filter((c) => c !== mapping.time_column);
+  const matched = columns.filter((c) => mapping.columns[c]).length;
+  const rows = columns.map((column) => {
+    const at = preview.header.indexOf(column);
+    const first = preview.rows.slice(0, 3).map((r) => r[at]).filter((v) => v !== '' && v !== undefined).join(' · ');
+    const sensor = sensors.find((x) => x.source === mapping.columns[column]);
+    return HM.el('tr', { class: mapping.columns[column] ? '' : 'ignored' },
+      HM.el('td', {}, HM.el('b', {}, column)),
+      HM.el('td', {}, HM.el('small', {}, first || '—')),
+      HM.el('td', {}, select(sensorOptions, mapping.columns[column] || '', (v) => {
+        if (v) mapping.columns[column] = v; else delete mapping.columns[column];
+        const chosen = sensors.find((x) => x.source === v);
+        if (chosen) mapping.units[column] = chosen.unit;
+        showMapping();
+      })),
+      HM.el('td', {}, sensor ? (mapping.units[column] || sensor.unit) : '—'));
   });
   $('csv-mapping').replaceChildren(
+    HM.el('h3', {}, '1. The file'),
     intervalNote(),
+    HM.el('h3', {}, '2. The time'),
     HM.el('div', { class: 'grid' },
       HM.el('label', {}, 'Time column', select(preview.header.map((c) => [c, c]), mapping.time_column, (v) => { mapping.time_column = v; showMapping(); })),
       HM.el('label', {}, 'Time format', HM.el('input', { value: mapping.time_format || '', placeholder: 'ISO 8601', onchange: (e) => { mapping.time_format = e.target.value || null; } })),
       HM.el('label', {}, 'Time zone', HM.el('input', { value: mapping.timezone, onchange: (e) => { mapping.timezone = e.target.value; } })),
       HM.el('label', {}, 'Decimal separator', select([['.', 'point'], [',', 'comma']], mapping.decimal, (v) => { mapping.decimal = v; }))),
-    HM.el('table', {}, HM.el('thead', {}, HM.el('tr', {}, head)),
-      HM.el('tbody', {}, preview.rows.map((row) => HM.el('tr', {}, row.map((v) => HM.el('td', {}, v)))))),
-    HM.el('button', { type: 'button', class: 'primary', onclick: importFile }, 'Import'));
+    HM.el('p', { class: 'hint' }, offset
+      ? 'The times of this file carry their offset from UTC (for example +00:00): the time zone is not needed for them.'
+      : 'The times of this file carry no offset from UTC: the time zone says in which local time they are written.'),
+    HM.el('h3', {}, `3. The columns: ${matched} of ${columns.length} go to a sensor`),
+    HM.el('table', { class: 'csv-columns' },
+      HM.el('thead', {}, HM.el('tr', {}, ['Column of the file', 'First values', 'Goes to the sensor', 'Unit'].map((t) => HM.el('th', {}, t)))),
+      HM.el('tbody', {}, rows)),
+    HM.el('div', { class: 'actions' }, HM.el('button', { type: 'button', class: 'primary', onclick: importFile, disabled: matched ? null : 'disabled' }, 'Import')));
 }
 
 async function readFile(event) {
@@ -198,6 +218,6 @@ async function showImports() {
 }
 
 HM.addStep({ id: 'devices', title: 'Devices', show: showDevices }, 'summary');
-HM.addStep({ id: 'history', title: 'CSV history', show: showImports });
+HM.addStep({ id: 'history', title: 'CSV history (after saving)', show: showImports });
 $('add-device').addEventListener('click', addDevice);
 $('csv-file').addEventListener('change', readFile);

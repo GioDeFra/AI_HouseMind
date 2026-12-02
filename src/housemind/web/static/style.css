@@ -302,3 +302,11 @@ footer button { min-width: 96px; }
 .state.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
 #pc-gain { margin: 6px 0 10px; }
 .pill.night.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }  /* HOUSE-148 */
+/* what the home server is doing now (HOUSE-149) */
+.now-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.now-list li.bad { color: var(--error); }
+/* the columns of a CSV file, one row each (HOUSE-149) */
+.csv-columns { width: 100%; }
+.csv-columns select { width: 100%; }
+.csv-columns tr.ignored td { color: var(--ink-3); }
+.hint.warning { color: var(--warning); }  /* HOUSE-149 */

@@ -303,6 +303,13 @@ class Planner:
         if reason == "hourly":  # a plan made again for the same hour does not move the state
             self.advance(service.db, known, plan)
         self.last_plan = plan
+        # what the planner does, in plain words, for the control page (HOUSE-149)
+        made = self.clock().astimezone(tz)
+        service.activity = (
+            f"Safe plan at {made:%H:%M}: {plan.reason}"
+            if plan.fallback
+            else f"Plan made at {made:%H:%M} for the next 24 hours; a new one every hour and when something changes"
+        )
         plan_id = self.store(service.db, plan, reason)
         buy = [buy_price(config.tariff, t.astimezone(tz)) for t in plan.times]
         sell = [config.tariff.sell_eur_kwh] * len(plan.times)

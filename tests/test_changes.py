@@ -94,6 +94,11 @@ def test_the_setup_page_writes_a_dated_change_for_the_quantity_touched(tmp_path)
         swap = {"date": "2026-05-01T00:00:00+02:00", "continues": True}
         status, saved = ask(url, "/api/setup/save", user="u1", body={**swapped, "change": swap}, method="POST")
         assert status == 200 and saved["noted"] == []
+        # HOUSE-149: only a mistake of the setup corrected: the history stays usable, nothing is noted
+        fixed = draft(boxes={**swapped["boxes"], "water_heater": []}, sensors=swapped["sensors"])
+        correction = {"date": "2026-05-02T00:00:00+02:00", "correction": True}
+        status, saved = ask(url, "/api/setup/save", user="u1", body={**fixed, "change": correction}, method="POST")
+        assert status == 200 and saved["noted"] == []
     finally:
         server.shutdown()
 

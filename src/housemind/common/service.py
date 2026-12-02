@@ -80,6 +80,7 @@ class Service:
         self.db = open_store(self.settings.database(name), migrations)
         self.bus = Bus(name, self.settings.mqtt_host, self.settings.mqtt_port, password)
         self.last_work_at = None
+        self.activity = None  # what it is doing now, told to the control page with its health (HOUSE-149)
         # messages arrive on the MQTT thread; they are queued and handled on the service's own thread, the
         # only one that touches the database
         self.inbox = queue.Queue()
@@ -131,7 +132,9 @@ class Service:
 
     def health(self, status, error=None):
         error = self.redact.hide(error) if error else error
-        event = Health(source=self.name, status=status, last_work_at=self.last_work_at, error=error)
+        event = Health(
+            source=self.name, status=status, last_work_at=self.last_work_at, error=error, activity=self.activity
+        )
         self.bus.publish(health_topic(self.name), event, retain=True)
 
     def run(self, job=None, every_s=None):

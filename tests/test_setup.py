@@ -159,6 +159,15 @@ def test_a_wrong_map_is_never_written():
         {"floors": [{**drawn_map()["floors"][0], "outline": {"x": 100, "y": 100, "w": 300, "h": 300}}]},
     ):
         assert setup.check(draft(map=wrong))["errors"], wrong
+    # HOUSE-149: said in plain words
+    unnamed = {
+        "floors": [
+            {**drawn_map()["floors"][0], "rooms": [{"id": "r1", "name": "", "x": 0, "y": 0, "w": 100, "h": 100}]}
+        ]
+    }
+    assert setup.check(draft(map=unnamed))["errors"] == [
+        "A room on the map has no name, or a name with < > &: give it one in the Map step."
+    ]
     inside = {"floors": [{**drawn_map()["floors"][0], "outline": {"x": 20, "y": 20, "w": 1060, "h": 640}}]}
     assert setup.check(draft(map=inside))["errors"] == []
 
