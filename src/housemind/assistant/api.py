@@ -4,6 +4,7 @@ user chooses (D-71), the answers to the family's questions and the text of the n
 import sqlite3
 from zoneinfo import ZoneInfo
 
+from housemind.common.store import BUSY_S
 from housemind.assistant.explain import answer, context_of, write
 from housemind.assistant.limits import Limits, LlmUnavailable
 from housemind.assistant.llm import Llm, month_spend, save_settings
@@ -30,7 +31,7 @@ class AssistantApi:
         return api
 
     def db(self):
-        db = sqlite3.connect(self.settings.database("assistant"))
+        db = sqlite3.connect(self.settings.database("assistant"), timeout=BUSY_S)
         db.row_factory = sqlite3.Row
         return db
 

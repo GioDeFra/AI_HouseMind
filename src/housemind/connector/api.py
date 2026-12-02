@@ -12,6 +12,7 @@ import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
+from housemind.common.store import BUSY_S
 from housemind.common.api import Api, ApiError, Raw
 from housemind.common.times import utc_text
 from housemind.connector.csv_import import CsvMapping, import_csv, interval_of, preview, remove_import, times_of
@@ -31,7 +32,7 @@ UPLOAD_NAME = "^[0-9a-f]{32}$"
 
 
 def connect(path):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=BUSY_S)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     return db
