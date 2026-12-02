@@ -161,7 +161,8 @@ let pairing = null;
 async function pairPc() {
   try {
     const found = await api('POST', 'api/trainer/pairing');
-    pairing = { ...found, until: Date.now() + found.valid_minutes * 60000 };
+    pairing = { ...found, until: Date.now() + found.valid_minutes * 60000, since: new Date().toISOString() };
+    follow();
     await load();
   } catch (e) {
     message(e.message, 'error');
@@ -243,6 +244,78 @@ function showStudies(trainer, forecasts) {
     parts.push(el('p', { class: 'hint' }, 'The forecasts are starting: the studies show here in a minute.'));
   }
   $('studies').replaceChildren(...parts.filter(Boolean));  // no pairing card yet: nothing, not "null"
+}
+
+// HOUSE-147: the training on a PC at a glance, first on the page
+const PC_STATES = {
+  off: ['Not set up', 'off'],
+  waiting: ['Waiting for the PC', 'waiting'],
+  studying: ['Studying', 'busy'],
+  ready: ['Up to date', 'ok'],
+};
+
+function pcState(trainer, studies) {
+  if (studies && studies.studying && studies.studying.length) return 'studying';
+  const paired = Boolean(studies && studies.pcs.length);
+  if (pairing && Date.now() < pairing.until && !newPc(studies)) return 'waiting';
+  return paired ? 'ready' : 'off';
+}
+
+// a PC paired, or a study received, after the code was given: the steps of the pairing tick by themselves
+const newPc = (studies) => pairing && studies && studies.pcs.some((p) => p.created_at >= pairing.since);
+const newStudy = (studies) => pairing && studies && Object.values(studies.last).some((s) => s.finished_at && s.finished_at >= pairing.since);
+
+function showPc(trainer, forecasts) {
+  const studies = forecasts && !forecasts.error ? forecasts.studies : null;
+  const [text, kind] = PC_STATES[pcState(trainer, studies)];
+  const state = $('pc-state');
+  state.textContent = text;
+  state.className = `state ${kind}`;
+  const lines = [];
+  if (studies && studies.studying.length) {
+    lines.push(`At work since ${when(studies.studying[0].started_at)}: ${studies.studying.map((s) => `${s.quantity} ${s.horizon}`).join(', ')}.`);
+  }
+  // the gain of the last study, in numbers: how much better than the base rule, on the same days
+  const best = studies && (studies.last.consumption || Object.values(studies.last)[0]);
+  if (best && best.pinball && best.baseline_pinball) {
+    const gain = Math.round(100 * (1 - best.pinball / best.baseline_pinball));
+    lines.push(`Last study, ${when(best.finished_at)}: ${best.quantity} forecast ${gain >= 0 ? `${gain} % better` : `${-gain} % worse`} than the base rule (pinball ${number(best.pinball)} against ${number(best.baseline_pinball)}).`);
+  } else if (studies && studies.pcs.length && studies.due.length) {
+    lines.push(`Study to run: ${studies.due.map((s) => `${s.quantity} (${s.reason})`).join(', ')}; the PC takes it when it starts and every night at 01:30.`);
+  }
+  $('pc-gain').replaceChildren(...lines.map((t) => el('span', {}, t, el('br'))));
+  if (pairing) {
+    const ticks = [['Code given', true], ['PC connected', newPc(studies)], ['First study received', newStudy(studies)]];
+    $('studies').prepend(el('ol', { class: 'steps-list pairing-ticks' }, ticks.map(([t, done]) => el('li', { class: done ? 'done' : '' }, done ? '✓ ' : '… ', t))));
+  }
+}
+
+// while a pairing is under way the page asks again every few seconds, so the steps tick as they happen
+let following = null;
+function follow() {
+  clearInterval(following);
+  following = setInterval(async () => {
+    if (!pairing || Date.now() > pairing.until + 30 * 60000) { clearInterval(following); return; }
+    try { await load(); } catch (e) { /* the next round tries again */ }
+  }, 5000);
+}
+
+// the rules and the contract as they are now, each changed from here (HOUSE-147)
+const BAND_NAMES = { F1: 'F1', F2: 'F2', F3: 'F3' };
+function showSettings(contract, rules) {
+  const parts = [];
+  if (contract) {
+    const prices = typeof contract.buy_eur_kwh === 'object'
+      ? Object.entries(contract.buy_eur_kwh).map(([band, p]) => `${BAND_NAMES[band] || band} ${number(p, 3)}`).join(' · ')
+      : number(contract.buy_eur_kwh, 3);
+    parts.push(el('p', {}, `Contract: ${contract.type === 'single' ? 'single price' : 'time bands'} ${prices} ${currency}/kWh, `
+      + `exported energy ${number(contract.sell_eur_kwh, 3)} ${currency}/kWh${contract.contracted_kw ? `, ${contract.contracted_kw} kW contracted` : ''}.`));
+  }
+  if (rules && !rules.error) {
+    parts.push(el('p', {}, `Rules: profile ${rules.profile || '-'}, comfort weight ${rules.comfort_level || '-'}, ${(rules.rules || []).length} rules`
+      + `${(rules.rules || []).some((r) => r.added) ? `, of which ${(rules.rules || []).filter((r) => r.added).length} added` : ''}.`));
+  }
+  $('settings').replaceChildren(...(parts.length ? parts : [el('p', { class: 'hint' }, 'Not available now.')]));
 }
 
 function bars(days) {
@@ -335,6 +408,8 @@ async function load() {
   showDevices(control.modes);
   showForecasts(control.forecasts, control.trainer);
   showStudies(control.trainer, control.forecasts);
+  showPc(control.trainer, control.forecasts);
+  showSettings(control.contract, control.rules);
   showQuestions(control.questions);
   showQuality(control.quality);
   showWeather(control.weather);

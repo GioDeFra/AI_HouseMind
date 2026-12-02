@@ -342,7 +342,7 @@ def test_the_page_guides_the_pairing_of_a_pc_and_the_dashboard_suggests_one(tmp_
         "image": f"ghcr.io/giodefra/housemind-trainer:{__version__}",
         "addon_config": None,
     }
-    assert web.no_pc_for_long()  # four weeks waiting and no PC
+    assert web.no_pc_for_long()  # a month waiting (more than a week, HOUSE-147) and no PC
     web.clients["forecaster"] = Forecaster({**old, "pcs": [{"name": "studio"}]})
     assert not web.no_pc_for_long()
     recent = {"pcs": [], "due": [{"quantity": "consumption", "requested_at": NOW.isoformat()}]}
@@ -385,3 +385,21 @@ def test_docker_compose_accepts_the_file_of_the_pc(tmp_path):
     command = [shutil.which("docker"), "compose", "-f", str(path), "config", "-q"]
     checked = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 - our own file
     assert checked.returncode == 0, checked.stderr
+
+
+def test_the_control_page_shows_the_contract_and_the_rules(tmp_path):
+    # HOUSE-147: both are changed from the control page, which shows them as they are
+    class Planner:
+        def get(self, path):
+            return {"profile": "balanced", "comfort_level": "balanced", "rules": [{"type": "battery_reserve"}]}
+
+    setup_home = tmp_path / "home.yaml"
+    from test_setup import draft
+
+    from housemind.web import setup
+
+    setup.write_home(setup_home, setup.check(draft())["home"])
+    web = Web(web_settings(tmp_path), clients={"planner": Planner()}, now=lambda: NOW)
+    shown = web.control(None)
+    assert shown["contract"]["type"] == "time_bands" and shown["currency"] == "EUR"
+    assert shown["rules"]["profile"] == "balanced"

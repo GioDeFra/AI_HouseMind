@@ -235,35 +235,6 @@ async function preview() {
   }
 }
 
-// what each rule costs over a month, from the plans of the last weeks made again without it (D-37, HOUSE-114)
-function eur(v) {
-  return `${HM.symbol()}${Math.abs(v).toFixed(2)}`;  // in the currency of the tariff (HOUSE-145)
-}
-
-async function showRuleCosts() {
-  try {
-    const found = await HM.api('GET', 'api/rules/costs');
-    const result = found.result;
-    if (found.running) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'Estimate running…'));
-    else if (!result || !result.plans) $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, 'No estimate yet.'));
-    else {
-      $('rule-costs').replaceChildren(HM.el('ul', {}, result.rules.map((r) => HM.el('li', {},
-        `${r.device}, ${(RULE_LABELS[r.type] || [r.type])[0]}: `,
-        r.cost_eur_month >= 0 ? `costs ${eur(r.cost_eur_month)} a month` : `saves ${eur(r.cost_eur_month)} a month`,
-        ` (compared with: ${r.relaxed})`))),
-        HM.el('p', { class: 'hint' }, `Over ${result.plans} plans of ${result.days} days.`));
-    }
-    if (found.running) setTimeout(showRuleCosts, 5000);
-  } catch (e) {
-    $('rule-costs').replaceChildren(HM.el('p', { class: 'hint' }, e.message));
-  }
-}
-
-$('rule-costs-run').addEventListener('click', async () => {
-  await HM.api('POST', 'api/rules/costs', {});
-  showRuleCosts();
-});
-
 HM.saveRules = async function () {
   await HM.api('PUT', 'api/rules', {
     profile: HM.state.profile, rules: HM.state.rules, presence: HM.state.presence, comfort_level: HM.state.comfortLevel,
@@ -278,7 +249,6 @@ async function showRules() {
   // the rules keep their temperatures in °C; a home on the imperial system gets the equivalents (HOUSE-145)
   $('rules-units').hidden = HM.state.home.units !== 'imperial';
   showPresence();
-  showRuleCosts();
 }
 
 HM.afterSave = async function (result) {

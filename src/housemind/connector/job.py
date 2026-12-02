@@ -18,6 +18,7 @@ reported in the service health.
 """
 
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 
 from housemind.common import metrics
@@ -35,6 +36,7 @@ from housemind.common.events import (
     WeatherUpdated,
 )
 from housemind.common.devices import plans_measured_devices
+from housemind.common.times import utc_text
 from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.commands import Commander
@@ -64,6 +66,7 @@ from housemind.connector.weather import (
     fetch_archive,
     fetch_forecast,
     forecast_rows,
+    home_sources,
     last_issued,
     live_issued,
     store_archive,
@@ -73,6 +76,8 @@ from housemind.connector.weather import (
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 CHUNK = timedelta(days=7)  # keeps each message small, even when a year of history is sent the first time
+REBUILD_PART = timedelta(days=14)  # a rebuilt period is saved two weeks at a time (HOUSE-147)
+REBUILD_BUDGET_S = 15  # and takes at most this long a run, so the pages do not wait for a year of readings
 # What the forecaster keeps a copy of: the quantities it forecasts and the indoor data the heat pump reads (D-60);
 # besides these, the own power of every device with a sensor, for the device models (D-69)
 SERIES = {
@@ -140,18 +145,32 @@ class Connector:
             service.bus.publish(READINGS_READY, ReadingsReady(source=service.name, resolution=resolution, up_to=up_to))
         self.publish_series(service, floor(changed_from, HOUR), floor(now, HOUR))
 
-    def rebuilds(self, service, now):
-        """Periods asked by the pages: rebuild their ended intervals and send their series again."""
+    def rebuilds(self, service, now, budget_s=REBUILD_BUDGET_S, clock=time.monotonic):
+        """Periods asked by the pages: rebuild their ended intervals and send their series again.
+
+        A year of readings imported from a CSV file is rebuilt two weeks at a time, each part saved on its own and
+        for at most ``budget_s`` a run, so the pages and the rest of the work go on in between; a restart goes on
+        from the part reached (HOUSE-147).
+        """
+        stop = clock() + budget_s
         rows = service.db.execute("SELECT * FROM rebuilds ORDER BY id").fetchall()
         for row in rows:
             start, end = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
-            for resolution, step in RESOLUTIONS.items():
-                until = min(floor(now, step), floor(end, step) + step)
-                if until > floor(start, step):
-                    build_intervals(service.db, service.config, resolution, floor(start, step), until)
-            self.publish_series(service, floor(start, HOUR), min(floor(now, HOUR), floor(end, HOUR) + HOUR))
-            with service.db:
-                service.db.execute("DELETE FROM rebuilds WHERE id = ?", (row["id"],))
+            while start <= end:
+                part_end = min(start + REBUILD_PART, end)
+                for resolution, step in RESOLUTIONS.items():
+                    until = min(floor(now, step), floor(part_end, step) + step)
+                    if until > floor(start, step):
+                        build_intervals(service.db, service.config, resolution, floor(start, step), until)
+                self.publish_series(service, floor(start, HOUR), min(floor(now, HOUR), floor(part_end, HOUR) + HOUR))
+                start = part_end + timedelta(seconds=1)
+                with service.db:
+                    if start > end:
+                        service.db.execute("DELETE FROM rebuilds WHERE id = ?", (row["id"],))
+                    else:
+                        service.db.execute("UPDATE rebuilds SET start = ? WHERE id = ?", (utc_text(start), row["id"]))
+                if clock() > stop:  # at least one part a run, then the others wait for the next
+                    return
             log.info("rebuilt %s … %s after %s", row["start"], row["end"], row["reason"])
 
     def publish_series(self, service, since, until, now=None):
@@ -250,7 +269,7 @@ class Connector:
 
     def past_weather(self, service, now):
         """Past forecasts for the days of history before the first live forecast, one month per run (D-62)."""
-        days = archive_days_missing(service.db, now)[:ARCHIVE_DAYS]
+        days = archive_days_missing(service.db, now, home_sources(service.config))[:ARCHIVE_DAYS]
         if not days:
             return
         home = service.config.home

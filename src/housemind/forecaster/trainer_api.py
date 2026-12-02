@@ -189,6 +189,12 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                 horizon = query.get("horizon", ["24h"])[0]
                 if quantity not in QUANTITIES or horizon not in HORIZONS:
                     return self.reply(400, {"error": "unknown quantity"})
+                with db:  # the PC takes the data of a study due: it is at work on it (HOUSE-147)
+                    db.execute(
+                        "UPDATE studies SET started_at = ? WHERE status = 'due' AND quantity = ? AND horizon = ?"
+                        " AND started_at IS NULL",
+                        (utc_text(clock()), quantity, horizon),
+                    )
                 observations = series(db, quantity, horizon)
                 weather = [
                     [

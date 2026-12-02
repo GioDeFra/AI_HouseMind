@@ -293,6 +293,16 @@ def test_only_administrators_through_ingress_reach_the_setup(web, tmp_path):
     assert ask(url, "/api/setup/check", user="u1", body=draft(), content_type="text/plain")[0] == 415
 
 
+def test_once_saved_the_administrator_starts_from_the_control_page(web, tmp_path):
+    # HOUSE-147: the setup page asks whether a home file is saved, and then opens the control page instead
+    url, _ = web
+    assert ask(url, "/api/setup/saved", user="u1") == (200, {"saved": False})
+    setup.write_home(tmp_path / "home.yaml", setup.check(draft())["home"])
+    assert ask(url, "/api/setup/saved", user="u1") == (200, {"saved": True})
+    assert ask(url, "/api/setup/saved", user="u2")[0] == 403  # administrators only, as the rest of the setup
+    assert ask(url, "/api/rules/costs", user="u1")[0] == 404  # the estimate of each rule's cost is gone
+
+
 @pytest.mark.requirement("RF-04")
 def test_the_page_checks_and_writes_the_home_file(web, tmp_path):
     url, _ = web

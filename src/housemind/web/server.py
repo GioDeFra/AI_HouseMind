@@ -27,7 +27,7 @@ from housemind.web.pc_file import pc_file
 log = logging.getLogger(__name__)
 ADMINS_FOR_S = 300
 TRAINER_IMAGE = "ghcr.io/giodefra/housemind-trainer"
-NO_PC_DAYS = 28  # a study due this long without a paired PC: the dashboard suggests one
+NO_PC_DAYS = 7  # a study due this long without a paired PC: the dashboard suggests one (HOUSE-147: a week)
 STATIC = {
     "index.html": "text/html; charset=utf-8",
     "setup.js": "text/javascript; charset=utf-8",
@@ -73,6 +73,10 @@ class Web(Api):
             self.route("GET", "/" + ("" if name == "index.html" else name), lambda request, n=name: static(n))
         self.route("GET", "/api/me", self.me)
         self.route("GET", "/api/setup", self.setup_view)
+        # whether a home file is saved: then the administrator starts from the control page (HOUSE-147)
+        self.route(
+            "GET", "/api/setup/saved", lambda r: {"saved": setup.current(self.settings.house_config) is not None}
+        )
         self.route("POST", "/api/setup/check", self.check)
         self.route("POST", "/api/setup/save", self.save)
         self.route("POST", "/api/devices/limits", self.limits)
@@ -83,8 +87,6 @@ class Web(Api):
         self.route("GET", "/api/rules", self.rules)
         self.route("POST", "/api/rules/defaults", self.rule_defaults)
         self.route("PUT", "/api/rules", self.change_rules)
-        self.route("GET", "/api/rules/costs", lambda r: self.client("planner").get("/rules/costs"))
-        self.route("POST", "/api/rules/costs", lambda r: self.client("planner").post("/rules/costs", {}))
         self.route("GET", "/api/presence/sources", lambda r: self.client("connector").get("/presence/sources"))
         self.route("POST", "/api/presence/preview", self.presence_preview)
         self.route("GET", "/api/control", self.control)
@@ -373,7 +375,12 @@ class Web(Api):
             "imports": self.part("connector", "/imports"),
             "llm": self.part("assistant", "/spend"),
             "trainer": self.trainer_view(),
-            "currency": (setup.current(self.settings.house_config) or {}).get("home", {}).get("currency", "EUR"),
+            "currency": (current := setup.current(self.settings.house_config) or {})
+            .get("home", {})
+            .get("currency", "EUR"),
+            # what the control page shows of the rules and of the contract, both changed from there (HOUSE-147)
+            "contract": current.get("tariff"),
+            "rules": self.part("planner", "/rules"),
         }
 
     def pc_file(self, request):
@@ -403,7 +410,7 @@ class Web(Api):
         }
 
     def no_pc_for_long(self):
-        """True when a study has waited four weeks and no PC is paired: forecasts could be better."""
+        """True when a study has waited a week and no PC is paired: forecasts could be better."""
         studies = self.part("forecaster", "/status").get("studies") or {}
         if studies.get("pcs") or not studies.get("due"):
             return False
