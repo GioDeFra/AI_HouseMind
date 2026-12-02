@@ -19,7 +19,7 @@ from housemind.common.settings import Settings
 from housemind.common.store import open_store
 from housemind.connector.job import Connector
 from housemind.connector.schema import MIGRATIONS as CONNECTOR
-from housemind.connector.weather import ARCHIVE_URL, archive_rows, archive_url
+from housemind.connector.weather import ARCHIVE_URL, archive_rows, archive_url, coverage, hours_before_archive
 from housemind.forecaster.data import Home, store_weather, weather_table
 from housemind.forecaster.job import Forecaster
 from housemind.forecaster.model import champion, promote, train
@@ -334,3 +334,34 @@ def test_the_study_is_logged_to_mlflow_when_a_server_is_set(tmp_path, monkeypatc
         "days_with_weather": 30,
     }
     assert study.log_to_mlflow(report, [report_file])
+
+
+def test_the_user_is_told_how_much_of_the_history_has_weather(tmp_path):
+    # HOUSE-144: hours before the archive (2021) are learned without weather, and the page says how many
+    db = open_store(tmp_path / "connector.sqlite", CONNECTOR)
+    old = [datetime(2018, 6, 1, tzinfo=UTC) + timedelta(hours=h) for h in range(10)]
+    new = [datetime(2025, 6, 1, tzinfo=UTC) + timedelta(hours=h) for h in range(6)]
+    with db:
+        db.executemany(
+            "INSERT INTO intervals (sensor, resolution, start, role, kind, value, coverage)"
+            " VALUES ('sensor.home_power', '1h', ?, 'consumption', 'power', 1.0, 1)",
+            [(t.isoformat(),) for t in old + new],
+        )
+        db.executemany(  # weather for four of the recent hours only, from the archive
+            "INSERT INTO weather (issued_at, valid_at, temperature_c, archive) VALUES (?, ?, 20, 1)",
+            [((t - timedelta(days=1)).isoformat(), t.isoformat()) for t in new[:4]],
+        )
+    now = datetime(2025, 6, 2, tzinfo=UTC)
+    found = coverage(db, now)
+    assert (found["hours"], found["with_weather"], found["before_archive"]) == (16, 4, 10)
+    assert found["newest_issued"] is None and not found["stale"]  # no live forecast yet: not stale
+    with db:
+        db.execute(
+            "INSERT INTO weather (issued_at, valid_at, temperature_c) VALUES (?, ?, 20)",
+            ((now - timedelta(hours=4)).isoformat(), now.isoformat()),
+        )
+    assert coverage(db, now)["stale"] and not coverage(db, now - timedelta(hours=2))["stale"]
+    # at the CSV import: the hours of a file that the archive does not reach
+    assert hours_before_archive("2018-01-01T00:00:00+00:00", "2018-01-01T23:00:00+00:00") == 24
+    assert hours_before_archive("2020-12-31T22:00:00+00:00", "2021-01-05T00:00:00+00:00") == 2
+    assert hours_before_archive("2022-01-01T00:00:00+00:00", "2022-02-01T00:00:00+00:00") == 0

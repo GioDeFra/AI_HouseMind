@@ -73,14 +73,14 @@ def db(tmp_path):
     return open_store(tmp_path / "planner.sqlite", PLANNER)
 
 
-def test_a_pause_quiet_hours_and_three_a_day(db):
+def test_a_pause_and_quiet_hours_but_no_daily_limit(db):
     trigger = notify.Trigger("surplus:2026-06-15", "surplus", "The sun is coming.")
     assert notify.to_send(db, [trigger], MORNING, False) == [trigger]
     assert notify.to_send(db, [trigger], MORNING + timedelta(hours=1), False) == []  # the same one, too soon
     assert notify.to_send(db, [trigger], MORNING + timedelta(hours=5), False) == [trigger]  # after the pause
     assert notify.to_send(db, [notify.Trigger("x", "action", "y")], MORNING, True) == []  # quiet hours
     many = [notify.Trigger(f"k{i}", "action", "t") for i in range(5)]
-    assert len(notify.to_send(db, many, MORNING + timedelta(hours=6), False)) == 1  # two already sent today
+    assert len(notify.to_send(db, many, MORNING + timedelta(hours=6), False)) == 5  # no cap on a busy day
     k = known_at(MORNING, [0.5] * 24, [0.0] * 24)
     assert notify.quiet(k, datetime(2026, 6, 15, 22, tzinfo=UTC), ROME)  # midnight in Rome
     assert not notify.quiet(k, MORNING, ROME)

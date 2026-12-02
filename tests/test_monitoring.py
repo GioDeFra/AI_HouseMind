@@ -154,6 +154,21 @@ def test_silent_services_and_missing_readings_are_problems():
     assert "no recent reading from Home Assistant" in problems
 
 
+def test_an_old_weather_forecast_is_a_problem():
+    # HOUSE-144: no new forecast for three hours (no internet, Open-Meteo down) is told like the other problems
+    m, _ = monitor()
+    healthy(m, NOW)
+    m.newest_weather = NOW - timedelta(hours=1)
+    assert not any("weather" in p for p in m.current_problems(NOW, NOW))
+    m.newest_weather = NOW - timedelta(hours=4)
+    assert "no new weather forecast for 3 hours (no internet?)" in m.current_problems(NOW, NOW)
+    m.newest_weather = None  # never one since the start: a problem only after three hours
+    m.started = NOW - timedelta(minutes=30)
+    assert not any("weather" in p for p in m.current_problems(NOW, NOW))
+    m.started = NOW - timedelta(hours=4)
+    assert any("weather" in p for p in m.current_problems(NOW, NOW))
+
+
 def test_without_home_assistant_nothing_is_sent():
     settings = Settings.from_env({})
     ha = FakeHomeAssistant()

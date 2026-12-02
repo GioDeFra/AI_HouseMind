@@ -173,7 +173,11 @@ async function readFile(event) {
 async function importFile() {
   try {
     const result = await HM.api('POST', 'api/history/import', { upload: upload.upload, mapping: upload.mapping, name: upload.name });
-    HM.message(`Imported ${result.accepted} readings from ${result.from || '-'} to ${result.to || '-'}; ${result.rejected} rejected by the checks. ${result.interval.text}`, 'ok');
+    // HOUSE-144: the hours the weather archive does not reach are learned without weather, and the user is told
+    const noWeather = result.without_weather_hours
+      ? ` ${result.without_weather_hours} of these hours are before ${result.archive_since}: Open-Meteo has no weather forecasts for them, so the models learn them from the calendar only and forecast worse. The weather of the later hours is fetched in the next minutes; the control page shows how much was found.`
+      : ' Their weather forecasts are fetched in the next minutes; the control page shows how much was found.';
+    HM.message(`Imported ${result.accepted} readings from ${result.from || '-'} to ${result.to || '-'}; ${result.rejected} rejected by the checks. ${result.interval.text}${noWeather}`, result.without_weather_hours ? 'warning' : 'ok');
     $('csv-mapping').replaceChildren();
     $('csv-file').value = '';
     showImports();

@@ -38,7 +38,7 @@ Send outside only the location and a minimal context for the LLM.
 package "~<O4> UsefulNotIntrusive" as E7  [[psysml:a27869d9-80c1-4ae9-9100-5777e4cf0907 ]]  {
 comp usage "~<RF-16> notifyWhenUseful  " as E8  <<(T,blue) requirement>> [[psysml:d3d5b598-6fce-4931-9de7-9d5036176781 ]] {
 ##//doc//##
-Alert only for a concrete action, at most 3 a day.
+Alert only for a concrete action or a risk, never the same twice before a pause, none in the quiet hours.
 }
 comp usage "~<RF-14> dashboard  " as E9  <<(T,blue) requirement>> [[psysml:96469f99-2734-47b2-be4f-65ce4a6a07d1 ]] {
 ##//doc//##
