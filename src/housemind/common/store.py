@@ -25,12 +25,17 @@ CREATE TABLE schema_history (
 """
 
 
+# a service's periodic work and an API call can write at the same time: the second waits for the first, up to
+# this long, instead of failing with "database is locked" (a CSV import during the weather archive, HOUSE-146)
+BUSY_S = 60
+
+
 def open_store(path, migrations):
     """Open (or create) the database at ``path`` and bring it up to date with ``migrations``."""
     path = Path(path)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=BUSY_S)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode = WAL")
     db.execute("PRAGMA foreign_keys = ON")

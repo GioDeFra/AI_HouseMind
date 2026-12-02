@@ -28,6 +28,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
+from housemind.common.store import BUSY_S
 from housemind.common import metrics
 from housemind.common.times import utc_text
 from housemind.common.times import utc_text as text
@@ -50,7 +51,7 @@ def report_path(report_dir, quantity, horizon):
 
 
 def connect(path):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=BUSY_S)
     db.row_factory = sqlite3.Row
     return db
 

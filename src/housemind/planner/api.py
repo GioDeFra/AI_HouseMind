@@ -12,6 +12,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from housemind.common.store import BUSY_S
 from housemind.common.api import Api
 from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS
 from housemind.planner.dashboard import view
@@ -37,7 +38,7 @@ class PlannerApi:
         return any(f.method != "baseline" for f in forecasts)
 
     def db(self):
-        db = sqlite3.connect(self.settings.database("planner"))
+        db = sqlite3.connect(self.settings.database("planner"), timeout=BUSY_S)
         db.row_factory = sqlite3.Row
         return db
 

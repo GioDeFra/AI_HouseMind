@@ -11,6 +11,7 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
+from housemind.common.store import BUSY_S
 from housemind.common.api import Api, ApiError, Raw
 from housemind.forecaster.ev import answer
 from housemind.forecaster.model import champion
@@ -35,7 +36,7 @@ class StatusApi:
         return report_path(Path(data_dir) / REPORTS, quantity, horizon) if data_dir else None
 
     def db(self):
-        db = sqlite3.connect(self.settings.database("forecaster"))
+        db = sqlite3.connect(self.settings.database("forecaster"), timeout=BUSY_S)
         db.row_factory = sqlite3.Row
         return db
 
