@@ -121,7 +121,7 @@ database, and they talk through MQTT events (a Mosquitto broker inside the add-o
 | `connector` | The only contact with Home Assistant: readings, history, commands, notifications; weather and prices |
 | `forecaster` | Baseline rules and quantile XGBoost for solar, consumption and heat pump, 24 h and 2 h; nightly comparison, weekly retraining, drift, changes in the home |
 | `planner` | 24-hour plan of every device in 15-minute steps, every hour and when something changes; advice, device modes, commands in automatic mode, notifications |
-| `assistant` | Chat with the LLM the user chooses (any OpenAI-compatible API); the only service holding the API key, kept as an add-on secret; read-only |
+| `assistant` | Chat with the LLM the user chooses (any OpenAI-compatible API); the only service holding the API key, kept as an add-on secret and hidden in the logs; a model on a machine of the home (Ollama) needs no key; read-only |
 | `web` | Dashboard, setup, rules and chat through Ingress |
 
 The heavy study of each home runs outside the add-on, on a PC of the family paired with a six-digit code (the
@@ -322,7 +322,7 @@ Each notebook lists in its first cell the notebooks to run before it.
 - Home Assistant OS or Supervised (add-on support required)
 - A modest home server: amd64 or aarch64, at least 4 GB of RAM
 - Consumption sensors, plus solar production and battery if present, already visible in Home Assistant
-- Optional: an API key for the assistant
+- Optional: an API key for the assistant, or none with a model on a machine of the home (Ollama)
 
 ## Documentation
 

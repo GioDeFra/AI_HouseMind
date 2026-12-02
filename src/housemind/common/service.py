@@ -35,7 +35,14 @@ class Redact(logging.Filter):
 
     def __init__(self, secrets):
         super().__init__()
-        self.secrets = [s for s in secrets if s and len(s) >= 8]
+        self.secrets = []
+        for secret in secrets:
+            self.add(secret)
+
+    def add(self, secret):
+        """Hide one more secret from now on, such as the LLM key saved from the setup."""
+        if secret and len(secret) >= 8 and secret not in self.secrets:
+            self.secrets.append(secret)
 
     def hide(self, text):
         for secret in self.secrets:

@@ -9,6 +9,8 @@ async function loadLlm() {
     $('llm-price').value = s.price_per_1k_eur;
     $('llm-limit').value = s.monthly_limit_eur;
     $('llm-key').placeholder = s.has_key ? 'already saved: leave empty to keep it' : '';
+    $('llm-no-key').checked = Boolean(s.base_url) && !s.has_key;
+    $('llm-key').disabled = $('llm-no-key').checked;
     $('llm-state').textContent = `Spent this month: €${s.spent_eur.toFixed(2)} of €${s.monthly_limit_eur.toFixed(2)}.`;
   } catch (e) {
     $('llm-state').textContent = `The assistant does not answer now: ${e.message}`;
@@ -18,7 +20,7 @@ async function loadLlm() {
 $('llm-save').addEventListener('click', async () => {
   try {
     await HM.api('PUT', 'api/llm', {
-      base_url: $('llm-url').value.trim(), model: $('llm-model').value.trim(), key: $('llm-key').value,
+      base_url: $('llm-url').value.trim(), model: $('llm-model').value.trim(), key: $('llm-key').value, no_key: $('llm-no-key').checked,
       price_per_1k_eur: Number($('llm-price').value), monthly_limit_eur: Number($('llm-limit').value),
     });
     $('llm-key').value = '';
@@ -29,4 +31,5 @@ $('llm-save').addEventListener('click', async () => {
   }
 });
 
+$('llm-no-key').addEventListener('change', (e) => { $('llm-key').disabled = e.target.checked; if (e.target.checked) $('llm-key').value = ''; });
 loadLlm();

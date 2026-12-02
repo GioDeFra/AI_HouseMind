@@ -1,6 +1,7 @@
 """The assistant on an LLM chosen by the user (HOUSE-112, D-71, D-23), against a fake HTTP server."""
 
 import json
+import logging
 import stat
 import threading
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from housemind.assistant.limits import Limits
 from housemind.assistant.llm import Llm, LlmUnavailable, load_settings, save_settings, secret_file
 from housemind.assistant.schema import MIGRATIONS
 from housemind.common.api import Client
+from housemind.common.service import Redact
 from housemind.common.store import open_store
 from housemind.web.server import Web
 
@@ -291,3 +293,26 @@ def test_the_numbers_of_an_answer_are_those_of_the_plan(tmp_path, reply, kept):
     else:
         assert found["source"] == "template" and found["why"] == "numbers not in the plan"
         assert "€0.80" in found["answer"] and "Charge the battery 11:00-14:00." in found["answer"]
+
+
+@pytest.mark.requirement("RNF-01")
+def test_the_key_saved_from_the_setup_never_reaches_the_logs(tmp_path, fake, db, caplog):
+    # the filter of the service learns the key as soon as the assistant reads it, not only the add-on option
+    redact = Redact([])
+    caplog.handler.addFilter(redact)
+    llm = Llm(tmp_path, env={}, clock=lambda: NOW, redact=redact)
+    save_settings(tmp_path, {"base_url": fake.url, "model": "m", "key": "sk-saved-in-the-setup-123"}, env={})
+    llm.chat(db, [{"role": "user", "content": "hi"}])
+    logging.getLogger("housemind.test").warning("provider said: invalid key sk-saved-in-the-setup-123")
+    assert "sk-saved-in-the-setup-123" not in caplog.text and "***" in caplog.text
+
+
+def test_a_model_of_the_home_needs_no_key(tmp_path, fake, db):
+    # Ollama or llama.cpp on a PC of the home: no key, no Authorization header, nothing leaves the home
+    save_settings(tmp_path, {"base_url": fake.url, "model": "qwen2.5:7b", "key": "old-key-of-a-provider"}, env={})
+    shown = save_settings(tmp_path, {"no_key": True}, env={})
+    assert not shown["has_key"] and load_settings(tmp_path, {}).ready
+    assert Llm(tmp_path, env={}, clock=lambda: NOW).chat(db, [{"role": "user", "content": "hi"}])
+    assert fake.requests[-1]["auth"] is None
+    limits = Limits(env={"LLM_API_URL": f"{fake.url}/chat/completions", "LLM_MODEL": "m"})
+    assert limits.ask("brand and model")["choices"] and fake.requests[-1]["auth"] is None

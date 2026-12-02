@@ -12,7 +12,7 @@ import os
 from datetime import UTC, datetime
 from urllib.request import Request, urlopen
 
-from housemind.assistant.llm import LlmUnavailable
+from housemind.assistant.llm import LlmUnavailable, headers
 from housemind.common.devices import KINDS, within
 
 log = logging.getLogger(__name__)
@@ -60,8 +60,8 @@ class Limits:
         self.timeout_s = timeout_s
 
     def ask(self, text):
-        if not (self.url and self.model and self.key):
-            raise LlmUnavailable("the assistant has no LLM configured (LLM_API_URL, LLM_MODEL, LLM_API_KEY)")
+        if not (self.url and self.model):
+            raise LlmUnavailable("the assistant has no LLM configured (LLM_API_URL, LLM_MODEL)")
         body = {
             "model": self.model,
             "messages": [
@@ -73,7 +73,7 @@ class Limits:
         request = Request(  # noqa: S310 - address from the add-on options, http(s) only
             self.url,
             data=json.dumps(body).encode(),
-            headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
+            headers=headers(self.key),
             method="POST",
         )
         if not request.full_url.startswith(("http://", "https://")):
