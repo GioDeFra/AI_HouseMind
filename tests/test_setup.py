@@ -248,6 +248,18 @@ class FakeConnector:
             return {"users": [{"id": "u1", "name": "Gio", "is_admin": True}, {"id": "u2", "is_admin": False}]}
         if path == "/setup/home-assistant":
             return home_assistant_view(SetupHomeAssistant(), NOW)
+        if path == "/night":
+            return {"on": False, "until": None, "by": None}
+        raise ApiError(404, path)
+
+    def post(self, path, body):
+        self.calls.append(path)
+        if path == "/night":  # HOUSE-148
+            return {
+                "on": body["on"],
+                "until": "2026-03-12T06:00:00+00:00" if body["on"] else None,
+                "by": body.get("by"),
+            }
         raise ApiError(404, path)
 
 
@@ -291,6 +303,15 @@ def test_only_administrators_through_ingress_reach_the_setup(web, tmp_path):
     assert status == 200 and view["current"] is None and view["ha"]["boxes"]["pv"] == ["sensor.solar_energy"]
     assert connector.calls.count("/users") == 1  # administrators are kept for a few minutes
     assert ask(url, "/api/setup/check", user="u1", body=draft(), content_type="text/plain")[0] == 415
+
+
+def test_anyone_of_the_family_presses_the_night_button(web):
+    # HOUSE-148: on the dashboard, for every user of Home Assistant, not only the administrators
+    url, connector = web
+    assert ask(url, "/api/night", user="u2") == (200, {"on": False, "until": None, "by": None})
+    status, pressed = ask(url, "/api/night", user="u2", body={"on": True}, method="POST")
+    assert status == 200 and pressed["on"] is True and "/night" in connector.calls
+    assert ask(url, "/api/setup", user="u2")[0] == 403  # the rest stays for the administrators
 
 
 def test_once_saved_the_administrator_starts_from_the_control_page(web, tmp_path):

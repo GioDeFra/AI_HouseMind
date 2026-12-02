@@ -46,9 +46,14 @@ async function loadRules() {
   } catch (e) {
     await applyProfile(HM.state.profile);  // the home is not saved yet: base rules of the devices on the page
   }
+  // the sources found in Home Assistant, and every switch or button that can be added to the night (HOUSE-148)
+  let found = null;
+  try { found = await HM.api('GET', 'api/presence/sources'); } catch (e) { found = null; }
+  HM.buttons = (found && found.buttons) || [];
   if (!HM.state.presence) {
     try {
-      HM.state.presence = await HM.api('GET', 'api/presence/sources');
+      if (!found) throw new Error('no sources');
+      HM.state.presence = { away: found.away, night: found.night };
     } catch (e) {
       HM.state.presence = { away: { sources: [], people: 'all' }, night: { sources: [], schedule: { weekday: { sleep: '23:00', wake: '07:00' }, weekend: { sleep: '23:30', wake: '08:30' } } } };
     }
@@ -199,6 +204,25 @@ function sourceRow(question, s, index, all) {
     all.length > 1 ? HM.el('button', { type: 'button', title: 'Later', onclick: () => move(1) }, '↓') : null);
 }
 
+// any switch, button or on/off sensor of Home Assistant can be a night source, not only those found by name (HOUSE-148)
+function nightButtonChoice(p) {
+  const taken = new Set(p.night.sources.flatMap((s) => s.entities));
+  const free = (HM.buttons || []).filter((b) => !taken.has(b.entity));
+  if (!free.length) return null;
+  const select = HM.el('select', {}, HM.el('option', { value: '' }, '—'), ...free.map((b) => HM.el('option', { value: b.entity }, `${b.name} (${b.entity})`)));
+  return HM.el('div', { class: 'actions' },
+    HM.el('label', { class: 'inline' }, 'Add a switch or button of Home Assistant that means "everyone is in bed"', select),
+    HM.el('button', {
+      type: 'button',
+      onclick: () => {
+        const found = free.find((b) => b.entity === select.value);
+        if (!found) return;
+        p.night.sources.push({ kind: 'button', entities: [found.entity], name: found.name, personal: false, enabled: true, consent: false });
+        showPresence();
+      },
+    }, 'Add'));
+}
+
 function showPresence() {
   const p = HM.state.presence;
   const list = (question) => HM.el('ol', {}, p[question].sources.map((s, i, all) => sourceRow(question, s, i, all)));
@@ -213,8 +237,14 @@ function showPresence() {
         HM.el('option', { value: 'all', selected: p.away.people === 'all' ? 'selected' : null }, 'all of them are out'),
         HM.el('option', { value: 'any', selected: p.away.people === 'any' ? 'selected' : null }, 'any one of them is out'))),
     HM.el('h3', {}, 'Night'),
+    HM.el('p', { class: 'hint' }, 'First of all comes the night button of HouseMind, on the dashboard and the control page: '
+      + 'pressed, everyone is in bed until the next wake-up. Then the sources below, in their order.'),
     p.night.sources.length ? list('night') : HM.el('p', { class: 'hint' }, 'No source found in Home Assistant.'),
-    HM.el('p', {}, 'Sleep schedule, always the last source:'),
+    nightButtonChoice(p),
+    HM.el('p', {}, 'Sleep schedule, the last source:'),
+    HM.el('p', { class: 'hint' }, 'Used only when no source above answers: the night button is not pressed and the sources '
+      + 'of Home Assistant are off, unavailable or not chosen. It always answers, so HouseMind never starts a noisy '
+      + 'appliance or sends a message while you sleep, even when everything else is off.'),
     HM.el('div', { class: 'grid' },
       HM.el('label', {}, 'Weekdays, bedtime', time('weekday', 'sleep')),
       HM.el('label', {}, 'Weekdays, wake-up', time('weekday', 'wake')),

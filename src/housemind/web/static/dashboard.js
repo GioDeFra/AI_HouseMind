@@ -437,7 +437,20 @@ function renderRules(data) {
 }
 
 // --- saving, comfort, advice --------------------------------------------------------------------------------------------
+// the night button (HOUSE-148): pressed, HouseMind knows everyone is in bed until the next wake-up of the schedule
+function showNight(night) {
+  const on = Boolean(night && !night.error && night.on);
+  const button = $('night');
+  button.hidden = Boolean(night && night.error);
+  button.classList.toggle('on', on);
+  button.setAttribute('aria-pressed', String(on));
+  button.textContent = on ? `🌙 Night until ${when(night.until, false)}` : '🌙 Night';
+  button.title = on ? 'Everyone is in bed: no noisy appliance, no message. Press again to end the night.'
+    : 'Everyone is in bed: press to tell HouseMind, until the next wake-up.';
+}
+
 function show(data) {
+  showNight(data.night);
   Object.assign(home, { currency: (data.plan || {}).currency || 'EUR', units: (data.plan || {}).units || 'metric' });
   const plan = data.plan || {};
   const p = plan.plan;
@@ -527,4 +540,16 @@ new ResizeObserver(() => { if (current.plan) { renderToday(current); renderPlan(
 $('no-pc-close').addEventListener('click', () => {
   $('no-pc').hidden = true;
   try { localStorage.setItem('housemind-no-pc-closed', '1'); } catch (e) { /* storage blocked: closed until the page reloads */ }
+});
+$('night').addEventListener('click', async () => {
+  const on = $('night').getAttribute('aria-pressed') !== 'true';
+  try {
+    const response = await fetch('api/night', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
+    const found = await response.json();
+    if (!response.ok) throw new Error(found.error || response.statusText);
+    showNight(found);
+  } catch (e) {
+    $('message').textContent = e.message;
+    $('message').hidden = false;
+  }
 });

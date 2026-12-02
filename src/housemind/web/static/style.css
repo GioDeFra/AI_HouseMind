@@ -301,3 +301,4 @@ footer button { min-width: 96px; }
 .state.busy { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .state.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
 #pc-gain { margin: 6px 0 10px; }
+.pill.night.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }  /* HOUSE-148 */

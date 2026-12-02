@@ -6,11 +6,13 @@ recorded here; the job rebuilds that period on the service's own thread.
 """
 
 import json
+import logging
 import re
 import secrets
 import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from housemind.common.store import BUSY_S
 from housemind.common.api import Api, ApiError, Raw
@@ -19,6 +21,7 @@ from housemind.connector.csv_import import CsvMapping, import_csv, interval_of, 
 from housemind.connector.annotations import KINDS as ANNOTATIONS
 from housemind.connector.annotations import add_annotation, annotations_between, remove_annotation
 from housemind.connector.csv_match import propose_mapping
+from housemind.connector.presence import night_button, press_night
 from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
 from housemind.connector.series import consumption, production
@@ -29,6 +32,8 @@ UPLOAD_FOR_S = 24 * 3600
 TRAINING_WINDOW = timedelta(days=365)  # D-54
 DELETE_WORD = "DELETE"  # typed by the user: deleting everything cannot be undone
 UPLOAD_NAME = "^[0-9a-f]{32}$"
+
+log = logging.getLogger(__name__)
 
 
 def connect(path):
@@ -57,6 +62,8 @@ class ConnectorApi:
         api.route("GET", "/imports", self.imports)
         api.route("DELETE", "/imports/{id}", self.remove)
         api.route("GET", "/presence/sources", self.presence_sources)
+        api.route("GET", "/night", self.night)
+        api.route("POST", "/night", self.press_night)
         api.route("GET", "/presence/history", self.presence_history)
         api.route("GET", "/quality", self.quality)
         api.route("GET", "/weather", self.weather)
@@ -188,6 +195,25 @@ class ConnectorApi:
             return {"removed": delete_everything(db)}
         finally:
             db.close()
+
+    # the night button (HOUSE-148): pressed on the dashboard or the control page, read by the decision of the night
+    def night(self, request):
+        db = self.db()
+        try:
+            return night_button(db, self.clock())
+        finally:
+            db.close()
+
+    def press_night(self, request):
+        config = self.configured()
+        body = request.body or {}
+        db = self.db()
+        try:
+            found = press_night(db, bool(body.get("on")), self.clock(), ZoneInfo(config.home.timezone), body.get("by"))
+        finally:
+            db.close()
+        log.info("night button %s", "pressed" if found["on"] else "released")
+        return found
 
     # presence and night (D-41) --------------------------------------------------------------------------------
     def presence_sources(self, request):

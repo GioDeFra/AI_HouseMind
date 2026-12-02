@@ -51,7 +51,7 @@ for (kind, name), limit in LIMITS.items():
     LIMITS_VIEW.setdefault(kind, {})[name] = limit
 RULE_EXTRAS = {"addable": ADDABLE_VIEW, "limits": LIMITS_VIEW}
 # what every user of Home Assistant may ask, not only the administrators: the dashboard of the home (HOUSE-111)
-FAMILY = {"/api/me", "/api/dashboard", "/api/chat"}
+FAMILY = {"/api/me", "/api/dashboard", "/api/chat", "/api/night"}  # the night button is for everyone (HOUSE-148)
 
 
 def static(name):
@@ -89,6 +89,8 @@ class Web(Api):
         self.route("PUT", "/api/rules", self.change_rules)
         self.route("GET", "/api/presence/sources", lambda r: self.client("connector").get("/presence/sources"))
         self.route("POST", "/api/presence/preview", self.presence_preview)
+        self.route("GET", "/api/night", lambda r: self.client("connector").get("/night"))
+        self.route("POST", "/api/night", self.press_night)
         self.route("GET", "/api/control", self.control)
         self.route("GET", "/api/dashboard", self.dashboard)
         self.route("POST", "/api/chat", lambda r: self.client("assistant").post("/chat", r.body))
@@ -319,6 +321,11 @@ class Web(Api):
             raise ApiError(502, "the forecaster did not send a report")
         return Raw(found.data, "text/html; charset=utf-8", headers={"Content-Security-Policy": "sandbox allow-scripts"})
 
+    def press_night(self, request):
+        """The night button, pressed by anyone of the family: everyone is in bed until the next wake-up (HOUSE-148)."""
+        on = bool((request.body or {}).get("on"))
+        return self.client("connector").post("/night", {"on": on, "by": request.user.get("name")})
+
     def presence_preview(self, request):
         """What the chosen sources would have decided last night, hour by hour (D-41)."""
         choice = (request.body or {}).get("presence")
@@ -381,6 +388,7 @@ class Web(Api):
             # what the control page shows of the rules and of the contract, both changed from there (HOUSE-147)
             "contract": current.get("tariff"),
             "rules": self.part("planner", "/rules"),
+            "night": self.part("connector", "/night"),  # the night button, also on this page (HOUSE-148)
         }
 
     def pc_file(self, request):
@@ -425,6 +433,7 @@ class Web(Api):
             "today": self.part("connector", "/today"),
             "rules": self.shown_rules(),
             "no_pc": self.no_pc_for_long(),
+            "night": self.part("connector", "/night"),  # the night button, shown and pressed on the dashboard
         }
 
     def shown_rules(self):
