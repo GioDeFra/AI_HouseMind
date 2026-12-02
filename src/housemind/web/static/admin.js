@@ -277,7 +277,7 @@ function showImports(imports) {
 function showLlm(llm) {
   if (failed(llm)) { $('llm').replaceChildren(failed(llm)); return; }
   $('llm').replaceChildren(table(['Month', 'Requests', 'Tokens', 'Estimated cost'],
-    llm.months.map((m) => [m.month, m.requests, m.tokens, `€${number(m.cost_eur, 2)}`])));
+    llm.months.map((m) => [m.month, m.requests, m.tokens, `${number(m.cost_eur, 2)} ${currency}`])));
 }
 
 function period() {
@@ -326,8 +326,11 @@ function showWeather(weather) {
   $('weather').replaceChildren(...lines);
 }
 
+let currency = 'EUR';  // of the tariff, for the amounts of the page (HOUSE-145)
+
 async function load() {
   const control = await api('GET', 'api/control');
+  currency = control.currency || 'EUR';
   showServices(control.services);
   showDevices(control.modes);
   showForecasts(control.forecasts, control.trainer);

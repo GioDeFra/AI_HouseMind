@@ -195,6 +195,9 @@ def home_assistant_view(ha, now):
             "longitude": round(config.get("longitude", 0.0), 2),
             "timezone": config.get("time_zone", "UTC"),
             "holidays": config.get("country"),
+            # proposed from Home Assistant, changed in the setup (HOUSE-145)
+            "currency": config.get("currency") or "EUR",
+            "units": "imperial" if (config.get("unit_system") or {}).get("temperature") == "°F" else "metric",
         },
         "energy_panel": prefs is not None,
         "sensors": sensors,

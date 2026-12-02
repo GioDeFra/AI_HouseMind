@@ -14,6 +14,7 @@ import logging
 from datetime import datetime, timedelta
 from urllib.request import Request, urlopen
 
+from housemind.common.units import to_fahrenheit
 from housemind.common.api import ApiError, Client
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class Monitor:
         self.plan = None
         self.problems = set()
         self.newest_weather = None  # the newest live weather forecast, set by the job before each check
+        self.home = None  # the home's currency and unit system (HOUSE-145), set by the job too
         self.started = None
         self.forecasts = {}
         url = settings.api_urls.get("assistant")
@@ -121,6 +123,9 @@ class Monitor:
     def configured(self):
         return bool(self.settings.ha_url and self.settings.ha_token)
 
+    def currency(self):
+        return self.home.currency if self.home is not None else "EUR"
+
     def notify(self, title, message):
         if not self.configured():
             log.warning("notification not sent, Home Assistant is not configured: %s", title)
@@ -160,7 +165,7 @@ class Monitor:
                 round(self.plan.estimated_saving_eur, 2) if self.plan else "unknown",
                 {
                     "friendly_name": "HouseMind expected saving (24 h)",
-                    "unit_of_measurement": "EUR",
+                    "unit_of_measurement": self.currency(),
                     "safe_plan": self.plan.fallback if self.plan else None,
                 },
             ),
@@ -175,7 +180,9 @@ class Monitor:
                 ("saving_today", plan.saving_today_eur, "HouseMind saving today"),
                 ("saving_month", plan.saving_month_eur, "HouseMind saving this month"),
             ):
-                found.append((f"sensor.housemind_{key}", value, {"friendly_name": name, "unit_of_measurement": "EUR"}))
+                found.append(
+                    (f"sensor.housemind_{key}", value, {"friendly_name": name, "unit_of_measurement": self.currency()})
+                )
             found.append(
                 (
                     "sensor.housemind_advice",
@@ -200,11 +207,17 @@ class Monitor:
                     )
                 )
             if plan.comfort and plan.comfort.get("temperature") is not None:
+                imperial = self.home is not None and self.home.units == "imperial"
+                value = plan.comfort["temperature"]
                 found.append(
                     (
                         "sensor.housemind_comfort",
-                        round(plan.comfort["temperature"], 1),
-                        {"friendly_name": "HouseMind comfort", "unit_of_measurement": "°C", **plan.comfort},
+                        round(to_fahrenheit(value) if imperial else value, 1),
+                        {
+                            "friendly_name": "HouseMind comfort",
+                            "unit_of_measurement": "°F" if imperial else "°C",
+                            **plan.comfort,
+                        },
                     )
                 )
         for quantity, event in self.forecasts.items():

@@ -14,6 +14,7 @@ from datetime import timedelta
 
 import numpy as np
 
+from housemind.common.units import to_fahrenheit
 from housemind.common.config import DeviceKind
 from housemind.planner.device_models import TANK_ABOVE_C, TANK_BELOW_C
 from housemind.planner.home import GRID_CHARGE_KW, rule
@@ -54,6 +55,15 @@ def set_temperature(entity, value):
         "data": {"temperature": value},
         "expect": {"attribute": "temperature", "value": value},
     }
+
+
+def in_home_units(call, units):
+    """The call as Home Assistant takes it: a thermostat of a home on the imperial system is set in whole °F, the
+    plan and its checks stay in °C (HOUSE-145)."""
+    if units != "imperial" or "temperature" not in call["data"]:
+        return call
+    value = float(round(to_fahrenheit(call["data"]["temperature"])))
+    return {**call, "data": {**call["data"], "temperature": value}, "expect": {**call["expect"], "value": value}}
 
 
 def tank_setpoint(device, model):

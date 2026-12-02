@@ -33,7 +33,7 @@ from housemind.common.presence import check_presence
 from housemind.common.rules import added_base, base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
-from housemind.planner.commands import REPEAT_AFTER, command_for, problems
+from housemind.planner.commands import REPEAT_AFTER, command_for, in_home_units, problems
 from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
 from housemind.planner.modes import modes, pause, set_mode
@@ -337,7 +337,7 @@ class Planner:
             )
         self.send_commands(service, plan, plan_id, known)
         now = self.clock()
-        found = triggers(known, plan, advice, tz, NOTIFY_FROM_EUR)
+        found = triggers(known, plan, advice, tz, NOTIFY_FROM_EUR, service.config.home)
         for trigger in to_send(service.db, found, now, quiet(known, now, tz)):  # D-72
             if trigger.kind == "action":
                 with service.db:
@@ -366,7 +366,9 @@ class Planner:
             if command is None or self.repeated(service.db, device_id, command, now):
                 continue
             refused = problems(device, command, plan, known.rules, model)
-            call = {k: command[k] for k in ("domain", "service", "data", "expect")}
+            call = in_home_units(
+                {k: command[k] for k in ("domain", "service", "data", "expect")}, service.config.home.units
+            )
             with service.db:
                 command_id = service.db.execute(
                     "INSERT INTO commands (sent_at, device, value, reason, origin, result, plan_id, entity, call, detail)"

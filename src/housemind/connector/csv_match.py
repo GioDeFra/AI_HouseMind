@@ -28,7 +28,7 @@ ROLE_WORDS = {
     "pv": ("pv", "solar", "fotovolta", "produzione", "inverter", "yield"),
     "consumption": ("consumo", "consumption", "verbrauch", "load"),
 }
-UNIT_IN_NAME = re.compile(r"[\[(]\s*(kWh|Wh|kW|W|°C|%)\s*[\])]", re.IGNORECASE)
+UNIT_IN_NAME = re.compile(r"[\[(]\s*(kWh|Wh|kW|W|°C|°F|%)\s*[\])]", re.IGNORECASE)
 
 
 def time_format(values):

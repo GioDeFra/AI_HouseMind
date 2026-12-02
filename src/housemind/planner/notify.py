@@ -4,7 +4,8 @@ and does not depend on the LLM chosen. The LLM, when there is one, only rewords 
 A message goes out only when there is something to do or to know:
 
 - solar surplus coming: in the next hours the production exceeds the forecast consumption by more than a kW;
-- a concrete action, now or within the hour, while the plan saves at least the threshold (0.20 € by default);
+- a concrete action, now or within the hour, while the plan saves at least the threshold (0.20 by default, in the
+  currency of the tariff);
 - a risk for comfort or hot water: the plan keeps the house out of its band, or the tank near empty;
 - a forecast far off: the 2-hour forecast and the 24-hour one the plan used disagree a lot for the next hours.
 
@@ -20,6 +21,7 @@ import numpy as np
 
 from housemind.common.presence import asleep
 from housemind.common.times import floor, utc_text
+from housemind.common.units import degrees, money
 from housemind.planner.home import STEP, per_step
 
 THRESHOLD_EUR = 0.20
@@ -61,7 +63,7 @@ def surplus(known, tz):
     return Trigger(f"surplus:{first.astimezone(tz):%Y-%m-%d}", "surplus", text, {"kw": peak})
 
 
-def actions(plan, advice, threshold):
+def actions(plan, advice, threshold, currency="EUR"):
     """The advice to act on now or within the hour, when the plan is worth it."""
     if plan.fallback or plan.saving_eur < threshold:
         return []
@@ -69,14 +71,14 @@ def actions(plan, advice, threshold):
     found = []
     for a in advice:
         if a.now or a.at < soon:
-            text = f"{a.text} Estimated saving €{plan.saving_eur:.2f}."
+            text = f"{a.text} Estimated saving {money(plan.saving_eur, currency)}."
             # the same device's advice, even reworded by a later plan, waits for the pause
             facts = {"saving_eur": round(float(plan.saving_eur), 2), "device": a.device}
             found.append(Trigger(f"action:{a.device}", "action", text, facts))
     return found
 
 
-def risks(plan):
+def risks(plan, units="metric"):
     """Comfort or hot water at risk in the next hours, as the plan itself sees it."""
     found = []
     for device_id, planned in plan.devices.items():
@@ -85,7 +87,8 @@ def risks(plan):
             out = np.maximum(low - temp, 0) + np.maximum(temp - high, 0)
             if out.max(initial=0) > COMFORT_OUT_C:
                 text = (
-                    f"In the next hours the temperature may leave the comfort band by {out.max():.1f} °C even with the "
+                    f"In the next hours the temperature may leave the comfort band by {degrees(out.max(), units)} even "
+                    "with the "
                     "heat pump: check doors, windows and thermostat."
                 )
                 found.append(Trigger(f"comfort:{device_id}", "comfort", text, {"out_c": round(float(out.max()), 1)}))
@@ -118,9 +121,11 @@ def forecast_off(known):
     return found
 
 
-def triggers(known, plan, advice, tz, threshold=THRESHOLD_EUR):
+def triggers(known, plan, advice, tz, threshold=THRESHOLD_EUR, home=None):
+    """What is worth a message; ``home`` gives the currency and the unit system of the texts (HOUSE-145)."""
+    currency, units = (home.currency, home.units) if home is not None else ("EUR", "metric")
     found = [t for t in [surplus(known, tz)] if t is not None]
-    return found + actions(plan, advice, threshold) + risks(plan) + forecast_off(known)
+    return found + actions(plan, advice, threshold, currency) + risks(plan, units) + forecast_off(known)
 
 
 def quiet(known, now, tz):

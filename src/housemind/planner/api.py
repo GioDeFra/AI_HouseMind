@@ -120,6 +120,8 @@ class PlannerApi:
             ]
             # the map drawn in the setup (HOUSE-141); without one the page lays the rooms out by itself
             found["map"] = self.config.map.model_dump(mode="json", exclude_none=True) if self.config.map else None
+            # what the family reads: the currency of the tariff and the unit system (HOUSE-145)
+            found["currency"], found["units"] = self.config.home.currency, self.config.home.units
             return found
         finally:
             db.close()

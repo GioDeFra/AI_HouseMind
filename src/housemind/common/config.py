@@ -35,7 +35,7 @@ UNITS = {
     Kind.POWER: {"W", "kW"},
     Kind.COUNTER: {"Wh", "kWh"},
     Kind.ENERGY: {"Wh", "kWh"},
-    Kind.TEMPERATURE: {"°C"},
+    Kind.TEMPERATURE: {"°C", "°F"},  # °F converted to °C as it is read (HOUSE-145)
     Kind.HUMIDITY: {"%"},
     Kind.STATE_OF_CHARGE: {"%", "kWh"},
     Kind.ON_OFF: {"on/off"},
@@ -211,6 +211,9 @@ class Home(Model):
     longitude: float = Field(ge=-180, le=180)
     timezone: str
     holidays: str | None = None
+    # what the family reads: the currency of the tariff and the unit system of the pages (HOUSE-145)
+    currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$")
+    units: Literal["metric", "imperial"] = "metric"
 
 
 class Tariff(Model):

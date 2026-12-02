@@ -70,6 +70,8 @@ def test_the_boxes_start_from_the_energy_panel_and_the_names():
         "longitude": 9.18,
         "timezone": "Europe/Berlin",
         "holidays": "DE",
+        "currency": "EUR",  # proposed from Home Assistant (HOUSE-145)
+        "units": "metric",
     }
     # sensors with problems are never proposed
     assert not any("old_meter" in e or "broken" in e for entities in boxes.values() for e in entities)
