@@ -14,6 +14,7 @@ from statistics import median
 from housemind.common import metrics
 from housemind.common.config import Kind
 from housemind.common.times import floor, utc_text
+from housemind.common.units import to_celsius
 from housemind.connector.rules import broken_rule
 
 RESOLUTIONS = {"15min": timedelta(minutes=15), "1h": timedelta(hours=1)}
@@ -43,6 +44,8 @@ def normalise(kind, value, unit):
         return value * TO_W[unit]
     if kind in (Kind.COUNTER, Kind.ENERGY):
         return value * TO_KWH[unit]
+    if kind == Kind.TEMPERATURE and unit == "°F":  # a home on the imperial system (HOUSE-145)
+        return to_celsius(value)
     return value
 
 

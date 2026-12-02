@@ -85,6 +85,9 @@ function showHome() {
   const { home, tariff } = HM.state;
   for (const key of ['name', 'latitude', 'longitude', 'timezone', 'holidays']) $(`home-${key}`).value = home[key] ?? '';
   $('home-holidays').value = (home.holidays || '').toUpperCase();  // a country not in the list shows None
+  $('home-currency').value = home.currency || 'EUR';  // HOUSE-145
+  $('home-units').value = home.units || 'metric';
+  showCurrency();
   const prices = tariff.buy_eur_kwh;
   $('tariff-type').value = tariff.type === 'single' ? 'single' : 'time_bands';
   for (const band of ['F1', 'F2', 'F3']) $(`tariff-${band}`).value = typeof prices === 'object' ? prices[band] ?? '' : '';
@@ -92,6 +95,14 @@ function showHome() {
   $('tariff-sell').value = tariff.sell_eur_kwh ?? '';
   $('tariff-contracted').value = tariff.contracted_kw ?? '';
   bandsVisible();
+}
+
+// the symbol of the chosen currency next to every price of the page (HOUSE-145)
+const SYMBOLS = { EUR: '€', USD: '$', GBP: '£', JPY: '¥', INR: '₹', AUD: 'A$', CAD: 'C$' };
+HM.symbol = () => SYMBOLS[HM.state.home.currency || 'EUR'] || `${HM.state.home.currency} `;
+function showCurrency() {
+  const code = $('home-currency').value || 'EUR';
+  document.querySelectorAll('.cur').forEach((n) => { n.textContent = SYMBOLS[code] || code; });
 }
 
 function bandsVisible() {
@@ -107,7 +118,7 @@ function number(id) {
 
 function readHome() {
   const home = {};
-  for (const key of ['name', 'timezone', 'holidays']) home[key] = $(`home-${key}`).value.trim() || null;
+  for (const key of ['name', 'timezone', 'holidays', 'currency', 'units']) home[key] = $(`home-${key}`).value.trim() || null;
   home.latitude = number('home-latitude');
   home.longitude = number('home-longitude');
   const type = $('tariff-type').value;
@@ -385,6 +396,7 @@ HM.addStep({ id: 'sensors', title: 'Sensors', show: showSensors });
 HM.addStep({ id: 'summary', title: 'Summary', show: showSummary });
 
 $('tariff-type').addEventListener('change', bandsVisible);
+$('home-currency').addEventListener('change', showCurrency);
 $('sensor-filter').addEventListener('change', showSensorList);
 $('back').addEventListener('click', () => go(HM.current - 1));
 $('next').addEventListener('click', () => go(HM.current + 1));

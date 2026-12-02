@@ -266,6 +266,8 @@ def test_the_llm_gets_no_history_and_no_personal_data(tmp_path, fake):
         "forecasts_kw",
         "rules",
         "comfort_level",
+        "currency",  # of the tariff and the unit system (HOUSE-145): nothing personal
+        "units",
     }
 
 

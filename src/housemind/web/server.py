@@ -373,6 +373,7 @@ class Web(Api):
             "imports": self.part("connector", "/imports"),
             "llm": self.part("assistant", "/spend"),
             "trainer": self.trainer_view(),
+            "currency": (setup.current(self.settings.house_config) or {}).get("home", {}).get("currency", "EUR"),
         }
 
     def pc_file(self, request):

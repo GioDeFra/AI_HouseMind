@@ -10,6 +10,8 @@ from datetime import timedelta
 
 import numpy as np
 
+from housemind.common.units import temperature
+
 STEP = timedelta(minutes=15)
 MIN_KW = 0.05
 CLOSE_EUR = 0.02  # a start that costs this much more than the best is as good as the best
@@ -105,9 +107,8 @@ def for_dehumidifier(device, planned, plan, tz, label):
     return [Advice(device.id, f"Turn on the {label} {span_text(on, tz)}.", on[0][0], now=on[0][0] == plan.times[0])]
 
 
-def for_heat_pump(device, planned, plan, tz, label):
-    setpoint = f"{planned['temp'][0]:.1f}"
-    text = f"Set the thermostat ({label}) to {setpoint} °C for the next hour"
+def for_heat_pump(device, planned, plan, tz, label, units="metric"):
+    text = f"Set the thermostat ({label}) to {temperature(planned['temp'][0], units)} for the next hour"
     # one value an hour from the hour the plan starts in: a plan made within the hour has one hour more (HOUSE-128)
     first = plan.times[0].replace(minute=0, second=0, microsecond=0)
     hours = [first + k * timedelta(hours=1) for k in range(len(planned["running"]))]
@@ -143,5 +144,5 @@ def advise(plan, config, tz, buy, sell):
         elif planned["kind"] == "humidity":
             found += for_dehumidifier(device, planned, plan, tz, label)
         elif planned["kind"] == "heat_pump":
-            found += for_heat_pump(device, planned, plan, tz, label)
+            found += for_heat_pump(device, planned, plan, tz, label, config.home.units)
     return found

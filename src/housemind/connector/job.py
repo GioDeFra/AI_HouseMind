@@ -221,6 +221,7 @@ class Connector:
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""
         self.monitor.newest_weather = live_issued(service.db)
+        self.monitor.home = service.config.home if service.config else None
         self.monitor.publish(now, newest_reading(service.db))
 
     def retention(self, service, now):

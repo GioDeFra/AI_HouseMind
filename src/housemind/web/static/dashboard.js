@@ -8,7 +8,14 @@ const NAMES = { consumption: 'Consumption', pv: 'Solar', heat_pump: 'Heat pump' 
 const COLOURS = ['--s-hp', '--s-wh', '--s-cycles', '--s-dehum', '--s-base', '--s-grid'];  // one per device, in order
 const num = (v, digits = 0) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toFixed(digits));
 const kw = (v) => `${num(v, 1)} kW`;
-const euro = (v) => (v === null || v === undefined ? '–' : `${v < 0 ? '−' : ''}€${Math.abs(v).toFixed(2)}`);
+// the currency of the tariff and the unit system of the home, from the plan (HOUSE-145)
+const home = { currency: 'EUR', units: 'metric' };
+const SYMBOLS = { EUR: '€', USD: '$', GBP: '£', JPY: '¥', INR: '₹', AUD: 'A$', CAD: 'C$' };
+const euro = (v) => (v === null || v === undefined ? '–' : `${v < 0 ? '−' : ''}${SYMBOLS[home.currency] || `${home.currency} `}${Math.abs(v).toFixed(2)}`);
+const imperial = () => home.units === 'imperial';
+const deg = (c, digits = 1) => (imperial() ? num(c * 9 / 5 + 32, digits) : num(c, digits));  // a temperature, no unit
+const degUnit = () => (imperial() ? '°F' : '°C');
+const delta = (c) => (imperial() ? num(c * 9 / 5, 1) : c);  // a difference of temperature
 const clamp = (v, low = 0, high = 1) => Math.min(high, Math.max(low, v));
 const sum = (values) => values.reduce((a, b) => a + (b || 0), 0);
 const label = (id) => String(id).replaceAll('_', ' ');
@@ -171,7 +178,7 @@ function renderScene(data) {
   if (battery > 0.05) lines.push(`The battery is planned to charge (${kw(battery)}).`);
   else if (battery < -0.05) lines.push(`The battery is planned to run the home (${kw(-battery)}).`);
   const c = (data.plan || {}).comfort;
-  if (c && c.temperature !== null && c.temperature !== undefined) lines.push(`Indoors ${num(c.temperature, 1)} °C${c.humidity !== null && c.humidity !== undefined ? ` and ${Math.round(c.humidity)} % humidity` : ''}.`);
+  if (c && c.temperature !== null && c.temperature !== undefined) lines.push(`Indoors ${deg(c.temperature)} ${degUnit()}${c.humidity !== null && c.humidity !== undefined ? ` and ${Math.round(c.humidity)} % humidity` : ''}.`);
   if (plan && plan.fallback) lines.push(`Safe plan: ${esc(plan.reason)}`);
   $('story').innerHTML = lines.map((line) => `<p>${line}</p>`).join('');
 }
@@ -397,9 +404,9 @@ function drawnMap(plan, devices) {
 // --- rules of the home, as the plan keeps them -------------------------------------------------------------------------
 const RULES = {
   battery_reserve: ['🔋', (p) => `Keep at least <b class="rule-value">${p.percent} %</b> in the battery`],
-  comfort_heat: ['🌡️', (p) => `When heating, keep the home between <b class="rule-value">${p.min_c}</b> and <b class="rule-value">${p.max_c} °C</b>`],
-  comfort_cool: ['❄️', (p) => `When cooling, keep the home between <b class="rule-value">${p.min_c}</b> and <b class="rule-value">${p.max_c} °C</b>`],
-  away_widen: ['🏃', (p) => `With the home empty, widen the comfort band by <b class="rule-value">${p.degrees} °C</b>`],
+  comfort_heat: ['🌡️', (p) => `When heating, keep the home between <b class="rule-value">${deg(p.min_c, 0)}</b> and <b class="rule-value">${deg(p.max_c, 0)} ${degUnit()}</b>`],
+  comfort_cool: ['❄️', (p) => `When cooling, keep the home between <b class="rule-value">${deg(p.min_c, 0)}</b> and <b class="rule-value">${deg(p.max_c, 0)} ${degUnit()}</b>`],
+  away_widen: ['🏃', (p) => `With the home empty, widen the comfort band by <b class="rule-value">${delta(p.degrees)} ${degUnit()}</b>`],
   heat_pump_min_on: ['♨️', (p) => `Once on, run the heat pump at least <b class="rule-value">${p.hours} h</b>`],
   hot_water_ready: ['🚿', (p) => `Hot water ready at <b class="rule-value">${p.at}</b>`],
   max_delay: ['⏳', (p) => `Wait at most <b class="rule-value">${p.hours} h</b> before starting`],
@@ -408,7 +415,7 @@ const RULES = {
   ev_ready_by: ['🚗', (p) => `Car ready on weekdays at <b class="rule-value">${p.weekday}</b>, at weekends at <b class="rule-value">${p.weekend}</b>`],
   ev_min_charge: ['🔌', (p) => `Keep the car at least at <b class="rule-value">${p.percent} %</b>`],
   finish_by: ['🏁', (p) => `Finished by <b class="rule-value">${p.at}</b>`],
-  temperature_window: ['🕒', (p) => `From <b class="rule-value">${p.from}</b> to <b class="rule-value">${p.to}</b>, keep the home between <b class="rule-value">${p.min_c}</b> and <b class="rule-value">${p.max_c} °C</b>`],
+  temperature_window: ['🕒', (p) => `From <b class="rule-value">${p.from}</b> to <b class="rule-value">${p.to}</b>, keep the home between <b class="rule-value">${deg(p.min_c, 0)}</b> and <b class="rule-value">${deg(p.max_c, 0)} ${degUnit()}</b>`],
   battery_window: ['🔋', (p) => `From <b class="rule-value">${p.from}</b> to <b class="rule-value">${p.to}</b>, keep at least <b class="rule-value">${p.percent} %</b> in the battery`],
 };
 
@@ -431,6 +438,7 @@ function renderRules(data) {
 
 // --- saving, comfort, advice --------------------------------------------------------------------------------------------
 function show(data) {
+  Object.assign(home, { currency: (data.plan || {}).currency || 'EUR', units: (data.plan || {}).units || 'metric' });
   const plan = data.plan || {};
   const p = plan.plan;
   const status = $('planStatus');
@@ -441,13 +449,13 @@ function show(data) {
     [euro(plan.saving_month_eur), 'Saving this month', 'by the hours HouseMind ran'],
     [euro(p ? p.saving_eur : null), 'Expected in the next 24 hours', 'against every device on its own control'],
     plan.comfort && plan.comfort.temperature !== null && plan.comfort.temperature !== undefined
-      ? [`${num(plan.comfort.temperature, 1)} °C`, 'Indoors now', plan.comfort.low !== null && plan.comfort.low !== undefined ? `band ${plan.comfort.low}–${plan.comfort.high} °C` : '']
+      ? [`${deg(plan.comfort.temperature)} ${degUnit()}`, 'Indoors now', plan.comfort.low !== null && plan.comfort.low !== undefined ? `band ${deg(plan.comfort.low, 0)}–${deg(plan.comfort.high, 0)} ${degUnit()}` : '']
       : ['–', 'Indoors now', 'no indoor sensor'],
   ].map(([value, name, extra]) => `<div class="tile"><b>${value}</b><span>${name}</span><em>${esc(extra)}</em></div>`).join('');
   const c = plan.comfort;
   $('comfort').textContent = c
-    ? [c.temperature !== null ? `Indoors ${num(c.temperature, 1)} °C` : '',
-      c.low !== null && c.low !== undefined ? ` (band ${c.low}–${c.high} °C)` : '',
+    ? [c.temperature !== null ? `Indoors ${deg(c.temperature)} ${degUnit()}` : '',
+      c.low !== null && c.low !== undefined ? ` (band ${deg(c.low, 0)}–${deg(c.high, 0)} ${degUnit()})` : '',
       c.humidity !== null && c.humidity !== undefined ? `, humidity ${Math.round(c.humidity)} %` : ''].join('')
     : 'No indoor sensor.';
   const advice = (plan.advice || []).slice().sort((a, b) => ((a.at || '') < (b.at || '') ? -1 : 1));

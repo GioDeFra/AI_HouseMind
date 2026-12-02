@@ -237,7 +237,7 @@ async function preview() {
 
 // what each rule costs over a month, from the plans of the last weeks made again without it (D-37, HOUSE-114)
 function eur(v) {
-  return `€${Math.abs(v).toFixed(2)}`;
+  return `${HM.symbol()}${Math.abs(v).toFixed(2)}`;  // in the currency of the tariff (HOUSE-145)
 }
 
 async function showRuleCosts() {
@@ -275,6 +275,8 @@ async function showRules() {
   syncDevices();  // the devices of the boxes, for the rules that can be added to each
   await loadRules();
   showRuleList();
+  // the rules keep their temperatures in °C; a home on the imperial system gets the equivalents (HOUSE-145)
+  $('rules-units').hidden = HM.state.home.units !== 'imperial';
   showPresence();
   showRuleCosts();
 }

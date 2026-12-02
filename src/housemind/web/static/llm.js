@@ -11,7 +11,7 @@ async function loadLlm() {
     $('llm-key').placeholder = s.has_key ? 'already saved: leave empty to keep it' : '';
     $('llm-no-key').checked = Boolean(s.base_url) && !s.has_key;
     $('llm-key').disabled = $('llm-no-key').checked;
-    $('llm-state').textContent = `Spent this month: €${s.spent_eur.toFixed(2)} of €${s.monthly_limit_eur.toFixed(2)}.`;
+    $('llm-state').textContent = `Spent this month: ${HM.symbol()}${s.spent_eur.toFixed(2)} of ${HM.symbol()}${s.monthly_limit_eur.toFixed(2)}.`;
   } catch (e) {
     $('llm-state').textContent = `The assistant does not answer now: ${e.message}`;
   }
