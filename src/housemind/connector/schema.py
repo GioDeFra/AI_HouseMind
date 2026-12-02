@@ -173,4 +173,13 @@ MIGRATIONS = [
     """
     ALTER TABLE imports ADD COLUMN step_s INTEGER;
     """,
+    # The night button of HouseMind (HOUSE-148): pressed, everyone is in bed until the next wake-up.
+    """
+    CREATE TABLE night_button (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        pressed_at TEXT NOT NULL,
+        until TEXT NOT NULL,
+        by TEXT
+    );
+    """,
 ]

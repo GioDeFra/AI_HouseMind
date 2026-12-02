@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from housemind.common.events import PRESENCE_UPDATED, PresenceUpdated, Span
-from housemind.common.presence import check_presence, decide, usable
+from housemind.common.presence import DEFAULT_SCHEDULE, NIGHT_BUTTON, check_presence, decide, next_wake, usable
 from housemind.connector.annotations import OPEN_END
 from housemind.connector.readings import utc_text
 from housemind.connector.setup import SetupReads
@@ -77,6 +77,29 @@ def empty_periods(db):
     return found
 
 
+def night_button(db, now):
+    """{"on", "until", "by"}: whether HouseMind's night button holds, and until when (HOUSE-148)."""
+    row = db.execute("SELECT until, by FROM night_button WHERE id = 1").fetchone()
+    if row is None or datetime.fromisoformat(row["until"]) <= now:
+        return {"on": False, "until": None, "by": None}
+    return {"on": True, "until": row["until"], "by": row["by"]}
+
+
+def press_night(db, on, now, tz, by=None):
+    """Press the night button (until the next wake-up of the sleep schedule) or release it."""
+    with db:
+        db.execute("DELETE FROM night_button")
+        if on:
+            choice = choice_of(db)
+            schedule = (choice or {}).get("night", {}).get("schedule") or DEFAULT_SCHEDULE
+            until = next_wake(schedule, now.astimezone(tz))
+            db.execute(
+                "INSERT INTO night_button (id, pressed_at, until, by) VALUES (1, ?, ?, ?)",
+                (utc_text(now), utc_text(until), by),
+            )
+    return night_button(db, now)
+
+
 class Presence:
     def __init__(self):
         self.sent = None  # (away, night) and the hour of the last message
@@ -86,6 +109,7 @@ class Presence:
         choice = choice_of(service.db)
         if choice is None:
             return None
+        button = night_button(service.db, now)
         entities = watched(choice)
         states = {}
         if entities:
@@ -93,6 +117,8 @@ class Presence:
             states = {
                 s["entity_id"]: s.get("state") for s in SetupReads(ha).call("get_states") if s["entity_id"] in wanted
             }
+        if button["on"]:
+            states[NIGHT_BUTTON] = "on"
         found = decide(choice, states, now.astimezone(ZoneInfo(service.config.home.timezone)))
         changed = record(service.db, now, found)
         key = (found["away"], found["night"])

@@ -410,6 +410,7 @@ async function load() {
   showStudies(control.trainer, control.forecasts);
   showPc(control.trainer, control.forecasts);
   showSettings(control.contract, control.rules);
+  showNight(control.night);
   showQuestions(control.questions);
   showQuality(control.quality);
   showWeather(control.weather);
@@ -442,3 +443,21 @@ $('delete-everything').addEventListener('click', () => {
   act(api('POST', 'api/delete-everything', { confirm: 'DELETE' }), 'All the data of the home has been deleted.');
 });
 window.addEventListener('DOMContentLoaded', start);
+
+// the night button (HOUSE-148), as on the dashboard: everyone is in bed until the next wake-up of the schedule
+function showNight(night) {
+  const on = Boolean(night && !night.error && night.on);
+  const button = $('night');
+  button.hidden = Boolean(!night || night.error);
+  button.classList.toggle('on', on);
+  button.setAttribute('aria-pressed', String(on));
+  button.textContent = on ? `🌙 Night until ${new Date(night.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : '🌙 Night';
+}
+
+$('night').addEventListener('click', async () => {
+  try {
+    showNight(await api('POST', 'api/night', { on: $('night').getAttribute('aria-pressed') !== 'true' }));
+  } catch (e) {
+    message(e.message, 'error');
+  }
+});
