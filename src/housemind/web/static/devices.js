@@ -190,20 +190,31 @@ async function readFile(event) {
   }
 }
 
-async function importFile() {
+async function importFile(event) {
+  // the button turns into a spinner until the import is done; the outcome is written below it, not on top (HOUSE-157)
+  const button = event && event.currentTarget;
+  if (button) { button.disabled = true; button.classList.add('working'); button.textContent = 'Importing…'; }
+  $('csv-result').hidden = true;
   try {
     const result = await HM.api('POST', 'api/history/import', { upload: upload.upload, mapping: upload.mapping, name: upload.name });
     // HOUSE-144: the hours the weather archive does not reach are learned without weather, and the user is told
     const noWeather = result.without_weather_hours
       ? ` ${result.without_weather_hours} of these hours are before ${result.archive_since}: Open-Meteo has no weather forecasts for them, so the models learn them from the calendar only and forecast worse. The weather of the later hours is fetched in the next minutes; the control page shows how much was found.`
       : ' Their weather forecasts are fetched in the next minutes; the control page shows how much was found.';
-    HM.message(`Imported ${result.accepted} readings from ${result.from || '-'} to ${result.to || '-'}; ${result.rejected} rejected by the checks. ${result.interval.text}${noWeather}`, result.without_weather_hours ? 'warning' : 'ok');
+    showResult($('csv-result'), `✓ Imported ${result.accepted} readings from ${result.from || '-'} to ${result.to || '-'}; ${result.rejected} rejected by the checks. ${result.interval.text}${noWeather}`, result.without_weather_hours ? 'warning' : 'ok');
     $('csv-mapping').replaceChildren();
     $('csv-file').value = '';
     showImports();
   } catch (e) {
-    HM.message(e.message, 'error');
+    showResult($('csv-result'), e.message, 'error');
+    if (button) { button.disabled = false; button.classList.remove('working'); button.textContent = 'Import'; }
   }
+}
+
+function showResult(box, text, kind) {
+  box.textContent = text;
+  box.className = `result ${kind}`;
+  box.hidden = false;
 }
 
 async function showImports() {

@@ -5,6 +5,7 @@ The boxes of the page start filled in: the main meters from the Energy panel, th
 rooms. The user corrects them; the system only proposes (D-10).
 """
 
+import ipaddress
 from datetime import timedelta
 
 from housemind.common.config import Kind
@@ -19,6 +20,7 @@ SETUP_READS = READ_ONLY | {
     "config/device_registry/list",
     "config/auth/list",
     "history/history_during_period",
+    "network",  # the addresses of the home server, for the file of a PC (HOUSE-157)
 }
 DAY = timedelta(days=1)
 
@@ -252,3 +254,26 @@ def state_history(ha, entities, start, end):
         entity: [[statistic_time(row["lu"] * 1000).isoformat(), row.get("s")] for row in rows if "lu" in row]
         for entity, rows in (result or {}).items()
     }
+
+
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+INSIDE = [ipaddress.ip_network(n) for n in ("172.30.32.0/23", "172.17.0.0/16")]  # the add-ons' and Docker's own
+
+
+def addresses(reads):
+    """The IPv4 addresses a PC can reach this home server at, Tailscale first (HOUSE-157): a name such as
+    "homeassistant" is often not found inside Docker. Empty when Home Assistant does not tell them."""
+    try:
+        adapters = reads.call("network").get("adapters", [])
+    except Exception:  # an older Home Assistant, or no right to ask: the page keeps the address of the browser
+        return []
+    found = set()
+    for adapter in adapters:
+        for entry in adapter.get("ipv4") or []:
+            try:
+                ip = ipaddress.ip_address(entry["address"])
+            except (KeyError, ValueError):
+                continue
+            if not ip.is_loopback and not ip.is_link_local and not any(ip in n for n in INSIDE):
+                found.add(ip)
+    return [str(ip) for ip in sorted(found, key=lambda ip: (ip not in TAILSCALE, not ip.is_private, ip))]

@@ -600,7 +600,8 @@ def home_inputs(db, quantity, home, start, end, horizon="24h", extra=None):
     series |= extra or {}
     leads = 24 * HORIZONS[horizon]
     presence = presence_periods(db) if home.presence else None
-    return build_inputs(home, series, weather_table(db), start, end, step, leads, exceptional(db, quantity), presence)
+    weather = weather_table(db) if home.weather else None  # HOUSE-157
+    return build_inputs(home, series, weather, start, end, step, leads, exceptional(db, quantity), presence)
 
 
 def training_data(db, quantity, home, now, horizon="24h", since=None):

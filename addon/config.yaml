@@ -1,7 +1,7 @@
 # The HouseMind add-on (HOUSE-124). The image is built by CI from deploy/addon/Dockerfile, one per architecture,
 # and published with the version below when a release is tagged.
 name: HouseMind
-version: "1.0.0-rc22"
+version: "1.0.0-rc23"
 slug: housemind
 description: Plans when the home uses energy, from forecasts of consumption and solar production
 url: https://github.com/GioDeFra/AI_HouseMind

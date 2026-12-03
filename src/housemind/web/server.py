@@ -108,7 +108,11 @@ class Web(Api):
         self.route("GET", "/api/away", lambda r: self.client("connector").get("/away"))
         self.route("POST", "/api/away", self.press_away)
         self.route("POST", "/api/climate", self.change_climate)
-        self.route("POST", "/api/contract", self.change_contract)  # administrators only, as every change of the home
+        self.route("POST", "/api/contract", self.change_contract)
+        self.route("POST", "/api/weather", self.change_weather)  # HOUSE-157
+        self.route(
+            "GET", "/api/trainer/addresses", lambda r: self.client("connector").get("/setup/addresses")
+        )  # administrators only, as every change of the home
         self.route("GET", "/api/control", self.control)
         self.route("GET", "/api/dashboard", self.dashboard)
         self.route("GET", "/api/live", lambda r: self.part("connector", "/live"))  # read again every half minute
@@ -435,6 +439,7 @@ class Web(Api):
             "devices": [{"id": d["id"], "kind": d["kind"]} for d in current.get("devices", [])],
             "rules": self.part("planner", "/rules"),
             "night": self.part("connector", "/night"),  # the night button, also on this page (HOUSE-148)
+            "use_weather": current.get("home", {}).get("weather", True),  # HOUSE-157
             "people": self.people(),  # who sees what (HOUSE-152)
         }
 
@@ -528,6 +533,16 @@ class Web(Api):
         setup.write_home(self.settings.house_config, new)
         log.info("contract changed by %s", request.user["name"])
         return {"contract": new["tariff"]}
+
+    def change_weather(self, request):
+        """The weather in the forecasts or not (HOUSE-157): off for a history whose weather is of another year."""
+        old = setup.current(self.settings.house_config)
+        if old is None:
+            raise ApiError(409, "save the home file first")
+        on = bool((request.body or {}).get("on"))
+        setup.write_home(self.settings.house_config, {**old, "home": {**old["home"], "weather": on}})
+        log.info("weather in the forecasts %s by %s", "on" if on else "off", request.user["name"])
+        return {"use_weather": on}
 
     def change_climate(self, request):
         """Climate managed or forecast, from the dashboard (HOUSE-149): the home file changes as in the setup, and the
