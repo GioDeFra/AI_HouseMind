@@ -8,10 +8,11 @@ on the forecaster's own thread.
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from housemind.common.store import BUSY_S
+from housemind.common.times import utc_text
 from housemind.common.api import Api, ApiError, Raw
 from housemind.forecaster.ev import answer
 from housemind.forecaster.model import champion
@@ -21,6 +22,7 @@ from housemind.forecaster.studies import due, last_study, waiting_for_pc
 from housemind.forecaster.trainer_api import HORIZONS, report_path
 
 DAYS = 7
+STUDYING_FOR = timedelta(hours=3)  # a study takes at most two hours on the PC
 REPORTS = "study-reports"  # under the data folder: the last drift report of each forecast
 
 
@@ -118,15 +120,25 @@ class StatusApi:
                     "coverage": (report.get("coverage") or {}).get("calibrated"),
                 }
         pcs = [dict(r) for r in db.execute("SELECT name, created_at, last_seen_at FROM trainer_tokens ORDER BY name")]
+        # at work: taken by a PC in the last hours; a PC switched off mid-study does not stay "studying" (HOUSE-150)
         studying = [
             dict(r)
             for r in db.execute(
-                "SELECT quantity, horizon, started_at FROM studies WHERE status = 'due' AND started_at IS NOT NULL"
+                "SELECT quantity, horizon, started_at FROM studies WHERE status = 'due' AND started_at > ?",
+                (utc_text(self.clock() - STUDYING_FOR),),
+            )
+        ]
+        skipped = [
+            dict(r)
+            for r in db.execute(
+                "SELECT quantity, horizon, skipped_at FROM studies WHERE status = 'due' AND skipped_at IS NOT NULL"
+                " ORDER BY skipped_at DESC"
             )
         ]
         return {
             "due": due(db),
             "studying": studying,  # due and taken by a PC: it is at work (HOUSE-147)
+            "skipped": skipped,  # due, but too little recent data for the PC to study (HOUSE-150)
             "waiting_for_pc": bool(waiting_for_pc(db, self.clock())),
             "pcs": pcs,
             "last": last,

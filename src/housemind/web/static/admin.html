@@ -6,8 +6,11 @@
 <meta name="color-scheme" content="light dark">
 <title>HouseMind · control</title>
 <link rel="stylesheet" href="style.css">
+<link rel="preload" href="api/control" as="fetch" crossorigin="anonymous">
 </head>
-<body>
+<body class="loading">
+<!-- shown once the data has arrived, or after two seconds whatever happens (HOUSE-150) -->
+<script>setTimeout(() => document.body.classList.remove('loading'), 2000);</script>
 <header class="top">
   <h1 class="brand"><span class="mark"></span>HouseMind <small>control</small></h1>
   <nav class="pills"><a class="pill" href="dashboard.html">The home today</a><button id="refresh" type="button">Refresh</button><span id="user"></span></nav>
@@ -65,7 +68,7 @@
     <h2>Setup of the home</h2>
     <p class="hint">Sensors, devices and the map of the home: change them in the setup. Saving it starts the services
       again with the new home file.</p>
-    <a class="pill" href="./?setup">Change the setup</a>
+    <a class="button-primary big" href="./?setup">Change the setup</a>
   </section>
 
   <section class="card">

@@ -81,6 +81,7 @@ function showNow(services, forecasts) {
     const busy = studies.studying.length;
     rows.push(el('li', {}, el('b', {}, 'PC: '), busy
       ? `studying ${studies.studying.map((s) => `${s.quantity} ${s.horizon}`).join(', ')} since ${when(studies.studying[0].started_at)}`
+      : (studies.skipped || []).length ? 'waiting for more recent data, it tries again every night'
       : studies.due.length ? `a study is due (${studies.due[0].quantity}): the PC takes it when it starts or at 01:30` : 'paired, no study to run'));
   }
   $('now').replaceChildren(...rows);
@@ -280,6 +281,7 @@ const PC_STATES = {
   off: ['Not set up', 'off'],
   waiting: ['Waiting for the PC', 'waiting'],
   studying: ['Studying', 'busy'],
+  data: ['Waiting for more data', 'waiting'],  // HOUSE-150
   ready: ['Up to date', 'ok'],
 };
 
@@ -287,6 +289,7 @@ function pcState(trainer, studies) {
   if (studies && studies.studying && studies.studying.length) return 'studying';
   const paired = Boolean(studies && studies.pcs.length);
   if (pairing && Date.now() < pairing.until && !newPc(studies)) return 'waiting';
+  if (paired && studies.skipped && studies.skipped.length) return 'data';
   return paired ? 'ready' : 'off';
 }
 
@@ -303,6 +306,10 @@ function showPc(trainer, forecasts) {
   const lines = [];
   if (studies && studies.studying.length) {
     lines.push(`At work since ${when(studies.studying[0].started_at)}: ${studies.studying.map((s) => `${s.quantity} ${s.horizon}`).join(', ')}.`);
+  } else if (studies && studies.skipped && studies.skipped.length) {
+    // the PC looked and found too little recent data: it says so instead of "studying" (HOUSE-150)
+    lines.push(`The PC looked on ${when(studies.skipped[0].skipped_at)} (${studies.skipped.map((s) => `${s.quantity} ${s.horizon}`).join(', ')}): `
+      + 'too little recent data on the home server yet. A study needs 28 days of readings up to today; the PC tries again every night.');
   }
   // the gain of the last study, in numbers: how much better than the base rule, on the same days
   const best = studies && (studies.last.consumption || Object.values(studies.last)[0]);
@@ -443,6 +450,8 @@ async function start() {
     await load();
   } catch (e) {
     message(e.message, 'error');
+  } finally {
+    document.body.classList.remove('loading');
   }
 }
 

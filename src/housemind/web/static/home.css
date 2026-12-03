@@ -394,6 +394,19 @@ a.pill:hover, button.pill:hover { border-color: var(--accent); color: var(--ink)
 /* the heat pump and the car of the scene (HOUSE-149) */
 #heatPumpRing { stroke: transparent; }
 #heatPumpUnit.managed #heatPumpRing { stroke: #eb6834; }
-#heatPumpUnit.clickable { cursor: pointer; }
+#heatPumpUnit.clickable, #chipClimate.clickable { cursor: pointer; }  /* both switch the climate (HOUSE-150) */
 #heatPumpUnit.clickable:hover #heatPumpRing, #heatPumpUnit.clickable:focus-visible #heatPumpRing { stroke: var(--accent); }
 #heatPumpUnit { outline: none; }
+
+/* from one page to the other without an empty page in between (HOUSE-150): the browser fades the two pages, and the
+   content shows once its data has arrived */
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.2s; }
+main { transition: opacity 0.2s ease; }
+body.loading main { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { main { transition: none; } }
+
+/* the title of each part stands out from its description (HOUSE-150) */
+h2 { font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -0.015em; }
+.hint { color: var(--ink-3); font-size: 12.5px; line-height: 1.45; }
+h2 + .hint, .card-head .hint { margin-top: 4px; }

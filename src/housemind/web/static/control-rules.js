@@ -34,14 +34,21 @@ function showContract(contract, home) {
     el('option', { value: 'time_bands', selected: bands ? 'selected' : null }, 'Time bands (F1, F2, F3)'),
     el('option', { value: 'single', selected: bands ? null : 'selected' }, 'Single price'));
   const prices = bands ? contract.buy_eur_kwh : {};
+  // three rows: the kind of tariff, what the energy costs, what is sold and the power of the contract (HOUSE-150)
   $('contract').replaceChildren(
-    el('div', { class: 'grid' },
-      el('label', {}, 'Tariff', type),
-      el('div', { id: 'c-bands', class: 'grid', hidden: bands ? null : 'hidden' },
-        ...['F1', 'F2', 'F3'].map((b) => el('label', {}, `${b} ${symbol}/kWh`, input(`c-${b}`, prices[b])))),
-      el('label', { id: 'c-single', hidden: bands ? 'hidden' : null }, `Price ${symbol}/kWh`, input('c-price', bands ? null : contract.buy_eur_kwh)),
-      el('label', {}, `Sale of exported energy ${symbol}/kWh`, input('c-sell', contract.sell_eur_kwh)),
-      el('label', {}, 'Contracted power kW', input('c-kw', contract.contracted_kw, '0.5'))),
+    el('div', { class: 'contract-form' },
+      el('div', { class: 'contract-row' }, el('label', {}, 'Tariff', type)),
+      el('div', { class: 'contract-row' },
+        el('h3', {}, 'Purchase'),
+        el('div', { id: 'c-bands', class: 'contract-fields', hidden: bands ? null : 'hidden' },
+          ...['F1', 'F2', 'F3'].map((b) => el('label', {}, `${b} ${symbol}/kWh`, input(`c-${b}`, prices[b])))),
+        el('div', { id: 'c-single', class: 'contract-fields', hidden: bands ? 'hidden' : null },
+          el('label', {}, `Price ${symbol}/kWh`, input('c-price', bands ? null : contract.buy_eur_kwh)))),
+      el('div', { class: 'contract-row' },
+        el('h3', {}, 'Sale and power'),
+        el('div', { class: 'contract-fields' },
+          el('label', {}, `Sale of exported energy ${symbol}/kWh`, input('c-sell', contract.sell_eur_kwh)),
+          el('label', {}, 'Contracted power kW', input('c-kw', contract.contracted_kw, '0.5'))))),
     el('p', { class: 'hint' }, 'Final prices, with charges and taxes, as on the bill. Saving starts the services again with the new contract.'),
     el('div', { class: 'actions' }, el('button', { type: 'button', class: 'primary', onclick: saveContract }, 'Save the contract')));
 }

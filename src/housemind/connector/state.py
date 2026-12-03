@@ -17,12 +17,12 @@ FRESH = timedelta(hours=1)
 TANK_PAIR = timedelta(minutes=30)  # top and bottom read further apart than this are not averaged
 
 
-def newest(db, sensor, now):
-    """(time, value in the sensor's unit) of its newest reading of the last hour, or None."""
+def newest(db, sensor, now, fresh=FRESH):
+    """(time, value in the sensor's unit) of its newest reading of the last hour (or of ``fresh``), or None."""
     row = db.execute(
         "SELECT ts, value, unit FROM readings WHERE sensor = ? AND ts > ? AND ts <= ? AND value IS NOT NULL"
         " ORDER BY ts DESC LIMIT 1",
-        (sensor.source, utc_text(now - FRESH), utc_text(now)),
+        (sensor.source, utc_text(now - fresh), utc_text(now)),
     ).fetchone()
     if row is None:
         return None

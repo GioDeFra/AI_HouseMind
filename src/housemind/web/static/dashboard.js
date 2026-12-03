@@ -20,6 +20,9 @@ const clamp = (v, low = 0, high = 1) => Math.min(high, Math.max(low, v));
 const sum = (values) => values.reduce((a, b) => a + (b || 0), 0);
 const label = (id) => String(id).replaceAll('_', ' ');
 let current = {};
+// the power measured now (HOUSE-150): of the home, of the sun and of each device with a power sensor, in kW
+const measured = (key) => { const live = current.live || {}; return live.error ? null : live[key] ?? null; };
+const measuredOf = (id) => { const live = current.live || {}; return live.error || !live.devices ? null : live.devices[id] ?? null; };
 
 function esc(text) {
   const box = document.createElement('div');
@@ -93,7 +96,7 @@ function buildScene() {
     <polygon points="384,230 442,156 598,156 656,230" fill="url(#roof)"/>
     ${panels()}
     <rect x="498" y="302" width="44" height="64" rx="3" fill="#7a5c43"/><circle cx="534" cy="336" r="2.5" fill="#e6c88a"/>
-    <g id="heatPumpUnit" class="unit" tabindex="0" role="button" aria-label="Heat pump"><rect x="648" y="326" width="56" height="40" rx="4" fill="#d9dde3"/><circle cx="676" cy="346" r="14" fill="#aab2bd"/><g class="fan" id="fan"><path d="M676 334 L681 346 L676 358 L671 346Z M664 346 L676 341 L688 346 L676 351Z" fill="#59606f"/></g><rect id="heatPumpRing" x="644" y="322" width="64" height="48" rx="7" fill="none" stroke-width="3"/></g>
+    <g id="heatPumpUnit" class="unit" tabindex="0" role="button" aria-label="Heat pump"><title id="heatPumpTitle">Heat pump</title><rect x="648" y="326" width="56" height="40" rx="4" fill="#d9dde3"/><circle cx="676" cy="346" r="14" fill="#aab2bd"/><g class="fan" id="fan"><path d="M676 334 L681 346 L676 358 L671 346Z M664 346 L676 341 L688 346 L676 351Z" fill="#59606f"/></g><rect id="heatPumpRing" x="644" y="322" width="64" height="48" rx="7" fill="none" stroke-width="3"/></g>
     <g id="carUnit"><path d="M214 366 V350 Q214 342 222 340 L240 322 Q244 318 252 318 H284 Q292 318 296 324 L310 340 Q320 342 320 350 V366 Z" fill="#5d7fa8"/><path d="M246 324 H264 V338 H234Z M270 324 H286 L298 338 H270Z" fill="#c9daea"/><circle cx="238" cy="366" r="9" fill="#23262e"/><circle cx="298" cy="366" r="9" fill="#23262e"/><path id="carBolt" d="M268 346 L262 356 H267 L265 364 L272 352 H267Z" fill="#ffe08a"/></g>
     <g id="batteryUnit"><rect x="336" y="290" width="44" height="76" rx="6" fill="#2d3340"/><rect x="342" y="296" width="32" height="64" rx="3" fill="#191d26"/><path d="M360 318 L352 332 H358 L356 342 L364 328 H358Z" fill="#fff"/></g>
     <rect id="night" width="1000" height="440" fill="#070b20"/>
@@ -186,34 +189,48 @@ function renderScene(data) {
 
   const today = data.today || {};
   const last = (list) => (list && list.length ? list[list.length - 1].kw : null);
-  const pv = last(today.pv), use = last(today.consumption);
+  // the power now when the sensors read it, else the last hour measured
+  const pvNow = measured('pv'), useNow = measured('consumption');
+  const pv = pvNow ?? last(today.pv), use = useNow ?? last(today.consumption);
   const plan = (data.plan || {}).plan;
   const battery = plan && plan.devices && plan.devices.battery ? plan.devices.battery[0] : null;
   const soc = plan && plan.soc_kwh && plan.soc_kwh.length ? plan.soc_kwh[0] : null;
-  // only what the home has: a battery, a heat pump, a car (HOUSE-149)
+  // only what the plan moves: a battery, a car; the heat pump also when it can be switched to managed (HOUSE-150)
   const devices = (data.plan || {}).home_devices || [];
-  const first = (kind) => devices.find((d) => d.kind === kind);
   const step = (device) => (device && plan && plan.devices && plan.devices[device.id] ? plan.devices[device.id][0] : null);
-  $('batteryUnit').style.display = first('battery') || battery !== null ? '' : 'none';
-  const pump = first('heat_pump'), pumpKw = step(pump), climate = data.climate;
+  const planned = (kind) => devices.find((d) => d.kind === kind && step(d) !== null);
+  const power = (device, planKw) => { const now = measuredOf(device.id); return now ?? planKw ?? 0; };
+  const powerText = (device, planKw, idle) => {
+    const now = measuredOf(device.id);
+    if (now !== null) return now > 0.05 ? `${kw(now)} now` : `${idle} now`;
+    return planKw === null ? 'not in the plan' : planKw > 0.05 ? `${kw(planKw)} planned` : idle;
+  };
+  $('batteryUnit').style.display = battery !== null ? '' : 'none';
+  const climate = data.climate;
+  const pump = planned('heat_pump') || (climate && devices.find((d) => d.id === climate.device));
+  const pumpKw = step(pump);
   $('heatPumpUnit').style.display = pump ? '' : 'none';
-  $('fan').classList.toggle('spin', (pumpKw || 0) > 0.05);
+  $('fan').classList.toggle('spin', Boolean(pump) && power(pump, pumpKw) > 0.05);
   $('heatPumpUnit').classList.toggle('managed', Boolean(climate && climate.mode === 'managed'));
   $('heatPumpUnit').classList.toggle('clickable', Boolean(climate && data.admin));
-  $('heatPumpUnit').querySelector('title')?.remove();
+  $('chipClimate').classList.toggle('clickable', Boolean(climate && data.admin));
+  $('heatPumpTitle').textContent = !climate || !data.admin ? 'Heat pump'
+    : climate.mode === 'managed' ? 'Heat pump managed by HouseMind: press to leave it to its thermostat'
+      : climate.can_manage ? 'Heat pump on its thermostat: press to let HouseMind manage it'
+        : 'Heat pump on its thermostat: managing it needs an indoor temperature sensor';
   setChip('chipClimate', climate && climate.mode === 'managed' ? 'CLIMATE · MANAGED' : 'CLIMATE · THERMOSTAT',
-    pumpKw === null ? 'not in the plan' : pumpKw > 0.05 ? kw(pumpKw) : 'off', '#eb6834', Boolean(pump));
-  const car = first('ev_charger'), carKw = step(car);
+    pump ? powerText(pump, pumpKw, 'off') : '', '#eb6834', Boolean(pump));
+  const car = planned('ev_charger'), carKw = step(car), carPower = car ? power(car, carKw) : 0;
   $('carUnit').style.display = car ? '' : 'none';
-  $('carBolt').style.display = (carKw || 0) > 0.05 ? '' : 'none';
-  setFlow('fHomeCar', car ? carKw || 0 : 0, '#5d7fa8');
-  setChip('chipCar', (carKw || 0) > 0.05 ? 'CAR · CHARGING' : 'CAR', carKw === null ? 'not in the plan' : carKw > 0.05 ? kw(carKw) : 'not charging', '#5d7fa8', Boolean(car));
+  $('carBolt').style.display = carPower > 0.05 ? '' : 'none';
+  setFlow('fHomeCar', carPower, '#5d7fa8');
+  setChip('chipCar', carPower > 0.05 ? 'CAR · CHARGING' : 'CAR', car ? powerText(car, carKw, 'not charging') : '', '#5d7fa8', Boolean(car));
   const sun = '#ffb627', green = '#35c46a';
   setFlow('fSunHome', pv || 0, sun);
   setFlow('fHomeBattery', Math.max(battery || 0, 0), green);
   setFlow('fBatteryHome', Math.max(-(battery || 0), 0), green);
-  setChip('chipSun', 'SUN · LAST HOUR', pv === null ? '–' : kw(pv), sun, pv !== null);
-  setChip('chipHome', 'HOME · LAST HOUR', use === null ? '–' : kw(use), '#ffffff', use !== null);
+  setChip('chipSun', pvNow !== null ? 'SUN · NOW' : 'SUN · LAST HOUR', pv === null ? '–' : kw(pv), sun, pv !== null);
+  setChip('chipHome', useNow !== null ? 'HOME · NOW' : 'HOME · LAST HOUR', use === null ? '–' : kw(use), '#ffffff', use !== null);
   setChip('chipBattery', battery > 0.05 ? 'BATTERY · CHARGING' : battery < -0.05 ? 'BATTERY · IN USE' : 'BATTERY',
     `${soc === null ? '' : `${num(soc, 1)} kWh`}${battery > 0.05 ? ` · +${kw(battery)}` : battery < -0.05 ? ` · ${kw(-battery)}` : ''}` || 'idle', green, battery !== null);
   placeChips();
@@ -221,7 +238,9 @@ function renderScene(data) {
   $('clockTime').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: home.timezone || undefined });
   $('clockDay').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: home.timezone || undefined });
   const lines = [];
-  if (use !== null) lines.push(`In the last hour the home used ${kw(use)}${pv ? `, ${kw(pv)} from the sun` : ''}.`);
+  if (use !== null) lines.push(`${useNow !== null ? 'Now the home uses' : 'In the last hour the home used'} ${kw(use)}${pv ? `, ${kw(pv)} from the sun` : ''}.`);
+  const running = devices.map((d) => [d, measuredOf(d.id)]).filter(([, value]) => value !== null && value > 0.05);
+  if (running.length) lines.push(`Using power now: ${running.map(([d, value]) => `<b>${esc(label(d.id))}</b> ${kw(value)}`).join(', ')}.`);
   if (battery > 0.05) lines.push(`The battery is planned to charge (${kw(battery)}).`);
   else if (battery < -0.05) lines.push(`The battery is planned to run the home (${kw(-battery)}).`);
   const c = (data.plan || {}).comfort;
@@ -360,6 +379,10 @@ let shownFloor = 0;
 const glyphOf = HMap.glyphOf;
 
 function liveState(device, plan) {
+  const now = measuredOf(device.id);
+  if (now !== null && device.kind !== 'battery') {  // the power measured now wins over the plan (HOUSE-150)
+    return { on: now > 0.05, kw: Math.max(now, 0), text: now > 0.05 ? `${kw(now)} now` : 'off now', unmanaged: Boolean(device.left_alone) };
+  }
   if (device.left_alone) return { on: false, kw: 0, text: 'on its own control', unmanaged: true };
   const p = plan && plan.plan;
   const value = p && p.devices[device.id] ? p.devices[device.id][0] : null;
@@ -368,7 +391,7 @@ function liveState(device, plan) {
     const level = (p.soc_kwh || []).length ? `${num(p.soc_kwh[0], 1)} kWh` : '';
     return { on: Math.abs(value) > 0.05, kw: 0, text: [level, value > 0.05 ? 'charging' : value < -0.05 ? 'in use' : ''].filter(Boolean).join(' · ') || 'idle' };
   }
-  return value > 0.05 ? { on: true, kw: value, text: kw(value) } : { on: false, kw: 0, text: 'off' };
+  return value > 0.05 ? { on: true, kw: value, text: `${kw(value)} planned` } : { on: false, kw: 0, text: 'off' };
 }
 
 function renderMap(data) {
@@ -420,7 +443,7 @@ function renderMap(data) {
   const running = devices.map((d) => [d, liveState(d, plan)]).filter(([, live]) => live.on);
   $('mapLive').innerHTML = running.length
     ? `<span class="live-dot"></span>Running now: ${running.map(([d, live]) => `<span class="live-chip">${esc(label(d.id))} <b>${esc(live.text)}</b>${floors.length > 1 ? ` <i>${esc(d.floor || NO_FLOOR)}</i>` : ''}</span>`).join('')}`
-    : '<span class="live-dot off"></span>No planned device is running this hour.';
+    : '<span class="live-dot off"></span>No device is using power now.';
 }
 
 function drawnMap(plan, devices) {
@@ -445,7 +468,7 @@ function drawnMap(plan, devices) {
   const running = devices.map((d) => [d, liveState(d, plan)]).filter(([, live]) => live.on);
   $('mapLive').innerHTML = running.length
     ? `<span class="live-dot"></span>Running now: ${running.map(([d, live]) => `<span class="live-chip">${esc(label(d.id))} <b>${esc(live.text)}</b>${floors.length > 1 && floorOf[d.id] ? ` <i>${esc(floorOf[d.id])}</i>` : ''}</span>`).join('')}`
-    : '<span class="live-dot off"></span>No planned device is running this hour.';
+    : '<span class="live-dot off"></span>No device is using power now.';
 }
 
 // --- rules of the home, as the plan keeps them -------------------------------------------------------------------------
@@ -557,6 +580,8 @@ async function load() {
   } catch (e) {
     $('message').textContent = e.message;
     $('message').hidden = false;
+  } finally {
+    document.body.classList.remove('loading');
   }
 }
 
@@ -595,6 +620,17 @@ $('refresh').addEventListener('click', load);
 load();
 setInterval(load, 5 * 60 * 1000);
 setInterval(() => renderScene(current), 60 * 1000);
+async function loadLive() {
+  if (document.hidden || !current.plan) return;
+  try {
+    const response = await fetch('api/live');
+    if (!response.ok) return;
+    current.live = await response.json();
+    renderScene(current);
+    renderMap(current);
+  } catch (e) { /* the next full load says what is wrong */ }
+}
+setInterval(loadLive, 30 * 1000);
 new ResizeObserver(() => { if (current.plan) { renderToday(current); renderPlan(current); renderForecasts(current); } }).observe($('today'));
 $('no-pc-close').addEventListener('click', () => {
   $('no-pc').hidden = true;
@@ -630,9 +666,11 @@ $('climateButton').addEventListener('click', async () => {
 
 // the heat pump of the scene is a switch too, as in the prototype (HOUSE-149)
 function pressHeatPump() {
-  if ($('heatPumpUnit').classList.contains('clickable') && !$('climateButton').disabled) $('climateButton').click();
+  if (!$('heatPumpUnit').classList.contains('clickable')) return;
+  if ($('climateButton').disabled) $('toggleNote').textContent = 'Managing the heat pump needs an indoor temperature sensor: add it in the setup.';
+  else $('climateButton').click();
 }
-$('scene').addEventListener('click', (event) => { if (event.target.closest('#heatPumpUnit')) pressHeatPump(); });
+$('scene').addEventListener('click', (event) => { if (event.target.closest('#heatPumpUnit, #chipClimate')) pressHeatPump(); });
 $('scene').addEventListener('keydown', (event) => {
   if (event.target.closest('#heatPumpUnit') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); pressHeatPump(); }
 });

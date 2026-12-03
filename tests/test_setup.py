@@ -259,6 +259,8 @@ class FakeConnector:
             return home_assistant_view(SetupHomeAssistant(), NOW)
         if path == "/night":
             return {"on": False, "until": None, "by": None}
+        if path == "/live":  # HOUSE-150
+            return {"consumption": 1.2, "pv": None, "devices": {}, "at": None}
         raise ApiError(404, path)
 
     def post(self, path, body):
@@ -320,6 +322,7 @@ def test_anyone_of_the_family_presses_the_night_button(web):
     assert ask(url, "/api/night", user="u2") == (200, {"on": False, "until": None, "by": None})
     status, pressed = ask(url, "/api/night", user="u2", body={"on": True}, method="POST")
     assert status == 200 and pressed["on"] is True and "/night" in connector.calls
+    assert ask(url, "/api/live", user="u2")[1]["consumption"] == 1.2  # the power now, for the scene (HOUSE-150)
     assert ask(url, "/api/setup", user="u2")[0] == 403  # the rest stays for the administrators
 
 

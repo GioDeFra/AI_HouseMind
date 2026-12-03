@@ -21,7 +21,7 @@ import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from housemind.trainer import relay
@@ -67,6 +67,13 @@ class Server:
 
     def send_study(self, study_id, result):
         return self.call("POST", "/study", {"id": study_id, **result})
+
+    def skip_study(self, study_id):
+        """Tell the server the study has too little recent data: the control page stops showing it at work."""
+        try:
+            self.call("POST", "/study/skipped", {"id": study_id})
+        except HTTPError as e:  # a server older than HOUSE-150: it shows the study at work for a few hours
+            log.debug("the server does not take skipped studies: %s", e)
 
     def send(self, quantity, params, pinball, trials):
         return self.call(
@@ -115,8 +122,9 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None):
         budget = minutes if deadline is None else max(1.0, min(minutes, (deadline - time.monotonic()) / 60))
         result = run_study(study_data(server, study, folder), folder, budget, trials, seed)
         if result is None:
-            log.info("study %s: not enough data yet on the home server", study["id"])
+            log.info("study %s: not enough recent data yet on the home server", study["id"])
             shutil.rmtree(folder, ignore_errors=True)
+            server.skip_study(study["id"])
             continue
         report = result["report"]
         log.info(
