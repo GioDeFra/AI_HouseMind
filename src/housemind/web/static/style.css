@@ -302,6 +302,16 @@ footer button { min-width: 96px; }
 @media (max-width: 620px) { .rules .rule { grid-template-columns: 30px minmax(0, 1fr) 28px; } }
 
 /* pairing a PC of the home */
+/* the pairing in three steps (HOUSE-151) */
+.pairing-head { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: flex-end; justify-content: space-between; }
+.pairing-head .hint { margin: 0; }
+.pc-steps { margin: 14px 0 6px; padding-left: 22px; display: grid; gap: 14px; }
+.pc-steps > li::marker { font-weight: 700; color: var(--accent); }
+.pc-steps details { margin: 8px 0; font-size: 13.5px; }
+.pc-steps details summary { cursor: pointer; color: var(--ink-2); }
+.pc-steps .hint { display: inline; }
+.pc-steps p.hint { display: block; margin-top: 6px; }
+button.primary.big { padding: 12px 22px; font-size: 15px; }
 .pairing .code { margin: 4px 0; font-size: 34px; font-weight: 700; letter-spacing: 0.18em; color: var(--accent); }
 .pairing pre { margin: 6px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
 .steps-list { margin: 6px 0 10px; padding-left: 22px; display: grid; gap: 4px; }

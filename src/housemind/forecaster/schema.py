@@ -219,4 +219,12 @@ MIGRATIONS = [
     """
     ALTER TABLE studies ADD COLUMN skipped_at TEXT;
     """,
+    # The one-year replay a PC makes with the first study: only its figures, for the control page (HOUSE-151).
+    """
+    CREATE TABLE replays (
+        id INTEGER PRIMARY KEY,
+        received_at TEXT NOT NULL,
+        report TEXT NOT NULL
+    );
+    """,
 ]

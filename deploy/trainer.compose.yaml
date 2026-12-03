@@ -5,6 +5,7 @@
 # The code is needed only the first time: the token it gives is kept in the "trainer" volume.
 # With --profile monitoring, Prometheus and Grafana run here too and keep the history of the home server
 # (HOUSE-142): Grafana on http://127.0.0.1:3000, read only. The add-on needs its option "trainer" on.
+# The page of this PC, with the studies, the one-year replay and the links, is on http://localhost:8770 (HOUSE-151).
 services:
   trainer:
     build:
@@ -19,6 +20,10 @@ services:
       TZ: ${TZ:-Europe/Rome}
       # the metrics of the home server, for Prometheus below; on the internal network only, never published
       HOUSEMIND_METRICS_PORT: "9100"
+      # the page of this PC (HOUSE-151): http://localhost:8770, on this PC only
+      HOUSEMIND_STATION_PORT: "8770"
+    ports:
+      - "127.0.0.1:8770:8770"
     volumes:
       - trainer:/state
     # starts again with the PC and after a crash, but not if the user stopped it

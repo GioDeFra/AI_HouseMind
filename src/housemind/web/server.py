@@ -9,6 +9,7 @@ In development (``WEB_DEV_ADMIN=1``, compose publishes the port on 127.0.0.1 onl
 treated as an administrator.
 """
 
+import base64
 import logging
 import time
 from datetime import UTC, datetime, timedelta
@@ -25,7 +26,7 @@ from pydantic import ValidationError
 from housemind import __version__
 from housemind.common.rules import ADDABLE, COMFORT_LABELS, LIMITS, PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
-from housemind.web.pc_file import pc_file
+from housemind.web.pc_file import pc_bundle, pc_file
 
 log = logging.getLogger(__name__)
 ADMINS_FOR_S = 300
@@ -438,7 +439,8 @@ class Web(Api):
             )
         except ValueError as e:
             raise ApiError(400, str(e)) from None
-        return {"yaml": text}
+        # the zip with a starter for each system beside the file (HOUSE-151)
+        return {"yaml": text, "zip": base64.b64encode(pc_bundle(text)).decode()}
 
     def trainer_view(self):
         """What the page needs to guide the pairing of a PC, also before the setup and with the trainer off."""

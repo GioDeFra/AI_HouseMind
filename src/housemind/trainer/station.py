@@ -1,0 +1,232 @@
+"""The page of the PC (HOUSE-151): http://localhost:8770, on the PC itself only.
+
+What the trainer is doing and has done, in the look of HouseMind: whether the home server answers, the studies of
+this PC and the weekly retraining of the server, the one-year replay of the first study, the drift reports, the
+links to Grafana and Prometheus when they run here, the resources the trainer takes and the last lines of its log
+in plain words. "Study now" wakes the trainer instead of waiting for the night.
+
+The port is published on 127.0.0.1 only (housemind-pc.yaml). The one request that changes something, "study now",
+must carry a header a page of another site cannot send without the browser asking this server first, and this
+server never says yes: no other site can press it.
+"""
+
+import json
+import logging
+import os
+import re
+import shutil
+import threading
+import time
+from collections import deque
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import URLError
+
+log = logging.getLogger(__name__)
+STATIC = Path(__file__).parent / "static"
+PAGES = {
+    "/": ("station.html", "text/html; charset=utf-8"),
+    "/station.css": ("station.css", "text/css; charset=utf-8"),
+    "/station.js": ("station.js", "text/javascript; charset=utf-8"),
+}
+REPORT = re.compile(r"^\d+-drift-[a-z_]+-(24h|2h)\.html$")
+SUMMARY_FOR_S = 30  # the server is asked again at most this often
+LINES = 200
+PRESS_HEADER = "X-HouseMind-Station"
+
+
+def now_text():
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class Station:
+    """What the trainer tells the page: kept in memory, read by the page every few seconds."""
+
+    def __init__(self, server, state, links=None):
+        self.server, self.state, self.links = server, Path(state), links or {}
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.lines = deque(maxlen=LINES)
+        self.doing = {"what": "Starting", "since": now_text()}
+        self.contact = {"ok": None, "at": None, "error": None}
+        self.problem = None  # what stops the trainer, in plain words (a code expired, no address)
+        self.next_night = None
+        self.summary, self.summary_at = None, 0.0
+
+    # --- what the trainer tells ---------------------------------------------------------------------------------
+    def now_doing(self, what, **details):
+        with self.lock:
+            self.doing = {"what": what, "since": now_text(), **details}
+
+    def answered(self, ok, error=None):
+        with self.lock:
+            self.contact = {"ok": ok, "at": now_text(), "error": error}
+
+    def stopped(self, problem):
+        with self.lock:
+            self.problem = problem
+
+    def sleeping_until(self, wake):
+        with self.lock:
+            self.next_night = wake.isoformat(timespec="minutes")
+            self.doing = {"what": "Waiting for the night", "since": now_text()}
+
+    def wait(self, seconds):
+        """Sleep until the night or until "study now"; True when woken by the page."""
+        woken = self.wake.wait(max(0.0, seconds))
+        self.wake.clear()
+        return woken
+
+    # --- what the page reads ------------------------------------------------------------------------------------
+    def server_summary(self):
+        if self.server is None or not self.server.token:
+            return None
+        if time.monotonic() - self.summary_at > SUMMARY_FOR_S:
+            self.summary_at = time.monotonic()
+            try:
+                self.summary = self.server.summary()
+                self.answered(True)
+            except (URLError, OSError, ValueError) as e:
+                self.answered(False, str(getattr(e, "reason", e)))
+        return self.summary
+
+    def reports(self):
+        """The studies this PC made: one report each, newest first, with its drift report if kept."""
+        folder = self.state / "reports"
+        found = []
+        for path in sorted(folder.glob("*-report-*.json"), reverse=True) if folder.is_dir() else []:
+            try:
+                report = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            study_id, _, name = path.name.partition("-report-")
+            drift = f"{study_id}-drift-{name.removesuffix('.json')}.html"
+            cv = report.get("cv") or {}
+            found.append(
+                {
+                    "id": study_id,
+                    "name": name.removesuffix(".json"),
+                    "at": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(timespec="seconds"),
+                    "window": report.get("window"),
+                    "pinball": (cv.get("model") or {}).get("pinball"),
+                    "baseline_pinball": (cv.get("baseline") or {}).get("pinball"),
+                    "coverage": (report.get("coverage") or {}).get("calibrated"),
+                    "drift": drift if (folder / drift).exists() else None,
+                }
+            )
+        return found
+
+    def replay(self):
+        path = self.state / "replay.json"
+        try:
+            return json.loads(path.read_text()) if path.exists() else None
+        except (OSError, ValueError):
+            return None
+
+    def resources(self):
+        """CPU, memory and disk the trainer takes, as the container sees them."""
+        found = {"cpus": os.cpu_count()}
+        try:
+            found["load"] = round(os.getloadavg()[0], 2)
+        except (AttributeError, OSError):
+            found["load"] = None
+        for name, key in (("memory.current", "memory_used"), ("memory.max", "memory_limit")):
+            try:
+                value = Path("/sys/fs/cgroup", name).read_text().strip()
+                found[key] = None if value == "max" else int(value)
+            except (OSError, ValueError):
+                found[key] = None
+        try:
+            disk = shutil.disk_usage(self.state)
+            found["disk_free"], found["disk_total"] = disk.free, disk.total
+        except OSError:
+            found["disk_free"] = found["disk_total"] = None
+        return found
+
+    def view(self):
+        summary = self.server_summary()
+        with self.lock:
+            return {
+                "now": now_text(),
+                "server": self.server.url if self.server else None,
+                "paired": bool(self.server and self.server.token),
+                "problem": self.problem,
+                "contact": dict(self.contact),
+                "doing": dict(self.doing),
+                "next_night": self.next_night,
+                "summary": summary,
+                "reports": self.reports(),
+                "replay": self.replay(),
+                "resources": self.resources(),
+                "links": self.links,
+                "log": list(self.lines),
+            }
+
+
+class LogLines(logging.Handler):
+    """The last lines of the trainer's log, for the page."""
+
+    def __init__(self, station):
+        super().__init__(logging.INFO)
+        self.station = station
+
+    def emit(self, record):
+        try:
+            self.station.lines.append(
+                {
+                    "at": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="seconds"),
+                    "level": record.levelname.lower(),
+                    "text": record.getMessage(),
+                }  # fmt: skip
+            )
+        except Exception:  # noqa: BLE001 - the log must never break the trainer
+            self.handleError(record)
+
+
+def handler_for(station):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "HouseMind"
+        sys_version = ""
+
+        def log_message(self, fmt, *args):
+            log.debug("station %s", self.path)
+
+        def send(self, status, data, kind="application/json"):
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802 - name required by BaseHTTPRequestHandler
+            path = self.path.split("?", 1)[0]
+            if path in PAGES:
+                name, kind = PAGES[path]
+                return self.send(200, (STATIC / name).read_bytes(), kind)
+            if path == "/api/state":
+                return self.send(200, json.dumps(station.view()).encode())
+            name = path.removeprefix("/reports/")
+            if path.startswith("/reports/") and REPORT.match(name) and (station.state / "reports" / name).is_file():
+                return self.send(200, (station.state / "reports" / name).read_bytes(), "text/html; charset=utf-8")
+            return self.send(404, b'{"error": "not found"}')
+
+        def do_POST(self):  # noqa: N802 - name required by BaseHTTPRequestHandler
+            if self.path != "/api/study-now" or self.headers.get(PRESS_HEADER) != "1":
+                return self.send(403, b'{"error": "not allowed"}')
+            station.wake.set()
+            log.info("study now: asked on the page of the PC")
+            return self.send(202, b'{"woken": true}')
+
+    return Handler
+
+
+def serve(port, station, host="0.0.0.0"):  # noqa: S104 - inside the container; published on 127.0.0.1 only
+    """Start the page in a background thread; return the HTTP server (port 0 picks a free one, for tests)."""
+    page = ThreadingHTTPServer((host, port), handler_for(station))
+    threading.Thread(target=page.serve_forever, daemon=True).start()
+    log.info("the page of this PC is on http://localhost:%d", page.server_port)
+    return page

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "housemind"
-version = "1.0.0rc16"
+version = "1.0.0rc17"
 description = "Home Assistant add-on that plans when a home uses energy"
 requires-python = ">=3.12"
 dependencies = [
@@ -29,6 +29,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 # the pages of the web service (HOUSE-86)
 "housemind.web" = ["static/*"]
+# the page of a PC of the home (HOUSE-151)
+"housemind.trainer" = ["static/*"]
 
 [tool.pytest.ini_options]
 markers = ["requirement(id): the requirement a test verifies, listed in docs/sysml/traceability.md"]

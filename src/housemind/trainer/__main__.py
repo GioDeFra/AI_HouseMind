@@ -10,6 +10,10 @@ With ``--daemon`` it stays in the background (HOUSE-94, D-59): it asks at start 
 the PC only while the study runs: a study stopped because the PC was switched off starts again the next night
 from the same data and the Optuna trials already done, and when it is sent the data and the trials are
 deleted. Only the report stays, in the state folder. See docs/trainer.md.
+
+Once, with the first studies, the PC also plays the last year of the home again with HouseMind (trainer/replay.py,
+HOUSE-151) and sends the bill with and without it. With ``--station-port`` the page of the PC
+(trainer/station.py) shows all this on http://localhost:<port>.
 """
 
 import argparse
@@ -24,7 +28,8 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from housemind.trainer import relay
+from housemind.trainer import relay, station
+from housemind.trainer.replay import run_replay
 from housemind.trainer.study import TRIALS, run_study
 
 log = logging.getLogger("housemind.trainer")
@@ -75,6 +80,16 @@ class Server:
         except HTTPError as e:  # a server older than HOUSE-150: it shows the study at work for a few hours
             log.debug("the server does not take skipped studies: %s", e)
 
+    def summary(self):
+        """The studies and the forecasts of the home server, for the page of the PC (HOUSE-151)."""
+        return self.call("GET", "/summary", timeout=10)
+
+    def replay_data(self):
+        return self.call("GET", "/replay")
+
+    def send_replay(self, report):
+        return self.call("POST", "/replay", {"report": report})
+
     def send(self, quantity, params, pinball, trials):
         return self.call(
             "POST", "/hyperparameters", {"quantity": quantity, "params": params, "pinball": pinball, "trials": trials}
@@ -104,12 +119,42 @@ def forget(state, keep):
             shutil.rmtree(folder)
 
 
-def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None):
-    """Every study the server says is due, one after the other; return how many were sent.
+class Quiet:
+    """The page of the PC, when there is none."""
+
+    def now_doing(self, what, **details):
+        pass
+
+
+def replay_once(server, state, page=None):
+    """The one-year replay, once (HOUSE-151): kept in the state folder and sent to the server; None when the home
+    has too little history yet, to try again on another night."""
+    path = state / "replay.json"
+    if path.exists():
+        return None
+    (page or Quiet()).now_doing("Playing the last year again with HouseMind")
+    log.info("one-year replay: the last year of the home played again with HouseMind")
+    report = run_replay(server.replay_data())
+    if report is None:
+        log.info("one-year replay: not enough history yet, tried again on another night")
+        return None
+    report["made_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    path.write_text(json.dumps(report))
+    server.send_replay(report)
+    saving = report["conservative"]["saving_share"]
+    log.info("one-year replay sent: %s saved", "-" if saving is None else f"{100 * saving:.0f} %")
+    return report
+
+
+def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None, page=None):  # noqa: PLR0913
+    """Every study the server says is due, one after the other, then the one-year replay if not made yet; return
+    how many studies were sent.
 
     ``deadline`` (time.monotonic) stops starting new studies; a study keeps at most ``minutes`` for its search.
     """
+    page = page or Quiet()
     sent = 0
+    page.now_doing("Asking the home server what to study")
     due = server.due()
     forget(state, {str(s["id"]) for s in due})
     for study in due:
@@ -118,6 +163,7 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None):
             break
         quantity, horizon = study["quantity"], study["horizon"]
         log.info("study %s: %s %s (%s)", study["id"], quantity, horizon, study["reason"])
+        page.now_doing(f"Studying {quantity} {horizon}", reason=study["reason"], study=study["id"])
         folder = state / "studies" / str(study["id"])
         budget = minutes if deadline is None else max(1.0, min(minutes, (deadline - time.monotonic()) / 60))
         result = run_study(study_data(server, study, folder), folder, budget, trials, seed)
@@ -145,6 +191,9 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None):
                 shutil.copy(folder / name, reports / f"{study['id']}-{name}")
         shutil.rmtree(folder)  # the data and the trials leave the PC once the study is sent (D-59)
         sent += 1
+    if deadline is None or time.monotonic() < deadline:
+        replay_once(server, state, page)
+    page.now_doing("Done for now")
     return sent
 
 
@@ -163,22 +212,31 @@ def background():
         log.info("could not lower the priority")
 
 
-def daemon(server, state, args, clock=datetime.now, sleep=time.sleep, nights=None):
-    """Ask at start, then every night at ``args.at``; a failed night (server off, no network) waits for the next."""
+def daemon(server, state, args, clock=datetime.now, sleep=time.sleep, nights=None, page=None):  # noqa: PLR0913
+    """Ask at start, then every night at ``args.at``; a failed night (server off, no network) waits for the next.
+    With the page of the PC, "study now" there ends the wait at once."""
     done = 0
     while nights is None or done < nights:
         try:
             deadline = time.monotonic() + args.hours * 3600
-            sent = run_due(server, state, args.minutes, args.trials, deadline=deadline)
+            sent = run_due(server, state, args.minutes, args.trials, deadline=deadline, page=page)
             log.info("%d studies sent", sent)
+            if page is not None:
+                page.answered(True)
         except (URLError, OSError, ValueError) as e:
             log.warning("the home server did not answer (%s): trying again next night", e)
+            if page is not None:
+                page.answered(False, str(getattr(e, "reason", e)))
         done += 1
         if nights is not None and done >= nights:
             break
         wake = next_night(clock(), args.at)
         log.info("next check at %s", wake.isoformat(timespec="minutes"))
-        sleep(max(0.0, (wake - clock()).total_seconds()))
+        if page is not None:
+            page.sleeping_until(wake)
+            page.wait((wake - clock()).total_seconds())
+        else:
+            sleep(max(0.0, (wake - clock()).total_seconds()))
 
 
 def main(argv=None):
@@ -210,6 +268,12 @@ def main(argv=None):
         default=int(os.environ.get("HOUSEMIND_METRICS_PORT", 0)),
         help="relay the metrics of the home server to Prometheus on this port (0: off)",
     )
+    parser.add_argument(
+        "--station-port",
+        type=int,
+        default=int(os.environ.get("HOUSEMIND_STATION_PORT", 0)),
+        help="show the page of this PC on this port (0: off)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level="INFO", format="%(asctime)s %(message)s")
     if not args.server:
@@ -218,17 +282,39 @@ def main(argv=None):
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     token_file = STATE / "token"
     server = Server(args.server, token_file.read_text().strip() if token_file.exists() else None)
+    page = None
+    if args.daemon and args.station_port:
+        links = {"grafana": "http://localhost:3000", "prometheus": "http://localhost:9090"} if args.metrics_port else {}
+        page = station.Station(server, STATE, links)
+        logging.getLogger().addHandler(station.LogLines(page))
+        station.serve(args.station_port, page)
+    problem = None
     if args.code and not server.token:
-        token_file.write_text(server.pair(args.code, args.name))
-        token_file.chmod(0o600)
-        log.info("paired with %s", args.server)
+        try:
+            token_file.write_text(server.pair(args.code, args.name))
+            token_file.chmod(0o600)
+            log.info("paired with %s", args.server)
+        except HTTPError as e:
+            problem = (
+                "The pairing code was refused: it works once and for 10 minutes. Take a new file from the control page."
+            )
+            log.warning("pairing refused (%s)", e.code)
+        except (URLError, OSError) as e:
+            problem = f"The home server does not answer at {args.server}: check the address and that the PC is on the same network or on Tailscale."
+            log.warning("pairing failed: %s", getattr(e, "reason", e))
     if not server.token:
-        sys.exit("not paired yet: run again with --code and the code shown by HouseMind")
+        problem = problem or "Not paired yet: take the file of this PC from the control page of HouseMind."
+        if page is None:
+            sys.exit(problem)
+        page.stopped(problem)  # the page says what to do; the container stays up to show it
+        page.now_doing("Not paired")
+        while True:
+            page.wait(3600)
     if args.daemon:
         background()
         if args.metrics_port:
             relay.serve(args.metrics_port, server)
-        daemon(server, STATE, args)
+        daemon(server, STATE, args, page=page)
         return
     sent = run_due(server, STATE, args.minutes, args.trials)
     log.info("%d studies sent", sent)

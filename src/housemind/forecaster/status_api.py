@@ -139,11 +139,16 @@ class StatusApi:
             "due": due(db),
             "studying": studying,  # due and taken by a PC: it is at work (HOUSE-147)
             "skipped": skipped,  # due, but too little recent data for the PC to study (HOUSE-150)
+            "replay": self.replay(db),  # the one-year replay of the first study (HOUSE-151)
             "waiting_for_pc": bool(waiting_for_pc(db, self.clock())),
             "pcs": pcs,
             "last": last,
             "trainer_port": getattr(self.settings, "trainer_port", 0),  # 0: the add-on's "trainer" option is off
         }
+
+    def replay(self, db):
+        row = db.execute("SELECT received_at, report FROM replays ORDER BY id DESC LIMIT 1").fetchone()
+        return {"received_at": row["received_at"], **json.loads(row["report"])} if row else None
 
     def questions(self, request):
         """The questions the data raise for the administrator, and their answers (HOUSE-115)."""

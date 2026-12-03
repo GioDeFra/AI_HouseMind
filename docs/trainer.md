@@ -33,21 +33,48 @@ page says that no PC is studying.
   code is also printed by `docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing`.
 - Only for sections 3 to 8: a copy of this repository on the PC (`git clone`, or the ZIP from GitHub).
 
-## 2. The quick way: one file, one command
+## 2. The quick way: a double click
 
-With the setup saved and the option **trainer** on, the control page of HouseMind guides the pairing: **Pair a PC**
-gives the code and **Download the file for the PC**, `housemind-pc.yaml`, already filled in with the address of Home
-Assistant, the code and the image of the trainer published with each release
-(`ghcr.io/giodefra/housemind-trainer:<version>`, for x86 and ARM PCs). Ticking **Also keep the history of the home**
-adds Prometheus and Grafana to the same file (section 8). On the PC with Docker (Docker Desktop on Windows and
-macOS), in the folder of the file:
+With the setup saved and the option **trainer** on, the control page of HouseMind guides the pairing in three steps
+(HOUSE-151): **Pair a PC** gives the code, **Download the file for the PC** gives `HouseMind-PC.zip`. Inside, the
+file `housemind-pc.yaml`, already filled in with the address of Home Assistant, the code and the image of the
+trainer published with each release (`ghcr.io/giodefra/housemind-trainer:<version>`, for x86 and ARM PCs), and a
+starter for each system:
+
+| System  | Start                           | Stop                           |
+|---------|---------------------------------|--------------------------------|
+| Windows | `Start HouseMind (Windows).bat` | `Stop HouseMind (Windows).bat` |
+| macOS   | `Start HouseMind (Mac).command` | `Stop HouseMind (Mac).command` |
+| Linux   | `start-housemind.sh`            | `stop-housemind.sh`            |
+
+With Docker installed and open (Docker Desktop on Windows and macOS), a double click on the starter checks that
+Docker runs, starts the trainer and opens **the page of the PC** on http://localhost:8770. The code works once and
+for 10 minutes: the zip is meant to be started soon after it is taken. Ticking **Also keep the history of the home**
+adds Prometheus and Grafana (section 8). In a terminal, the same from the unzipped folder:
 
 ```bash
 docker compose -f housemind-pc.yaml up -d
 ```
 
-Nothing else is needed, not even this repository. `docker logs -f housemind-trainer` shows what it does; with the
-history, Grafana is on http://127.0.0.1:3000.
+Nothing else is needed, not even this repository.
+
+### The page of the PC
+
+http://localhost:8770, on the PC only, in the look of HouseMind: what the trainer is doing, whether the home server
+answers, the studies asked and made with their result against the base rule and the coverage of their band, the
+weekly retraining of the server, the drift reports (Evidently), the links to Grafana and Prometheus, the resources
+the trainer takes and the last lines of its log. **Study now** starts at once instead of at night.
+
+### The last year with HouseMind
+
+Once, with the first studies, the PC plays the last year of the home again (`trainer/replay.py`): hour by hour the
+forecasts come from a model trained only on the days before, again every week, with the weather as it was
+forecast; the cycles and the car are moved within their rules when they are loaded, the battery is planned by the
+service's optimizer, and only then the hour is settled with what really happened. The result, the bill with and
+without HouseMind month by month and the bound with perfect forecasts, shows on the page of the PC and on the
+control page. It is a conservative estimate: presence, the night button, the annotations and the weekly retraining
+are left out, heat pump and water heater are not counted. On the Pecan Street home 4373 (2018, no battery, the
+example tariff) it played 336 days in 11 minutes: 3.5 % saved, 4.4 % at most with perfect forecasts.
 
 The sections below build the same trainer from the repository instead, for development or to change its settings.
 

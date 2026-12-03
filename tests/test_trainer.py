@@ -135,6 +135,12 @@ def test_datetime_round_trip_of_the_data(db, api):
 # --- the trainer in the background on a PC (HOUSE-94) ------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def no_replay(monkeypatch):
+    """The one-year replay is tested in test_pc_station.py: here the home has too little history for it."""
+    monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: None)
+
+
 class FakeServer:
     """The home server as the PC sees it: due studies, their data, what was sent."""
 
@@ -154,6 +160,12 @@ class FakeServer:
 
     def skip_study(self, study_id):
         self.skipped = [*getattr(self, "skipped", []), study_id]
+
+    def replay_data(self):
+        return {"too": "little"}  # the replay (HOUSE-151) finds too little history in it
+
+    def send_replay(self, report):
+        self.replayed = report
 
 
 def test_the_next_night_is_today_or_tomorrow():
@@ -325,7 +337,7 @@ def test_prometheus_on_the_pc_reads_the_same_jobs_as_on_the_server():
     for name in ("prometheus", "grafana"):  # optional, and only on the PC itself
         assert compose["services"][name]["profiles"] == ["monitoring"]
         assert all(port.startswith("127.0.0.1:") for port in compose["services"][name]["ports"])
-    assert "ports" not in compose["services"]["trainer"]
+    assert compose["services"]["trainer"]["ports"] == ["127.0.0.1:8770:8770"]  # the page of the PC only (HOUSE-151)
 
 
 def test_the_control_page_sees_the_pc_at_work(db, api, tmp_path):
