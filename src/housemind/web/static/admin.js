@@ -180,11 +180,20 @@ function askChange(p) {
 
 // the code that pairs a PC of the home (D-54), kept until the page is reloaded so a refresh does not hide it
 let pairing = null;
+let trainerPort = 8765;  // of the trainer API, as the control page last told it
 
 async function pairPc() {
   try {
     const found = await api('POST', 'api/trainer/pairing');
     pairing = { ...found, until: Date.now() + found.valid_minutes * 60000, since: new Date().toISOString() };
+    // a name such as "homeassistant" is often not found inside Docker: an IP address of the home server instead,
+    // Tailscale first, as Home Assistant tells them (HOUSE-157)
+    if (!pcServer && !/^\[?[\d.:a-f]+\]?$/i.test(location.hostname)) {
+      try {
+        const { addresses } = await api('GET', 'api/trainer/addresses');
+        if (addresses && addresses.length) pcServer = `http://${addresses[0]}:${trainerPort}`;
+      } catch (e) { /* the address of the browser stays, with its warning */ }
+    }
     follow();
     await load();
   } catch (e) {
@@ -219,7 +228,7 @@ function pairingCard(trainer) {
   // the address the PC uses: a name such as "homeassistant" works in the browser but often not inside Docker, so an IP
   // address (of the home network or of Tailscale) is safer; it can be changed here before the file is made (HOUSE-149)
   pcServer = pcServer || `http://${location.hostname}:${trainer.port}`;
-  const named = !/^\[?[\d.:a-f]+\]?$/i.test(location.hostname);
+  const named = !/^\[?[\d.:a-f]+\]?$/i.test(new URL(pcServer).hostname);
   const command = 'docker compose -f housemind-pc.yaml up -d';
   const minutesLeft = Math.max(1, Math.round((pairing.until - Date.now()) / 60000));
   return el('div', { class: 'card pairing' },
@@ -234,7 +243,7 @@ function pairingCard(trainer) {
         el('details', {}, el('summary', {}, 'Address of HouseMind for the PC: ', el('code', {}, pcServer)),
           el('label', {}, 'Change it only if the PC cannot reach this one',
             el('input', { value: pcServer, size: 34, onchange: (e) => { pcServer = e.target.value.trim(); showPcAddress(e.target); } })),
-          named ? el('p', { class: 'hint warning' }, `"${location.hostname}" is a name: inside Docker it may not be found. Better an IP address `
+          named ? el('p', { class: 'hint warning' }, `"${new URL(pcServer).hostname}" is a name: inside Docker it may not be found. Better an IP address `
             + `of Home Assistant, of the home network or of Tailscale, for example http://100.x.y.z:${trainer.port}.`) : null),
         el('label', { class: 'inline' }, el('input', { type: 'checkbox', checked: keepHistory ? 'checked' : null, onchange: (e) => { keepHistory = e.target.checked; } }),
           'Also keep the history of the home on the PC (Grafana and Prometheus)'),
@@ -500,6 +509,7 @@ let currency = 'EUR';  // of the tariff, for the amounts of the page (HOUSE-145)
 
 async function load() {
   const control = await api('GET', 'api/control');
+  if (control.trainer && control.trainer.port) trainerPort = control.trainer.port;
   currency = control.currency || 'EUR';
   homeHasBattery = (control.devices || []).some((d) => d.kind === 'battery');
   showServices(control.services);
@@ -513,6 +523,7 @@ async function load() {
   showQuestions(control.questions);
   showQuality(control.quality);
   showWeather(control.weather);
+  $('use-weather').checked = control.use_weather !== false;  // HOUSE-157
   showAnnotations(control.annotations);
   showImports(control.imports);
   showLlm(control.llm);
@@ -539,8 +550,28 @@ $('refresh').addEventListener('click', () => load().catch((e) => message(e.messa
 $('all-advice').addEventListener('click', () => act(api('POST', 'api/modes/advice', {}), 'All devices are in advice.'));
 $('annotation-effect').addEventListener('click', effect);
 $('annotation-add').addEventListener('click', annotate);
-$('delete-everything').addEventListener('click', () => {
-  if ($('delete-word').value !== 'DELETE') { message('Type DELETE to confirm.', 'error'); return; }
-  act(api('POST', 'api/delete-everything', { confirm: 'DELETE' }), 'All the data of the home has been deleted.');
+// the button turns into a spinner until everything is deleted; the outcome is written below it, not on top (HOUSE-157)
+$('delete-everything').addEventListener('click', async () => {
+  const button = $('delete-everything'), box = $('delete-result');
+  const say = (text, kind) => { box.textContent = text; box.className = `result ${kind}`; box.hidden = false; };
+  if ($('delete-word').value !== 'DELETE') { say('Type DELETE to confirm.', 'error'); return; }
+  button.disabled = true;
+  button.classList.add('working');
+  button.textContent = 'Deleting…';
+  box.hidden = true;
+  try {
+    await api('POST', 'api/delete-everything', { confirm: 'DELETE' });
+    $('delete-word').value = '';
+    say('✓ All the data of the home has been deleted. The readings come back from Home Assistant at the next read.', 'ok');
+    await load();
+  } catch (e) {
+    say(e.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.classList.remove('working');
+    button.textContent = 'Delete all the data';
+  }
 });
+$('use-weather').addEventListener('change', (e) => act(api('POST', 'api/weather', { on: e.target.checked }),
+  e.target.checked ? 'The forecasts read the weather again.' : 'The forecasts leave the weather out.'));
 window.addEventListener('DOMContentLoaded', start);

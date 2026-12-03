@@ -214,6 +214,9 @@ class Home(Model):
     # what the family reads: the currency of the tariff and the unit system of the pages (HOUSE-145)
     currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$")
     units: Literal["metric", "imperial"] = "metric"
+    # the forecasts read the weather; off for a history whose weather is of another year, as a dataset whose dates
+    # were moved to today (HOUSE-157)
+    weather: bool = True
 
 
 class Tariff(Model):

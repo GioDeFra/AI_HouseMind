@@ -119,9 +119,9 @@ function showReplay(replay, serverReplay) {
   }
   currency = r.currency || 'EUR';
   const c = r.conservative, p = r.perfect;
-  state.textContent = `${r.days} days played`;
+  state.textContent = `${r.days} days played${r.weather === false ? ', without weather' : ''}`;
   state.className = 'state ok';
-  $('replay').replaceChildren(
+  $('replay').replaceChildren(...[  // nothing for the parts a replay does not have: no "null" on the page
     el('div', { class: 'saving' },
       el('div', {},
         el('p', { class: 'label' }, 'Saved on the bill'),
@@ -137,10 +137,12 @@ function showReplay(replay, serverReplay) {
     tried(r),
     months(c.months || []),
     el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--muted-bar)' }), 'Bill as it went'), el('span', {}, el('i', { style: 'background:var(--accent)' }), 'With HouseMind')),
+    r.weather === false ? el('p', { class: 'note' }, 'Played without the weather, as set on the control page: the '
+      + 'forecasts read only the calendar and the past days, so this saving is a lower bound.') : null,
     el('p', { class: 'note' }, 'A conservative estimate: each day the forecasts come from a model trained only on the days before, with the '
       + 'weather as it was forecast, and the plan moves only the battery, the car and the cycles within their rules. '
       + 'Presence, the night button, the annotations of the family and the weekly retraining are left out: with use they '
-      + 'make the plan better, and the saving can grow. Heat pump and water heater are not counted here.'));
+      + 'make the plan better, and the saving can grow. Heat pump and water heater are not counted here.')].filter(Boolean));
 }
 
 // --- forecasts and studies --------------------------------------------------------------------------------------------
@@ -167,7 +169,13 @@ function studyState(s) {
 function showStudies(summary) {
   if (!summary) { $('studies').replaceChildren(el('p', { class: 'empty' }, 'Waiting for the home server.')); return; }
   if (!summary.studies.length) { $('studies').replaceChildren(el('p', { class: 'empty' }, 'No study asked yet.')); return; }
-  $('studies').replaceChildren(el('div', { class: 'table-wrap' }, el('table', {},
+  // why a study waits, in plain words (HOUSE-157)
+  const waiting = summary.studies.some((s) => s.status === 'due' && s.skipped_at)
+    ? el('p', { class: 'note' }, 'Waiting for more data: a study needs the last weeks of the home with their weather. '
+      + 'After a CSV import the weather of its days is fetched a month every five minutes, and a history that ends long '
+      + 'ago waits for new readings. The studies are tried again every night, or now with "Study now".')
+    : null;
+  $('studies').replaceChildren(...[waiting].filter(Boolean), el('div', { class: 'table-wrap' }, el('table', {},
     el('tr', {}, ['Study', 'Why', 'State', 'Asked'].map((h) => el('th', {}, h))),
     summary.studies.slice(0, 8).map((s) => {
       const [text, kind] = studyState(s);

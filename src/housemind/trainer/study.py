@@ -104,13 +104,14 @@ def unpack(payload):
         payload.get("longitude"),
         payload.get("holidays"),
         presence=presence is not None,
+        weather=payload.get("use_weather", True),
     )
     now = datetime.fromisoformat(payload["now"])
     obs = {datetime.fromisoformat(t): kw for t, kw in payload["observations"]}
     extra = {
         name: {datetime.fromisoformat(t): v for t, v in values} for name, values in (payload.get("extra") or {}).items()
     }
-    weather = weather_arrays([(row[1], row[0], row[2], row[3]) for row in payload["weather"]])
+    weather = weather_arrays([(row[1], row[0], row[2], row[3]) for row in payload["weather"]]) if home.weather else None
     known = [t for t, v in obs.items() if v is not None]
     if not known:
         return None

@@ -84,7 +84,8 @@ def data_payload(db, home, quantity, horizon, now, weather=None, extras=True):
         "holidays": home.country,
         "now": utc_text(now),
         "observations": series(db, quantity, horizon),
-        "weather": weather if weather is not None else weather_rows(db),
+        "weather": [] if not home.weather else weather if weather is not None else weather_rows(db),
+        "use_weather": home.weather,  # off on the control page: the study reads no weather either (HOUSE-157)
         "extra": {
             **{role: series(db, role, horizon) for role in home.indoor},
             # every extra sensor of the home: the study decides which help (HOUSE-109)
@@ -129,7 +130,7 @@ def replay_payload(db, home, config, rules, now):
     """The data of the one-year replay (HOUSE-151): consumption and solar production with the weather forecasts,
     the own power of the devices the plan moves, the devices, the contract and the rules. No presence, no
     annotations of the family beyond the exceptional days: the replay is the conservative estimate."""
-    weather = weather_rows(db)
+    weather = weather_rows(db) if home.weather else []
     has_pv = db.execute("SELECT 1 FROM observations WHERE quantity = 'pv' LIMIT 1").fetchone() is not None
     devices = [d for d in config.devices if str(d.kind) in REPLAY_DEVICES] if config is not None else []
     return {

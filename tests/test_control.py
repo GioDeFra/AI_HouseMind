@@ -420,3 +420,42 @@ def test_the_control_page_lists_the_people_and_what_each_one_sees(tmp_path):
     web = Web(web_settings(tmp_path), clients={"connector": FakeConnector()}, now=lambda: NOW)
     assert web.people() == {"people": [{"name": "Gio", "is_admin": True}, {"name": "–", "is_admin": False}]}
     assert "error" in Web(web_settings(tmp_path), clients={}, now=lambda: NOW).people()  # the connector is off
+
+
+def test_the_weather_can_be_left_out_of_the_forecasts(tmp_path):
+    # HOUSE-157: for a history whose weather is of another year; the PC is told and its study reads none either
+    from test_setup import draft
+
+    from housemind.forecaster.data import Home
+    from housemind.forecaster.trainer_api import data_payload
+    from housemind.web import setup
+
+    setup_home = tmp_path / "home.yaml"
+    setup.write_home(setup_home, setup.check(draft())["home"])
+    web = Web(web_settings(tmp_path), clients={}, now=lambda: NOW)
+    assert web.control(None)["use_weather"] is True
+    user = {"name": "Gio", "is_admin": True}
+    assert web.change_weather(SimpleNamespace(body={"on": False}, user=user)) == {"use_weather": False}
+    home = Home.of(load_config(setup_home))
+    assert not home.weather and "weather" not in home.sources() and "irradiance" not in home.sources()
+    db = open_store(tmp_path / "forecaster.sqlite", FORECASTER)
+    payload = data_payload(db, home, "consumption", "24h", NOW)
+    assert payload["weather"] == [] and payload["use_weather"] is False
+
+
+def test_the_file_of_a_pc_gets_an_address_of_the_home_server_tailscale_first():
+    # HOUSE-157: "homeassistant" is often not found inside Docker; Home Assistant tells the addresses
+    from housemind.connector.setup import addresses
+
+    class Network:
+        def call(self, kind, **payload):
+            assert kind == "network"
+            ipv4 = ["127.0.0.1", "172.30.32.1", "192.168.11.197", "100.113.252.35", "169.254.1.1"]
+            return {"adapters": [{"name": f"if{i}", "ipv4": [{"address": a}]} for i, a in enumerate(ipv4)]}
+
+    class Refused:
+        def call(self, kind, **payload):
+            raise PermissionError(kind)
+
+    assert addresses(Network()) == ["100.113.252.35", "192.168.11.197"]
+    assert addresses(Refused()) == []

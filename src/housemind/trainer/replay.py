@@ -327,6 +327,7 @@ def run_replay(payload, clock=time.monotonic):
         "currency": config.home.currency,
         "devices_moved": sorted(devices),
         "battery": battery_of(config) is not None,
+        "weather": payload["consumption"].get("use_weather", True),  # without weather: a lower bound (HOUSE-157)
         "minutes": round((clock() - started) / 60, 1),
         **found,
     }

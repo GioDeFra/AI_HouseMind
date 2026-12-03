@@ -107,6 +107,11 @@
 
   <section class="card">
     <h2>Forecasts</h2>
+    <!-- HOUSE-157: off for a history whose weather is of another year, as a dataset moved to today -->
+    <label class="check-row"><input id="use-weather" type="checkbox"> Use the weather in the forecasts</label>
+    <p class="hint">Turn it off only when the history comes from another year than its weather, as a dataset whose
+      dates were moved to today: the forecasts then read the calendar and the past days only, and the savings they
+      show are a lower bound. The services start again with the change.</p>
     <div id="weather"></div>
     <div id="forecasts"></div>
   </section>
@@ -161,6 +166,7 @@
       <input id="delete-word" placeholder="type DELETE">
       <button id="delete-everything" type="button">Delete all the data</button>
     </div>
+    <p id="delete-result" class="result" role="status" hidden></p>
   </section>
 </main>
 <script src="admin.js"></script>

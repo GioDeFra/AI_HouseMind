@@ -26,7 +26,14 @@ from housemind.connector.presence import away_view, night_button, press_away, pr
 from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
 from housemind.connector.series import consumption, production
-from housemind.connector.setup import SetupReads, home_assistant_view, presence_sources, state_history, users
+from housemind.connector.setup import (
+    SetupReads,
+    addresses,
+    home_assistant_view,
+    presence_sources,
+    state_history,
+    users,
+)
 from housemind.connector.weather import ARCHIVE_SINCE, coverage, home_sources, hours_before_archive
 
 UPLOAD_FOR_S = 24 * 3600
@@ -57,6 +64,7 @@ class ConnectorApi:
     def build(self, key):
         api = Api(key, uploads={"/csv/upload"})
         api.route("GET", "/setup/home-assistant", self.setup_view)
+        api.route("GET", "/setup/addresses", self.addresses)
         api.route("GET", "/users", self.users)
         api.route("POST", "/csv/upload", self.csv_upload)
         api.route("POST", "/csv/import", self.csv_import)
@@ -386,6 +394,10 @@ class ConnectorApi:
     def setup_view(self, request):
         with self.home_assistant() as ha:
             return home_assistant_view(ha, self.clock())
+
+    def addresses(self, request):
+        with self.home_assistant() as ha:
+            return {"addresses": addresses(SetupReads(ha))}
 
     def users(self, request):
         with self.home_assistant() as ha:
