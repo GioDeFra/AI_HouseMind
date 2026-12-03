@@ -399,6 +399,8 @@ async function start() {
     showStep();
   } catch (e) {
     HM.message(e.message, 'error');
+  } finally {
+    document.body.classList.remove('loading');  // shown once ready: no page in between (HOUSE-152)
   }
 }
 
