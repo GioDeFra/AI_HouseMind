@@ -152,6 +152,9 @@ class FakeServer:
         self.sent.append(study_id)
         self.studies = [s for s in self.studies if s["id"] != study_id]
 
+    def skip_study(self, study_id):
+        self.skipped = [*getattr(self, "skipped", []), study_id]
+
 
 def test_the_next_night_is_today_or_tomorrow():
     assert next_night(datetime(2026, 3, 1, 0, 10), "01:30") == datetime(2026, 3, 1, 1, 30)
@@ -332,10 +335,43 @@ def test_the_control_page_sees_the_pc_at_work(db, api, tmp_path):
     request(db, "consumption", "first study", NOW)
     server = Server(api)
     server.pair(new_code(db, NOW), "studio")
-    status = StatusApi(SimpleNamespace(database=lambda name: str(tmp_path / "forecaster.sqlite")), ["consumption"])
+    status = StatusApi(
+        SimpleNamespace(database=lambda name: str(tmp_path / "forecaster.sqlite")), ["consumption"], clock=lambda: NOW
+    )
     assert status.studies(db)["studying"] == []
     server.data("consumption")
     (at_work,) = status.studies(db)["studying"]
     assert at_work["quantity"] == "consumption" and at_work["horizon"] == "24h" and at_work["started_at"]
     server.data("consumption")  # asking again keeps the first time
     assert status.studies(db)["studying"][0]["started_at"] == at_work["started_at"]
+
+
+def test_a_study_without_recent_data_is_not_shown_at_work(db, api, tmp_path):
+    # HOUSE-150: the PC takes the data, finds too little of it up to today and says so; the control page then shows
+    # it waiting for data, not studying, and a PC switched off mid-study stops showing at work after a few hours
+    from housemind.forecaster.studies import request
+
+    request(db, "consumption", "first study", NOW)
+    server = Server(api)
+    server.pair(new_code(db, NOW), "studio")
+    study_id = server.due()[0]["id"]
+    database = SimpleNamespace(database=lambda name: str(tmp_path / "forecaster.sqlite"))
+    status = StatusApi(database, ["consumption"], clock=lambda: NOW)
+    server.data("consumption")
+    assert len(status.studies(db)["studying"]) == 1
+    server.skip_study(study_id)
+    found = status.studies(db)
+    assert found["studying"] == [] and found["skipped"][0]["quantity"] == "consumption"
+    assert [s["id"] for s in found["due"]] == [study_id]  # still due: it is tried again on another night
+    server.data("consumption")  # another night: at work again
+    assert len(status.studies(db)["studying"]) == 1 and status.studies(db)["skipped"] == []
+    later = StatusApi(database, ["consumption"], clock=lambda: NOW + timedelta(hours=4))
+    assert later.studies(db)["studying"] == []
+
+
+def test_the_pc_tells_the_server_when_a_study_has_too_little_data(tmp_path, monkeypatch):
+    # HOUSE-150: nothing to study up to today (old data only): the PC says so and goes on, sending nothing
+    monkeypatch.setattr("housemind.trainer.__main__.run_study", lambda *args: None)
+    server = FakeServer([{"id": 7, "quantity": "consumption", "horizon": "24h", "reason": "first study"}], {})
+    assert run_due(server, tmp_path, 1) == 0
+    assert server.skipped == [7] and server.sent == []

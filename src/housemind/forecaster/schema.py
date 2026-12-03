@@ -215,4 +215,8 @@ MIGRATIONS = [
     """
     ALTER TABLE studies ADD COLUMN started_at TEXT;
     """,
+    # When the PC found too little recent data for a study due: the control page says so, not "studying" (HOUSE-150).
+    """
+    ALTER TABLE studies ADD COLUMN skipped_at TEXT;
+    """,
 ]

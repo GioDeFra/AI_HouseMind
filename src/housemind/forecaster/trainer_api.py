@@ -107,6 +107,8 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                     return self.hyperparameters(db, body)
                 if path == "/study":
                     return self.study(db, body)
+                if path == "/study/skipped":
+                    return self.skipped(db, body)
                 return self.reply(404)
             finally:
                 db.close()
@@ -125,6 +127,21 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(html)
             return self.reply(202, {"accepted": True, "model": model_id})
+
+        def skipped(self, db, body):
+            """The PC found too little recent data for a study (HOUSE-150): no longer at work on it, it tries again
+            on another night."""
+            try:
+                study_id = int(body["id"])
+            except (KeyError, TypeError, ValueError):
+                return self.reply(400, {"error": "bad request"})
+            with db:
+                db.execute(
+                    "UPDATE studies SET started_at = NULL, skipped_at = ? WHERE id = ? AND status = 'due'",
+                    (utc_text(clock()), study_id),
+                )
+            log.info("study %s: not enough recent data on the home server, the PC tries again later", study_id)
+            return self.reply(200, {"skipped": True})
 
         def hyperparameters(self, db, body):
             quantity = body.get("quantity")
@@ -191,8 +208,8 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                     return self.reply(400, {"error": "unknown quantity"})
                 with db:  # the PC takes the data of a study due: it is at work on it (HOUSE-147)
                     db.execute(
-                        "UPDATE studies SET started_at = ? WHERE status = 'due' AND quantity = ? AND horizon = ?"
-                        " AND started_at IS NULL",
+                        "UPDATE studies SET started_at = ?, skipped_at = NULL"
+                        " WHERE status = 'due' AND quantity = ? AND horizon = ? AND started_at IS NULL",
                         (utc_text(clock()), quantity, horizon),
                     )
                 observations = series(db, quantity, horizon)
