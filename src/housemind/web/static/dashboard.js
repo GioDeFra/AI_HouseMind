@@ -63,7 +63,7 @@ function panels() {
   return out.join('');
 }
 
-const chip = (id, x, y) => `<g id="${id}" class="chip-group" transform="translate(${x} ${y})"><rect class="chip" y="-23" height="46" rx="14"/>
+const chip = (id, x, y) => `<g id="${id}" class="chip-group" data-x="${x}" data-y="${y}" transform="translate(${x} ${y})"><rect class="chip" y="-23" height="46" rx="14"/>
   <circle class="chip-dot" r="5"/><text class="chip-label" y="-5"></text><text class="chip-value" y="15"></text></g>`;
 const flowPath = (id, d) => `<path class="flow" id="${id}" d="${d}"/><g class="arrows" id="${id}Arrows">${[0, 1, 2].map((k) =>
   `<path class="arrow" d="M-7 -6 L3 0 L-7 6"><animateMotion dur="1.8s" begin="${(-0.6 * k).toFixed(1)}s" repeatCount="indefinite" rotate="auto" path="${d}"/></path>`).join('')}</g>`;
@@ -103,7 +103,7 @@ function buildScene() {
     ${flowPath('fHomeBattery', 'M500 342 C450 356 420 340 382 332')}
     ${flowPath('fBatteryHome', 'M382 332 C420 340 450 356 500 342')}
     ${flowPath('fHomeCar', 'M404 360 C380 372 350 372 322 360')}
-    ${chip('chipSun', 520, 122)}${chip('chipHome', 592, 324)}${chip('chipBattery', 358, 254)}${chip('chipClimate', 760, 262)}${chip('chipCar', 228, 304)}
+    ${chip('chipSun', 520, 122)}${chip('chipHome', 560, 398)}${chip('chipBattery', 358, 254)}${chip('chipClimate', 760, 262)}${chip('chipCar', 228, 304)}
   </svg>`;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('scene').querySelector('svg').pauseAnimations();
   ['night', 'stars', 'moonGroup'].forEach((id) => { $(id).style.opacity = 0; });  // no fade from night when the page opens
@@ -133,6 +133,30 @@ function setChip(id, name, value, color, visible = true) {
   group.querySelector('.chip-dot').style.fill = color;
   labelText.setAttribute('x', -width / 2 + 28);
   valueText.setAttribute('x', -width / 2 + 28);
+}
+
+// The chips stay inside the part of the scene the screen shows (the picture is cut at the sides on a narrow screen)
+// and never on one another: each is moved in from the edge, then down or up from the ones already placed (HOUSE-149).
+function placeChips() {
+  const svg = $('scene').querySelector('svg');
+  const box = svg.getBoundingClientRect();
+  if (!box.width) return;
+  const scale = Math.max(box.width / 1000, box.height / 440);
+  const shownWidth = box.width / scale, left = (1000 - shownWidth) / 2, right = left + shownWidth;
+  const placed = [];
+  for (const id of ['chipSun', 'chipBattery', 'chipHome', 'chipClimate', 'chipCar']) {
+    const group = $(id);
+    if (!group || group.style.display === 'none') continue;
+    const width = Number(group.querySelector('.chip').getAttribute('width')) || 120;
+    let x = Number(group.dataset.x), y = Number(group.dataset.y);
+    x = Math.min(Math.max(x, left + width / 2 + 8), right - width / 2 - 8);
+    const hits = (cx, cy) => placed.some((p) => Math.abs(p.x - cx) < (p.w + width) / 2 + 6 && Math.abs(p.y - cy) < 52);
+    for (const dy of [0, -54, 54, -108, 108]) {
+      if (!hits(x, y + dy) && y + dy > 28 && y + dy < 412) { y += dy; break; }
+    }
+    placed.push({ x, y, w: width });
+    group.setAttribute('transform', `translate(${x} ${y})`);
+  }
 }
 
 function renderScene(data) {
@@ -177,7 +201,7 @@ function renderScene(data) {
   $('heatPumpUnit').classList.toggle('managed', Boolean(climate && climate.mode === 'managed'));
   $('heatPumpUnit').classList.toggle('clickable', Boolean(climate && data.admin));
   $('heatPumpUnit').querySelector('title')?.remove();
-  setChip('chipClimate', climate && climate.mode === 'managed' ? 'CLIMATE · MANAGED' : 'CLIMATE · OWN THERMOSTAT',
+  setChip('chipClimate', climate && climate.mode === 'managed' ? 'CLIMATE · MANAGED' : 'CLIMATE · THERMOSTAT',
     pumpKw === null ? 'not in the plan' : pumpKw > 0.05 ? kw(pumpKw) : 'off', '#eb6834', Boolean(pump));
   const car = first('ev_charger'), carKw = step(car);
   $('carUnit').style.display = car ? '' : 'none';
@@ -192,6 +216,7 @@ function renderScene(data) {
   setChip('chipHome', 'HOME · LAST HOUR', use === null ? '–' : kw(use), '#ffffff', use !== null);
   setChip('chipBattery', battery > 0.05 ? 'BATTERY · CHARGING' : battery < -0.05 ? 'BATTERY · IN USE' : 'BATTERY',
     `${soc === null ? '' : `${num(soc, 1)} kWh`}${battery > 0.05 ? ` · +${kw(battery)}` : battery < -0.05 ? ` · ${kw(-battery)}` : ''}` || 'idle', green, battery !== null);
+  placeChips();
 
   $('clockTime').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: home.timezone || undefined });
   $('clockDay').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: home.timezone || undefined });
@@ -611,3 +636,4 @@ $('scene').addEventListener('click', (event) => { if (event.target.closest('#hea
 $('scene').addEventListener('keydown', (event) => {
   if (event.target.closest('#heatPumpUnit') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); pressHeatPump(); }
 });
+addEventListener('resize', () => placeChips());  // a narrower or wider window moves them again
