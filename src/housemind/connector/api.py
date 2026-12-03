@@ -22,7 +22,7 @@ from housemind.connector.annotations import KINDS as ANNOTATIONS
 from housemind.connector.annotations import add_annotation, annotations_between, remove_annotation
 from housemind.connector.csv_match import propose_mapping
 from housemind.connector.live import live
-from housemind.connector.presence import night_button, press_night
+from housemind.connector.presence import away_view, night_button, press_away, press_night
 from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
 from housemind.connector.series import consumption, production
@@ -65,6 +65,8 @@ class ConnectorApi:
         api.route("GET", "/presence/sources", self.presence_sources)
         api.route("GET", "/night", self.night)
         api.route("POST", "/night", self.press_night)
+        api.route("GET", "/away", self.away)
+        api.route("POST", "/away", self.press_away)
         api.route("GET", "/presence/history", self.presence_history)
         api.route("GET", "/quality", self.quality)
         api.route("GET", "/weather", self.weather)
@@ -223,6 +225,24 @@ class ConnectorApi:
         finally:
             db.close()
         log.info("night button %s", "pressed" if found["on"] else "released")
+        return found
+
+    # the home empty switch (HOUSE-156): pressed on the dashboard, read by the decision of home empty
+    def away(self, request):
+        db = self.db()
+        try:
+            return away_view(db)
+        finally:
+            db.close()
+
+    def press_away(self, request):
+        body = request.body or {}
+        db = self.db()
+        try:
+            found = press_away(db, bool(body.get("on")), self.clock(), body.get("by"))
+        finally:
+            db.close()
+        log.info("home empty switch set to %s by hand", "empty" if found["away"] else "lived in")
         return found
 
     # presence and night (D-41) --------------------------------------------------------------------------------

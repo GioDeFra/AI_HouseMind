@@ -23,6 +23,9 @@ DEFAULT_SCHEDULE = {"weekday": {"sleep": "23:00", "wake": "07:00"}, "weekend": {
 # Home Assistant; "on" until the next wake-up of the sleep schedule, else it does not answer
 NIGHT_BUTTON = "housemind.night_button"
 NIGHT_BUTTON_NAME = "Night button of HouseMind"
+# HouseMind's own home empty switch (HOUSE-156), pressed on its pages: it wins over the sources of Home Assistant
+# until they change their answer
+AWAY_SWITCH_NAME = "Home empty switch of HouseMind"
 # what can be chosen as a night (or away) button of Home Assistant: something that is on or off
 BUTTON_DOMAINS = {"input_boolean", "switch", "binary_sensor"}
 TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")

@@ -182,4 +182,16 @@ MIGRATIONS = [
         by TEXT
     );
     """,
+    # The home empty switch of HouseMind (HOUSE-156): pressed by hand, it holds until the sources of Home Assistant
+    # change their answer; with no source, until it is pressed again. The row stays once used: the home then has a
+    # source of home empty for the forecasts. "source" is the answer of the sources when it was pressed.
+    """
+    CREATE TABLE away_switch (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        away INTEGER,
+        pressed_at TEXT NOT NULL,
+        by TEXT,
+        source TEXT
+    );
+    """,
 ]

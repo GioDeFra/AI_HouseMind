@@ -104,6 +104,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 16px 32px; }
   box-shadow: inset 0 0 0 2px var(--line); background-image: radial-gradient(circle at 9px 50%, #fff 6px, transparent 6.5px); }
 #nightButton::after { content: "🌙"; }
 #climateButton::after { content: "❄️"; }
+#awayButton::after { content: "🏃"; }
 .toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .toggle[aria-pressed="true"]::before { background-color: rgb(255 255 255 / 0.35); box-shadow: none;
   background-image: radial-gradient(circle at 21px 50%, #fff 6px, transparent 6.5px); }

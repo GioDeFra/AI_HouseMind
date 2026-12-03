@@ -62,7 +62,8 @@ FAMILY = {
     "/api/live",
     "/api/chat",
     "/api/night",
-}  # the night button is for everyone (HOUSE-148)
+    "/api/away",
+}  # the night button and the home empty switch are for everyone (HOUSE-148, HOUSE-156)
 
 
 def static(name):
@@ -104,6 +105,8 @@ class Web(Api):
         self.route("POST", "/api/presence/preview", self.presence_preview)
         self.route("GET", "/api/night", lambda r: self.client("connector").get("/night"))
         self.route("POST", "/api/night", self.press_night)
+        self.route("GET", "/api/away", lambda r: self.client("connector").get("/away"))
+        self.route("POST", "/api/away", self.press_away)
         self.route("POST", "/api/climate", self.change_climate)
         self.route("POST", "/api/contract", self.change_contract)  # administrators only, as every change of the home
         self.route("GET", "/api/control", self.control)
@@ -360,6 +363,11 @@ class Web(Api):
         on = bool((request.body or {}).get("on"))
         return self.client("connector").post("/night", {"on": on, "by": request.user.get("name")})
 
+    def press_away(self, request):
+        """The home empty switch, pressed by anyone of the family (HOUSE-156)."""
+        on = bool((request.body or {}).get("on"))
+        return self.client("connector").post("/away", {"on": on, "by": request.user.get("name")})
+
     def presence_preview(self, request):
         """What the chosen sources would have decided last night, hour by hour (D-41)."""
         choice = (request.body or {}).get("presence")
@@ -485,6 +493,7 @@ class Web(Api):
             "rules": self.shown_rules(),
             "no_pc": self.no_pc_for_long(),
             "night": self.part("connector", "/night"),  # the night button, shown and pressed on the dashboard
+            "away": self.part("connector", "/away"),  # the home empty switch (HOUSE-156)
             # the switches of the home, as in the prototype: who may press which, and the home's time zone (HOUSE-149)
             "admin": bool(request.user and request.user.get("is_admin")),
             "climate": self.climate_view(),
