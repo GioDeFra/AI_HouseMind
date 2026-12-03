@@ -93,6 +93,8 @@ function buildScene() {
     <polygon points="384,230 442,156 598,156 656,230" fill="url(#roof)"/>
     ${panels()}
     <rect x="498" y="302" width="44" height="64" rx="3" fill="#7a5c43"/><circle cx="534" cy="336" r="2.5" fill="#e6c88a"/>
+    <g id="heatPumpUnit" class="unit" tabindex="0" role="button" aria-label="Heat pump"><rect x="648" y="326" width="56" height="40" rx="4" fill="#d9dde3"/><circle cx="676" cy="346" r="14" fill="#aab2bd"/><g class="fan" id="fan"><path d="M676 334 L681 346 L676 358 L671 346Z M664 346 L676 341 L688 346 L676 351Z" fill="#59606f"/></g><rect id="heatPumpRing" x="644" y="322" width="64" height="48" rx="7" fill="none" stroke-width="3"/></g>
+    <g id="carUnit"><path d="M214 366 V350 Q214 342 222 340 L240 322 Q244 318 252 318 H284 Q292 318 296 324 L310 340 Q320 342 320 350 V366 Z" fill="#5d7fa8"/><path d="M246 324 H264 V338 H234Z M270 324 H286 L298 338 H270Z" fill="#c9daea"/><circle cx="238" cy="366" r="9" fill="#23262e"/><circle cx="298" cy="366" r="9" fill="#23262e"/><path id="carBolt" d="M268 346 L262 356 H267 L265 364 L272 352 H267Z" fill="#ffe08a"/></g>
     <g id="batteryUnit"><rect x="336" y="290" width="44" height="76" rx="6" fill="#2d3340"/><rect x="342" y="296" width="32" height="64" rx="3" fill="#191d26"/><path d="M360 318 L352 332 H358 L356 342 L364 328 H358Z" fill="#fff"/></g>
     <rect id="night" width="1000" height="440" fill="#070b20"/>
     <rect id="w1" x="424" y="246" width="56" height="44" rx="3"/><rect id="w2" x="560" y="246" width="56" height="44" rx="3"/>
@@ -100,7 +102,8 @@ function buildScene() {
     ${flowPath('fSunHome', 'M520 224 V302')}
     ${flowPath('fHomeBattery', 'M500 342 C450 356 420 340 382 332')}
     ${flowPath('fBatteryHome', 'M382 332 C420 340 450 356 500 342')}
-    ${chip('chipSun', 520, 122)}${chip('chipHome', 592, 324)}${chip('chipBattery', 358, 254)}
+    ${flowPath('fHomeCar', 'M404 360 C380 372 350 372 322 360')}
+    ${chip('chipSun', 520, 122)}${chip('chipHome', 592, 324)}${chip('chipBattery', 358, 254)}${chip('chipClimate', 760, 262)}${chip('chipCar', 228, 304)}
   </svg>`;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('scene').querySelector('svg').pauseAnimations();
   ['night', 'stars', 'moonGroup'].forEach((id) => { $(id).style.opacity = 0; });  // no fade from night when the page opens
@@ -136,7 +139,9 @@ function renderScene(data) {
   // The sky follows the clock; the chips show the latest hour measured by Home Assistant and the battery as planned
   // for this hour.
   const now = new Date();
-  const hour = now.getHours() + now.getMinutes() / 60;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: home.timezone || undefined })
+    .formatToParts(now).map((p) => [p.type, p.value]));
+  const hour = Number(parts.hour) + Number(parts.minute) / 60;
   const k = SKY.findIndex((row, i) => hour >= row[0] && hour < SKY[i + 1][0]);
   const share = (hour - SKY[k][0]) / (SKY[k + 1][0] - SKY[k][0]);
   const arc = clamp((hour - 5.6) / 15);
@@ -161,7 +166,24 @@ function renderScene(data) {
   const plan = (data.plan || {}).plan;
   const battery = plan && plan.devices && plan.devices.battery ? plan.devices.battery[0] : null;
   const soc = plan && plan.soc_kwh && plan.soc_kwh.length ? plan.soc_kwh[0] : null;
-  $('batteryUnit').style.display = battery === null ? 'none' : '';
+  // only what the home has: a battery, a heat pump, a car (HOUSE-149)
+  const devices = (data.plan || {}).home_devices || [];
+  const first = (kind) => devices.find((d) => d.kind === kind);
+  const step = (device) => (device && plan && plan.devices && plan.devices[device.id] ? plan.devices[device.id][0] : null);
+  $('batteryUnit').style.display = first('battery') || battery !== null ? '' : 'none';
+  const pump = first('heat_pump'), pumpKw = step(pump), climate = data.climate;
+  $('heatPumpUnit').style.display = pump ? '' : 'none';
+  $('fan').classList.toggle('spin', (pumpKw || 0) > 0.05);
+  $('heatPumpUnit').classList.toggle('managed', Boolean(climate && climate.mode === 'managed'));
+  $('heatPumpUnit').classList.toggle('clickable', Boolean(climate && data.admin));
+  $('heatPumpUnit').querySelector('title')?.remove();
+  setChip('chipClimate', climate && climate.mode === 'managed' ? 'CLIMATE · MANAGED' : 'CLIMATE · OWN THERMOSTAT',
+    pumpKw === null ? 'not in the plan' : pumpKw > 0.05 ? kw(pumpKw) : 'off', '#eb6834', Boolean(pump));
+  const car = first('ev_charger'), carKw = step(car);
+  $('carUnit').style.display = car ? '' : 'none';
+  $('carBolt').style.display = (carKw || 0) > 0.05 ? '' : 'none';
+  setFlow('fHomeCar', car ? carKw || 0 : 0, '#5d7fa8');
+  setChip('chipCar', (carKw || 0) > 0.05 ? 'CAR · CHARGING' : 'CAR', carKw === null ? 'not in the plan' : carKw > 0.05 ? kw(carKw) : 'not charging', '#5d7fa8', Boolean(car));
   const sun = '#ffb627', green = '#35c46a';
   setFlow('fSunHome', pv || 0, sun);
   setFlow('fHomeBattery', Math.max(battery || 0, 0), green);
@@ -171,8 +193,8 @@ function renderScene(data) {
   setChip('chipBattery', battery > 0.05 ? 'BATTERY · CHARGING' : battery < -0.05 ? 'BATTERY · IN USE' : 'BATTERY',
     `${soc === null ? '' : `${num(soc, 1)} kWh`}${battery > 0.05 ? ` · +${kw(battery)}` : battery < -0.05 ? ` · ${kw(-battery)}` : ''}` || 'idle', green, battery !== null);
 
-  $('clockTime').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  $('clockDay').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('clockTime').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: home.timezone || undefined });
+  $('clockDay').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: home.timezone || undefined });
   const lines = [];
   if (use !== null) lines.push(`In the last hour the home used ${kw(use)}${pv ? `, ${kw(pv)} from the sun` : ''}.`);
   if (battery > 0.05) lines.push(`The battery is planned to charge (${kw(battery)}).`);
@@ -437,20 +459,32 @@ function renderRules(data) {
 }
 
 // --- saving, comfort, advice --------------------------------------------------------------------------------------------
-// the night button (HOUSE-148): pressed, HouseMind knows everyone is in bed until the next wake-up of the schedule
-function showNight(night) {
-  const on = Boolean(night && !night.error && night.on);
-  const button = $('night');
-  button.hidden = Boolean(night && night.error);
-  button.classList.toggle('on', on);
+// the switches of the home (HOUSE-148, HOUSE-149): the night, for everyone, until the next wake-up of the home; the
+// climate managed or only forecast, for the administrators, as in the setup
+const homeTime = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: home.timezone || undefined });
+
+function showSwitches(data) {
+  const night = data.night, on = Boolean(night && !night.error && night.on);
+  const button = $('nightButton');
+  button.hidden = Boolean(!night || night.error);
   button.setAttribute('aria-pressed', String(on));
-  button.textContent = on ? `🌙 Night until ${when(night.until, false)}` : '🌙 Night';
-  button.title = on ? 'Everyone is in bed: no noisy appliance, no message. Press again to end the night.'
-    : 'Everyone is in bed: press to tell HouseMind, until the next wake-up.';
+  button.textContent = on ? `Night until ${homeTime(night.until)}` : 'Night';
+  button.title = 'Everyone is in bed: no noisy appliance and no message until the wake-up of the sleep schedule. Press again to end it.';
+  const climate = data.climate, pump = $('climateButton');
+  pump.hidden = !climate || !data.admin;
+  if (climate) {
+    pump.setAttribute('aria-pressed', String(climate.mode === 'managed'));
+    pump.disabled = climate.mode !== 'managed' && !climate.can_manage;
+    pump.title = pump.disabled ? 'Needs an indoor temperature sensor: add it in the setup.'
+      : 'Managed: HouseMind sets the thermostat. Off: the heat pump keeps its own thermostat and HouseMind only forecasts it.';
+  }
+  $('toControl').hidden = !data.admin;
+  $('toggleNote').textContent = on ? `Good night: HouseMind keeps quiet until ${homeTime(night.until)}${home.timezone ? ` (time of the home)` : ''}.` : '';
 }
 
 function show(data) {
-  showNight(data.night);
+  home.timezone = data.timezone || null;
+  showSwitches(data);
   Object.assign(home, { currency: (data.plan || {}).currency || 'EUR', units: (data.plan || {}).units || 'metric' });
   const plan = data.plan || {};
   const p = plan.plan;
@@ -541,15 +575,39 @@ $('no-pc-close').addEventListener('click', () => {
   $('no-pc').hidden = true;
   try { localStorage.setItem('housemind-no-pc-closed', '1'); } catch (e) { /* storage blocked: closed until the page reloads */ }
 });
-$('night').addEventListener('click', async () => {
-  const on = $('night').getAttribute('aria-pressed') !== 'true';
+async function post(path, body) {
+  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const found = await response.json();
+  if (!response.ok) throw new Error(found.error || response.statusText);
+  return found;
+}
+
+$('nightButton').addEventListener('click', async () => {
   try {
-    const response = await fetch('api/night', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
-    const found = await response.json();
-    if (!response.ok) throw new Error(found.error || response.statusText);
-    showNight(found);
+    current.night = await post('api/night', { on: $('nightButton').getAttribute('aria-pressed') !== 'true' });
+    showSwitches(current);
   } catch (e) {
     $('message').textContent = e.message;
     $('message').hidden = false;
   }
+});
+
+$('climateButton').addEventListener('click', async () => {
+  try {
+    current.climate = await post('api/climate', { mode: $('climateButton').getAttribute('aria-pressed') === 'true' ? 'forecast' : 'managed' });
+    show(current);
+    $('toggleNote').textContent = 'Climate changed: the services start again with it, the plan follows in a minute.';
+  } catch (e) {
+    $('message').textContent = e.message;
+    $('message').hidden = false;
+  }
+});
+
+// the heat pump of the scene is a switch too, as in the prototype (HOUSE-149)
+function pressHeatPump() {
+  if ($('heatPumpUnit').classList.contains('clickable') && !$('climateButton').disabled) $('climateButton').click();
+}
+$('scene').addEventListener('click', (event) => { if (event.target.closest('#heatPumpUnit')) pressHeatPump(); });
+$('scene').addEventListener('keydown', (event) => {
+  if (event.target.closest('#heatPumpUnit') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); pressHeatPump(); }
 });

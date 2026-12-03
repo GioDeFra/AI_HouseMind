@@ -323,6 +323,29 @@ def test_anyone_of_the_family_presses_the_night_button(web):
     assert ask(url, "/api/setup", user="u2")[0] == 403  # the rest stays for the administrators
 
 
+def first_page(url, path, user):
+    """Where the server sends a user who opens ``path``, without following it."""
+    import http.client
+    from urllib.parse import urlparse
+
+    at = urlparse(url)
+    connection = http.client.HTTPConnection(at.hostname, at.port, timeout=10)
+    connection.request("GET", path, headers={"X-Remote-User-Id": user})
+    response = connection.getresponse()
+    return response.status, response.getheader("Location")
+
+
+def test_the_server_sends_each_user_to_the_right_first_page(web, tmp_path):
+    # HOUSE-149: no page shows for an instant before another; once saved, the setup opens from the control page only
+    url, _ = web
+    assert first_page(url, "/", "u2") == (302, "dashboard.html")  # the family
+    assert first_page(url, "/", "u1") == (200, None)  # an administrator, before the home is saved: the setup
+    setup.write_home(tmp_path / "home.yaml", setup.check(draft())["home"])
+    assert first_page(url, "/", "u1") == (302, "admin.html")
+    assert first_page(url, "/?setup", "u1") == (200, None)  # opened from the control page
+    assert first_page(url, "/?step=rules", "u1") == (200, None)
+
+
 def test_once_saved_the_administrator_starts_from_the_control_page(web, tmp_path):
     # HOUSE-147: the setup page asks whether a home file is saved, and then opens the control page instead
     url, _ = web

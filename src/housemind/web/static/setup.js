@@ -373,14 +373,9 @@ async function start() {
       document.querySelector('footer').hidden = true;
       return;
     }
-    // once the home is saved the administrator's page is the control page; the setup opens from there, whole or
-    // one step at a time (HOUSE-147)
-    const params = new URLSearchParams(location.search);
-    HM.only = params.get('step');
-    if (!params.has('setup') && !HM.only && (await HM.api('GET', 'api/setup/saved')).saved) {
-      location.replace('admin.html');
-      return;
-    }
+    // once the home is saved the server sends the administrator to the control page; the setup opens from there,
+    // whole (?setup) or one step at a time (?step=..., HOUSE-147, HOUSE-149)
+    HM.only = new URLSearchParams(location.search).get('step');
     const view = await HM.api('GET', 'api/setup');
     HM.ha = view.ha;
     HM.kinds = view.kinds;

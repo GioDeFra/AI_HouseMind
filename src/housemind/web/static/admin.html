@@ -10,7 +10,7 @@
 <body>
 <header class="top">
   <h1 class="brand"><span class="mark"></span>HouseMind <small>control</small></h1>
-  <nav class="pills"><button class="pill night" id="night" type="button" aria-pressed="false">🌙 Night</button><a class="pill" href="./?setup">Setup</a><a class="pill" href="dashboard.html">The home today</a><button id="refresh" type="button">Refresh</button><span id="user"></span></nav>
+  <nav class="pills"><a class="pill" href="dashboard.html">The home today</a><button id="refresh" type="button">Refresh</button><span id="user"></span></nav>
 </header>
 <main>
   <p id="message" hidden></p>
@@ -31,15 +31,41 @@
     <div id="studies"></div>
   </section>
 
-  <!-- the rules and the contract, changed from here (HOUSE-147) -->
+  <!-- the rules, changed here: the setup stays in the background once the home is saved (HOUSE-149) -->
   <section class="card">
-    <h2>Rules and contract</h2>
-    <div id="settings"></div>
+    <h2>Rules of the home</h2>
+    <p class="hint">A profile moves all the values together; then each value can be changed, and rules can be added
+      to a device or removed. Every saved change makes the plan again.</p>
+    <p class="hint" id="rules-units" hidden>The temperatures of the rules are in °C: 18 °C = 64 °F, 20 °C = 68 °F,
+      22 °C = 72 °F, 24 °C = 75 °F, 26 °C = 79 °F; a difference of 1 °C is 1.8 °F.</p>
+    <div id="profiles" class="actions"></div>
+    <div id="rule-list"></div>
+    <h3>Weight of comfort in the plan</h3>
+    <p class="hint">How much saving the plan gives up to stay in the temperature and humidity bands and to keep hot
+      water available.</p>
+    <div id="comfort-levels" class="actions"></div>
+    <h3>Home empty and night</h3>
+    <p class="hint">The first enabled source that answers decides. HouseMind reads only the state, never the
+      location; personal sources are used only with the consent of the people concerned.</p>
+    <div id="presence"></div>
     <div class="actions">
-      <a class="pill" href="./?step=rules">Change the rules</a>
-      <a class="pill" href="./?step=home">Change the contract</a>
-      <a class="pill" href="./?setup">Change the whole setup</a>
+      <button id="presence-preview-button" type="button">What HouseMind would have decided last night</button>
+      <button id="save-rules" type="button" class="primary">Save the rules</button>
     </div>
+    <div id="presence-preview"></div>
+  </section>
+
+  <!-- the contract, changed here too (HOUSE-149) -->
+  <section class="card">
+    <h2>Contract</h2>
+    <div id="contract"></div>
+  </section>
+
+  <section class="card setup-card">
+    <h2>Setup of the home</h2>
+    <p class="hint">Sensors, devices and the map of the home: change them in the setup. Saving it starts the services
+      again with the new home file.</p>
+    <a class="pill" href="./?setup">Change the setup</a>
   </section>
 
   <section class="card">
@@ -121,5 +147,7 @@
   </section>
 </main>
 <script src="admin.js"></script>
+<script src="control-rules.js"></script>
+<script src="rules.js"></script>
 </body>
 </html>

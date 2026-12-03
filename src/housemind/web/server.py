@@ -15,10 +15,13 @@ from datetime import UTC, datetime, timedelta
 from importlib import resources
 from zoneinfo import ZoneInfo
 
+from housemind.common.config import HouseConfig
 from housemind.common.api import Api, ApiError, Client, Raw
 from housemind.common.devices import KINDS
 from housemind.common.events import RULES_CHANGED, TRAINING_DECISION, RulesChanged, TrainingDecision
 from housemind.common.presence import check_presence, decide, states_at
+from pydantic import ValidationError
+
 from housemind import __version__
 from housemind.common.rules import ADDABLE, COMFORT_LABELS, LIMITS, PROFILE_LABELS, check_rules, default_rules
 from housemind.web import setup
@@ -43,6 +46,7 @@ STATIC = {
     "homemap.js": "text/javascript; charset=utf-8",
     "map.js": "text/javascript; charset=utf-8",
     "map.css": "text/css; charset=utf-8",
+    "control-rules.js": "text/javascript; charset=utf-8",
 }
 # the rules the user can add, by device kind, with their starting values (D-80)
 ADDABLE_VIEW = {kind: {"device_kind": device_kind, "params": params} for kind, (device_kind, params) in ADDABLE.items()}
@@ -70,7 +74,9 @@ class Web(Api):
         self.admins = (None, {})
         self.services = {}
         for name in STATIC:
-            self.route("GET", "/" + ("" if name == "index.html" else name), lambda request, n=name: static(n))
+            if name != "index.html":
+                self.route("GET", "/" + name, lambda request, n=name: static(n))
+        self.route("GET", "/", self.index)
         self.route("GET", "/api/me", self.me)
         self.route("GET", "/api/setup", self.setup_view)
         # whether a home file is saved: then the administrator starts from the control page (HOUSE-147)
@@ -91,6 +97,8 @@ class Web(Api):
         self.route("POST", "/api/presence/preview", self.presence_preview)
         self.route("GET", "/api/night", lambda r: self.client("connector").get("/night"))
         self.route("POST", "/api/night", self.press_night)
+        self.route("POST", "/api/climate", self.change_climate)
+        self.route("POST", "/api/contract", self.change_contract)  # administrators only, as every change of the home
         self.route("GET", "/api/control", self.control)
         self.route("GET", "/api/dashboard", self.dashboard)
         self.route("POST", "/api/chat", lambda r: self.client("assistant").post("/chat", r.body))
@@ -144,6 +152,17 @@ class Web(Api):
             raise ApiError(415, "only JSON or CSV bodies")
         if request.path.startswith("/api/") and request.path not in FAMILY and not request.user["is_admin"]:
             raise ApiError(403, "Home Assistant administrators only")
+
+    def index(self, request):
+        """The first page: the setup until the home is saved, then the control page for an administrator and the
+        dashboard for the family, sent by the server so no other page shows for an instant (HOUSE-149). The setup
+        opens from the control page only, whole (?setup) or one step (?step=...)."""
+        asked = request.query or {}
+        if not request.user["is_admin"]:
+            return Raw(b"", "text/plain", headers={"Location": "dashboard.html"}, status=302)
+        if "setup" not in asked and "step" not in asked and setup.current(self.settings.house_config) is not None:
+            return Raw(b"", "text/plain", headers={"Location": "admin.html"}, status=302)
+        return static("index.html")
 
     def me(self, request):
         return {"user": request.user, "set_up": setup.current(self.settings.house_config) is not None}
@@ -392,6 +411,9 @@ class Web(Api):
             .get("currency", "EUR"),
             # what the control page shows of the rules and of the contract, both changed from there (HOUSE-147)
             "contract": current.get("tariff"),
+            # what the rules editor of this page needs of the home file (HOUSE-149)
+            "home": {k: current.get("home", {}).get(k) for k in ("units", "currency", "timezone")} if current else None,
+            "devices": [{"id": d["id"], "kind": d["kind"]} for d in current.get("devices", [])],
             "rules": self.part("planner", "/rules"),
             "night": self.part("connector", "/night"),  # the night button, also on this page (HOUSE-148)
         }
@@ -439,7 +461,59 @@ class Web(Api):
             "rules": self.shown_rules(),
             "no_pc": self.no_pc_for_long(),
             "night": self.part("connector", "/night"),  # the night button, shown and pressed on the dashboard
+            # the switches of the home, as in the prototype: who may press which, and the home's time zone (HOUSE-149)
+            "admin": bool(request.user and request.user.get("is_admin")),
+            "climate": self.climate_view(),
+            "timezone": (setup.current(self.settings.house_config) or {}).get("home", {}).get("timezone"),
         }
+
+    def climate_view(self):
+        """The heat pump of the home and whether HouseMind runs it (managed) or only forecasts it; managed needs the
+        indoor temperature, from which its thermal model is learned (D-67)."""
+        home = setup.current(self.settings.house_config) or {}
+        pump = next((d for d in home.get("devices", []) if d.get("kind") == "heat_pump"), None)
+        if pump is None:
+            return None
+        return {
+            "device": pump["id"],
+            "mode": pump.get("mode") or "forecast",
+            "can_manage": bool(home.get("sensors", {}).get("indoor_temperature")),
+        }
+
+    def change_contract(self, request):
+        """The contract, changed on the control page (HOUSE-149): the home file gets the new tariff, checked like the
+        rest of it, and the services start again with it."""
+        old = setup.current(self.settings.house_config)
+        if old is None:
+            raise ApiError(409, "save the home file first")
+        tariff = {k: v for k, v in ((request.body or {}).get("tariff") or {}).items() if v not in (None, "")}
+        new = {**old, "tariff": tariff}
+        try:
+            HouseConfig.model_validate(new)
+        except ValidationError as e:
+            raise ApiError(422, "; ".join(setup.plain(err) for err in e.errors())) from None
+        setup.write_home(self.settings.house_config, new)
+        log.info("contract changed by %s", request.user["name"])
+        return {"contract": new["tariff"]}
+
+    def change_climate(self, request):
+        """Climate managed or forecast, from the dashboard (HOUSE-149): the home file changes as in the setup, and the
+        switch is noted like every switch of the heat pump (D-67)."""
+        mode = (request.body or {}).get("mode")
+        if mode not in ("managed", "forecast"):
+            raise ValueError("mode is managed or forecast")
+        old = setup.current(self.settings.house_config)
+        climate = self.climate_view()
+        if old is None or climate is None:
+            raise ApiError(409, "no heat pump in the home file")
+        if mode == "managed" and not climate["can_manage"]:
+            raise ApiError(409, "a managed heat pump needs an indoor temperature sensor: add it in the setup")
+        new = {**old, "devices": [{**d, "mode": mode} if d["id"] == climate["device"] else d for d in old["devices"]]}
+        changes = setup.touched(old, new)
+        setup.write_home(self.settings.house_config, new)
+        self.note_changes(changes, {})
+        log.info("heat pump %s by %s", mode, request.user["name"])
+        return self.climate_view()
 
     def shown_rules(self):
         """The rules of the home, shown read-only on the dashboard (HOUSE-126): not the presence sources, which name
