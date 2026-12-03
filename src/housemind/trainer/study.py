@@ -200,6 +200,8 @@ def choose_window(rows, spec, folds, inputs, now, since_change, params):
         result = scored(rows, q, fold_of >= 0)
         if result is not None:
             results[name] = result["pinball"]
+    if not results:  # no fold has a day to score: the history ends long before now (HOUSE-155)
+        return None
     best = min(results, key=results.get)
     return best, windows[best], results
 
@@ -431,7 +433,10 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
     digest = data_hash(payload)
     fixed = {**PARAMS, "nthread": os.cpu_count() or 2, "seed": seed}
 
-    window_name, window, windows = choose_window(rows, spec, folds, inputs, now, since_change, fixed)
+    chosen_window = choose_window(rows, spec, folds, inputs, now, since_change, fixed)
+    if chosen_window is None:
+        return None
+    window_name, window, windows = chosen_window
     log.info("%s %s: window %s (%s)", quantity, horizon, window_name, {k: round(v, 4) for k, v in windows.items()})
     kept, extras = choose_extras(rows, spec, folds, inputs, window, since_change, fixed, quantity, seed)
     if extras is not None:  # from here on the model reads only the extra sensors that help (HOUSE-109)

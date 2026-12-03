@@ -27,7 +27,8 @@ from housemind.forecaster.pairing import MAX_ATTEMPTS, digest, new_code, pair
 from housemind.forecaster.schema import MIGRATIONS
 from housemind.forecaster.trainer_api import serve
 from housemind.trainer import relay
-from housemind.trainer.__main__ import Server, daemon, next_night, run_due
+from housemind.trainer import station
+from housemind.trainer.__main__ import REPAIR, Server, daemon, next_night, refused, run_due
 
 TZ = ZoneInfo("Europe/Rome")
 NOW = START + timedelta(days=70)
@@ -225,6 +226,26 @@ def test_the_daemon_asks_every_night_and_survives_a_server_that_is_off(tmp_path)
     args = SimpleNamespace(minutes=1, trials=1, hours=5, at="01:30")
     daemon(Off([], {}), tmp_path, args, clock=lambda: now, sleep=slept.append, nights=2)
     assert slept == [3.5 * 3600]  # one night failed, the next one asked again
+
+
+def test_a_failed_study_is_not_a_server_that_is_off_and_a_lost_token_asks_for_a_new_file(tmp_path):
+    class Failing(FakeServer):
+        def due(self):
+            raise ValueError("min() iterable argument is empty")
+
+    class Forgotten(FakeServer):
+        def due(self):
+            raise HTTPError("http://server/due", 401, "Unauthorized", {}, None)
+
+    now = datetime(2026, 3, 1, 22, 0)
+    args = SimpleNamespace(minutes=1, trials=1, hours=5, at="01:30")
+    page = station.Station(None, tmp_path)
+    page.answered(True)
+    daemon(Failing([], {}), tmp_path, args, clock=lambda: now, nights=1, page=page)
+    assert page.contact["ok"] is True and page.problem is None  # the server answered: the study failed (HOUSE-155)
+    daemon(Forgotten([], {}), tmp_path, args, clock=lambda: now, nights=1, page=page)
+    assert page.contact["ok"] is False and page.problem == REPAIR
+    assert refused(Forgotten([], {})) and not refused(FakeServer([], {})) and not refused(Failing([], {}))
 
 
 def test_the_trainer_runs_in_the_background_with_limits():

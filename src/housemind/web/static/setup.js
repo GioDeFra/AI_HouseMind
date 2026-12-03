@@ -321,6 +321,7 @@ async function save() {
 function showNext() {
   const history = HM.steps.findIndex((s) => s.id === 'history');
   $('next-steps').replaceChildren(
+    HM.el('a', { class: 'button-primary big', href: 'admin.html' }, 'Go to the control panel →'),  // HOUSE-155
     HM.el('h3', {}, 'Saved. Next, optional'),
     HM.el('ul', {},
       HM.el('li', {}, HM.el('a', { href: '#', onclick: (e) => { e.preventDefault(); go(history); } }, 'Import past readings from a CSV file →'),

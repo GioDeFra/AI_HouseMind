@@ -8,6 +8,8 @@ const num = (v, digits = 0) => (v === null || v === undefined || Number.isNaN(v)
 // a small saving keeps its decimal: 3.5 %, not 3 %
 const share = (v) => (v === null || v === undefined ? '–' : `${Math.abs(v) < 0.1 ? (100 * v).toFixed(1) : Math.round(100 * v)} %`);
 const pct = (v) => (v === null || v === undefined ? '–' : `${Math.round(100 * v)} %`);
+// the first letter in capitals, as everywhere in HouseMind (HOUSE-155)
+const cap = (text) => (typeof text === 'string' && text ? text[0].toUpperCase() + text.slice(1) : text);
 const gb = (bytes) => (bytes === null || bytes === undefined ? '–' : `${(bytes / 1024 ** 3).toFixed(1)} GB`);
 let currency = 'EUR';
 const money = (v) => (v === null || v === undefined ? '–' : `${v < 0 ? '−' : ''}${SYMBOLS[currency] || `${currency} `}${Math.abs(v).toFixed(0)}`);
@@ -45,6 +47,9 @@ const gain = (model, base) => (model && base ? Math.round(100 * (1 - model / bas
 const gainText = (g) => (g === null ? '–' : el('span', { class: g >= 0 ? 'good' : 'worse' }, g >= 0 ? `${g} % better` : `${-g} % worse`));
 
 // --- now ------------------------------------------------------------------------------------------------------------
+const IDLE = ['Waiting for the night', 'Done for now', 'Not paired'];
+let pressedAt = 0;
+
 function showNow(s) {
   const link = $('link');
   const contact = s.contact || {};
@@ -56,12 +61,16 @@ function showNow(s) {
   link.title = s.server ? `Home server: ${s.server}` : '';
   $('problem').hidden = !s.problem;
   $('problem').textContent = s.problem || '';
-  $('studyNow').disabled = !s.paired;
+  // busy from the press until the trainer is back to waiting: no second press (HOUSE-155)
+  const busy = !IDLE.includes(s.doing.what) || Date.now() - pressedAt < 10000;
+  $('studyNow').disabled = !s.paired || busy;
+  $('studyNow').classList.toggle('working', s.paired && busy);
+  $('studyNow').textContent = s.paired && busy ? 'Studying…' : 'Study now';
   $('doing').textContent = s.doing.what;
   $('since').textContent = `since ${when(s.doing.since)}${s.next_night && s.doing.what === 'Waiting for the night' ? ` · next night of work ${when(s.next_night)}` : ''}`;
   const studied = (s.reports || []).length;
   $('tiles').replaceChildren(
-    el('div', { class: 'tile' }, el('b', {}, ago(contact.at)), el('span', {}, 'last answer of the home server')),
+    el('div', { class: 'tile' }, el('b', {}, cap(ago(contact.at))), el('span', {}, 'last answer of the home server')),
     el('div', { class: 'tile' }, el('b', {}, studied), el('span', {}, studied === 1 ? 'study made here' : 'studies made here')),
     el('div', { class: 'tile' }, el('b', {}, s.next_night ? when(s.next_night) : '–'), el('span', {}, 'next night of work')));
 }
@@ -142,8 +151,8 @@ function showForecasts(summary) {
     el('tr', {}, ['Forecast', 'In use', 'Trained', 'Next training', 'Last week *'].map((h) => el('th', {}, h))),
     summary.forecasts.map((f) => el('tr', {},
       el('td', {}, NAMES[f.quantity] || f.quantity),
-      el('td', {}, f.in_use === 'baseline' ? 'base rule' : f.in_use),
-      el('td', {}, f.trained_at ? ago(f.trained_at) : '–'),
+      el('td', {}, cap(f.in_use === 'baseline' ? 'base rule' : f.in_use)),
+      el('td', {}, f.trained_at ? cap(ago(f.trained_at)) : '–'),
       el('td', {}, f.next_training ? when(f.next_training) : '–'),
       el('td', {}, gainText(gain(f.pinball, f.baseline_pinball))))))));
 }
@@ -164,9 +173,9 @@ function showStudies(summary) {
       const [text, kind] = studyState(s);
       return el('tr', {},
         el('td', {}, `${NAMES[s.quantity] || s.quantity} ${s.horizon}`),
-        el('td', {}, s.reason),
-        el('td', {}, el('span', { class: `state ${kind}` }, text)),
-        el('td', {}, ago(s.requested_at)));
+        el('td', {}, cap(s.reason)),
+        el('td', {}, el('span', { class: `state ${kind}` }, cap(text))),
+        el('td', {}, cap(ago(s.requested_at))));
     }))));
 }
 
@@ -175,11 +184,11 @@ function showReports(reports) {
   $('reports').replaceChildren(el('div', { class: 'table-wrap' }, el('table', {},
     el('tr', {}, ['Study', 'Made', 'Against the base rule *', 'Band 10–90 % covers **', 'History used', 'Drift'].map((h) => el('th', {}, h))),
     reports.map((r) => el('tr', {},
-      el('td', {}, r.name.replace('-', ' ')),
+      el('td', {}, cap(NAMES[r.name.split('-')[0]] ? `${NAMES[r.name.split('-')[0]]} ${r.name.split('-')[1]}` : r.name.replace('-', ' '))),
       el('td', {}, when(r.at)),
       el('td', {}, gainText(gain(r.pinball, r.baseline_pinball))),
       el('td', {}, r.coverage === null || r.coverage === undefined ? '–' : `${Math.round(100 * r.coverage)} %`),
-      el('td', {}, r.window || '–'),
+      el('td', {}, cap(r.window) || '–'),
       el('td', {}, r.drift ? el('a', { href: `reports/${r.drift}`, target: '_blank', rel: 'noopener' }, 'Evidently') : '–'))))));
 }
 
@@ -231,7 +240,10 @@ async function load() {
 }
 
 $('studyNow').addEventListener('click', async () => {
+  pressedAt = Date.now();
   $('studyNow').disabled = true;
+  $('studyNow').classList.add('working');
+  $('studyNow').textContent = 'Studying…';
   try {
     // the header keeps other sites from pressing it (station.py)
     await fetch('api/study-now', { method: 'POST', headers: { 'X-HouseMind-Station': '1' } });
