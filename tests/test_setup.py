@@ -260,6 +260,8 @@ class FakeConnector:
             return home_assistant_view(SetupHomeAssistant(), NOW)
         if path == "/night":
             return {"on": False, "until": None, "by": None}
+        if path == "/away":  # HOUSE-156
+            return {"away": False, "by": None, "manual": False, "has_source": False}
         if path == "/live":  # HOUSE-150
             return {"consumption": 1.2, "pv": None, "devices": {}, "at": None}
         raise ApiError(404, path)
@@ -272,6 +274,8 @@ class FakeConnector:
                 "until": "2026-03-12T06:00:00+00:00" if body["on"] else None,
                 "by": body.get("by"),
             }
+        if path == "/away":  # HOUSE-156
+            return {"away": body["on"], "by": body.get("by"), "manual": True, "has_source": False}
         raise ApiError(404, path)
 
 
@@ -325,6 +329,8 @@ def test_anyone_of_the_family_presses_the_night_button(web):
     assert status == 200 and pressed["on"] is True and "/night" in connector.calls
     assert ask(url, "/api/live", user="u2")[1]["consumption"] == 1.2  # the power now, for the scene (HOUSE-150)
     assert ask(url, "/api/setup", user="u2")[0] == 403  # the rest stays for the administrators
+    status, away = ask(url, "/api/away", user="u2", body={"on": True}, method="POST")  # HOUSE-156
+    assert status == 200 and away["away"] is True and away["manual"] is True and "/away" in connector.calls
 
 
 def first_page(url, path, user):

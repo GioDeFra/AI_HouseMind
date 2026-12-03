@@ -212,6 +212,40 @@ def test_the_night_button_comes_first_and_lasts_to_the_wake_up(tmp_path):
     assert decide(choice(), {}, noon.astimezone(rome))["night_by"] == "Sleep schedule"
 
 
+def test_the_home_empty_switch_holds_until_the_alarm_changes_and_counts_as_a_source(tmp_path):
+    # HOUSE-156: pressed by hand it wins over the alarm until the alarm changes; without any source it stays as set
+    from housemind.common.presence import AWAY_SWITCH_NAME
+    from housemind.connector.presence import away_view, press_away
+
+    noon = START + timedelta(hours=12)
+    db = open_store(tmp_path / "connector.sqlite", CONNECTOR)
+    service = SimpleNamespace(name="connector", db=db, config=load_config(EXAMPLE), bus=FakeBus())
+    keep_choice(db, choice())
+    presence = Presence()
+    assert presence(service, noon, StatesOnly(STATES))["away"] is False  # the alarm is disarmed
+    assert press_away(db, True, noon, by="Gio") == {"away": True, "by": "Gio", "manual": True, "has_source": True}
+    found = presence(service, noon + timedelta(minutes=5), StatesOnly(STATES))
+    assert found["away"] is True and found["away_by"] == AWAY_SWITCH_NAME
+    assert presence(service, noon + timedelta(minutes=10), StatesOnly(STATES))["away"] is True  # it holds
+    armed = [{**s, "state": "armed_away"} if s["entity_id"].startswith("alarm") else s for s in STATES]
+    disarmed_again = presence(service, noon + timedelta(minutes=15), StatesOnly(armed))
+    assert disarmed_again["away"] is True and disarmed_again["away_by"] != AWAY_SWITCH_NAME  # the alarm leads again
+    assert not away_view(db)["manual"]
+
+    # a home with no source at all: the switch alone, and the forecasts are told the home has one
+    alone = open_store(tmp_path / "alone.sqlite", CONNECTOR)
+    service = SimpleNamespace(name="connector", db=alone, config=load_config(EXAMPLE), bus=FakeBus())
+    assert Presence()(service, noon, StatesOnly(STATES)) is None
+    press_away(alone, True, noon)
+    presence = Presence()
+    assert presence(service, noon + timedelta(minutes=5), StatesOnly(STATES))["away"] is True
+    assert presence(service, noon + timedelta(hours=9), StatesOnly(STATES))["away"] is True  # until pressed again
+    sent = [event for topic, event, _ in service.bus.sent if topic == PRESENCE_UPDATED]
+    assert sent[-1].declared and sent[-1].empty[-1].start == noon + timedelta(minutes=5)
+    press_away(alone, False, noon + timedelta(hours=10))
+    assert presence(service, noon + timedelta(hours=10, minutes=5), StatesOnly(STATES))["away"] is False
+
+
 def test_any_switch_of_home_assistant_can_be_a_night_source():
     # HOUSE-148: not only the buttons found by their name; never something that is not on or off
     from housemind.common.presence import check_presence

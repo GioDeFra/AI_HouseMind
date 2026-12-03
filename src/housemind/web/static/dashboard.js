@@ -188,7 +188,9 @@ function renderScene(data) {
   $('skyTop').setAttribute('stop-color', hexMix(SKY[k][1], SKY[k + 1][1], share));
   $('skyLow').setAttribute('stop-color', hexMix(SKY[k][2], SKY[k + 1][2], share));
   $('clouds').style.opacity = 0.6;
-  ['w1', 'w2'].forEach((id) => $(id).setAttribute('fill', hexMix('#9db6c9', '#ffd27a', clamp(1 - daylight * 1.3))));
+  // nobody home: the windows stay unlit (HOUSE-156)
+  const nobody = Boolean(data.awayState && data.awayState.away);
+  ['w1', 'w2'].forEach((id) => $(id).setAttribute('fill', nobody ? '#5d6b77' : hexMix('#9db6c9', '#ffd27a', clamp(1 - daylight * 1.3))));
 
   const today = data.today || {};
   const last = (list) => (list && list.length ? list[list.length - 1].kw : null);
@@ -253,6 +255,7 @@ function renderScene(data) {
   else if (battery < -0.05) lines.push(`The battery is planned to run the home (${kw(-battery)}).`);
   const c = (data.plan || {}).comfort;
   if (c && c.temperature !== null && c.temperature !== undefined) lines.push(`Indoors ${deg(c.temperature)} ${degUnit()}${c.humidity !== null && c.humidity !== undefined ? ` and ${Math.round(c.humidity)} % humidity` : ''}.`);
+  if (data.awayState && data.awayState.away) lines.push(`Nobody is home${data.awayState.manual ? ' (set by hand)' : ''}: the comfort band is wider.`);
   if (plan && plan.fallback) lines.push(`Safe plan: ${esc(plan.reason)}`);
   $('story').innerHTML = lines.map((line) => `<p>${line}</p>`).join('');
 }
@@ -534,8 +537,20 @@ function showSwitches(data) {
     pump.title = pump.disabled ? 'Needs an indoor temperature sensor: add it in the setup.'
       : 'Managed: HouseMind sets the thermostat. Off: the heat pump keeps its own thermostat and HouseMind only forecasts it.';
   }
+  // home empty (HOUSE-156): it follows the alarm or the people of Home Assistant, and a press holds it by hand
+  const away = data.awayState = data.away && !data.away.error ? data.away : null, empty = Boolean(away && away.away);
+  const awayButton = $('awayButton');
+  awayButton.hidden = !away;
+  awayButton.setAttribute('aria-pressed', String(empty));
+  awayButton.textContent = `Home empty${away && away.manual ? ' · by hand' : ''}`;
+  awayButton.title = away && away.has_source
+    ? 'Follows the alarm or the people of Home Assistant. A press holds it by hand until they change.'
+    : 'Press it when everybody leaves and again when someone is back: the plan widens the comfort band meanwhile, and with time the forecasts learn from it.';
   $('tabs').hidden = !data.admin;
-  $('toggleNote').textContent = on ? `Good night: HouseMind keeps quiet until ${homeTime(night.until)}${home.timezone ? ` (time of the home)` : ''}.` : '';
+  const notes = [];
+  if (on) notes.push(`Good night: HouseMind keeps quiet until ${homeTime(night.until)}${home.timezone ? ` (time of the home)` : ''}.`);
+  if (empty) notes.push(`Home empty${away.manual ? ', set by hand' : ''}: the comfort band is wider until someone is back.`);
+  $('toggleNote').textContent = notes.join(' ');
 }
 
 function show(data) {
@@ -655,6 +670,16 @@ $('nightButton').addEventListener('click', async () => {
   try {
     current.night = await post('api/night', { on: $('nightButton').getAttribute('aria-pressed') !== 'true' });
     showSwitches(current);
+  } catch (e) {
+    $('message').textContent = e.message;
+    $('message').hidden = false;
+  }
+});
+
+$('awayButton').addEventListener('click', async () => {
+  try {
+    current.away = await post('api/away', { on: $('awayButton').getAttribute('aria-pressed') !== 'true' });
+    show(current);  // the switch, the story and the windows of the scene
   } catch (e) {
     $('message').textContent = e.message;
     $('message').hidden = false;
