@@ -27,6 +27,7 @@ from housemind.connector.probe import candidates
 from housemind.connector.readings import Reading, problem
 from housemind.connector.schema import MIGRATIONS as CONNECTOR
 from housemind.connector.series import battery_charge, tank_temperature
+from housemind.connector.live import live
 from housemind.connector.state import send_state
 from housemind.planner.api import PlannerApi
 from housemind.planner.device_models import fit_battery, fit_tank_temperature
@@ -247,3 +248,27 @@ def test_closed_loop_with_measured_state_noise_and_stale_readings(loop_config, w
     assert measured.breaks == [] and measured.fallbacks == 0
     assert 6 <= measured.measured < 12  # the stale readings fall back to the estimate
     assert measured.soc_error_kwh <= max(estimated.soc_error_kwh, 0.2)
+
+
+def test_the_power_now_of_the_home_and_of_each_device(tmp_path):
+    """HOUSE-150: the scene and the map show what the home and each device use now, from their power sensors; a
+    sensor that has not read in the last minutes, or an energy counter, gives nothing rather than a guess."""
+    config = load_config(EXAMPLE)
+    db = open_store(tmp_path / "connector.sqlite", CONNECTOR)
+    rows = [
+        ("sensor.home_power", NOW - timedelta(minutes=5), 2300.0, "W"),
+        ("sensor.washing_machine_power", NOW - timedelta(minutes=5), 450.0, "W"),
+        ("sensor.dishwasher_power", NOW - timedelta(minutes=40), 1800.0, "W"),  # too old to be "now"
+        ("sensor.inverter_energy", NOW - timedelta(minutes=5), 1234.0, "kWh"),  # a counter, not a power
+    ]
+    with db:
+        db.executemany(
+            "INSERT INTO readings (sensor, ts, value, unit, source) VALUES (?, ?, ?, ?, 'ha_statistics_5min')",
+            [(s, t.isoformat(), v, u) for s, t, v, u in rows],
+        )
+    found = live(db, config, NOW)
+    assert found["consumption"] == pytest.approx(2.3)
+    assert found["pv"] is None
+    assert found["devices"] == {"washing_machine": pytest.approx(0.45)}
+    assert found["at"] == (NOW - timedelta(minutes=5)).isoformat()
+    assert live(db, config, NOW + timedelta(hours=1)) == {"devices": {}, "pv": None, "consumption": None, "at": None}

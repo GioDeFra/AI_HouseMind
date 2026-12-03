@@ -125,6 +125,19 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 16px 32px; }
 #weather p.warning { color: var(--warning); }  /* HOUSE-144 */
 #message.warning { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
 #message.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+/* the contract on the control page, in rows (HOUSE-150) */
+.contract-form { display: flex; flex-direction: column; gap: 14px; }
+.contract-row h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.contract-row > label { max-width: 320px; }
+.contract-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 760px; }
+.contract-fields[hidden] { display: none; }
+@media (max-width: 600px) { .contract-fields { grid-template-columns: minmax(0, 1fr); } }
+a.button-primary {
+  display: inline-block; padding: 8px 14px; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600;
+  text-decoration: none;
+}
+a.button-primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+a.button-primary.big { padding: 12px 22px; font-size: 15px; margin-top: 6px; }
 fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 12px 0; }
 
 /* forms */
@@ -309,3 +322,16 @@ footer button { min-width: 96px; }
 .csv-columns select { width: 100%; }
 .csv-columns tr.ignored td { color: var(--ink-3); }
 .hint.warning { color: var(--warning); }  /* HOUSE-149 */
+
+/* from one page to the other without an empty page in between (HOUSE-150): the browser fades the two pages, and the
+   content shows once its data has arrived */
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.2s; }
+main { transition: opacity 0.2s ease; }
+body.loading main { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { main { transition: none; } }
+
+/* the title of each part stands out from its description (HOUSE-150) */
+h2 { font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -0.015em; }
+.hint { color: var(--ink-3); font-size: 12.5px; line-height: 1.45; }
+h2 + .hint, .card-head .hint { margin-top: 4px; }

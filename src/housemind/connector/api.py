@@ -21,6 +21,7 @@ from housemind.connector.csv_import import CsvMapping, import_csv, interval_of, 
 from housemind.connector.annotations import KINDS as ANNOTATIONS
 from housemind.connector.annotations import add_annotation, annotations_between, remove_annotation
 from housemind.connector.csv_match import propose_mapping
+from housemind.connector.live import live
 from housemind.connector.presence import night_button, press_night
 from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
@@ -68,6 +69,7 @@ class ConnectorApi:
         api.route("GET", "/quality", self.quality)
         api.route("GET", "/weather", self.weather)
         api.route("GET", "/today", self.today)
+        api.route("GET", "/live", self.live)
         api.route("GET", "/annotations", self.annotations)
         api.route("POST", "/annotations/effect", self.annotation_effect)
         api.route("POST", "/annotations", self.annotate)
@@ -107,6 +109,14 @@ class ConnectorApi:
                     for p in build(db, config, "1h", since.isoformat(), until.isoformat())
                 ]
             return found
+        finally:
+            db.close()
+
+    def live(self, request):
+        """The power of the home now: consumption, solar production and each device with a power sensor (HOUSE-150)."""
+        db = self.db()
+        try:
+            return live(db, self.configured(), self.clock())
         finally:
             db.close()
 

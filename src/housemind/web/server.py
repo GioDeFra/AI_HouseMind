@@ -55,7 +55,13 @@ for (kind, name), limit in LIMITS.items():
     LIMITS_VIEW.setdefault(kind, {})[name] = limit
 RULE_EXTRAS = {"addable": ADDABLE_VIEW, "limits": LIMITS_VIEW}
 # what every user of Home Assistant may ask, not only the administrators: the dashboard of the home (HOUSE-111)
-FAMILY = {"/api/me", "/api/dashboard", "/api/chat", "/api/night"}  # the night button is for everyone (HOUSE-148)
+FAMILY = {
+    "/api/me",
+    "/api/dashboard",
+    "/api/live",
+    "/api/chat",
+    "/api/night",
+}  # the night button is for everyone (HOUSE-148)
 
 
 def static(name):
@@ -101,6 +107,7 @@ class Web(Api):
         self.route("POST", "/api/contract", self.change_contract)  # administrators only, as every change of the home
         self.route("GET", "/api/control", self.control)
         self.route("GET", "/api/dashboard", self.dashboard)
+        self.route("GET", "/api/live", lambda r: self.part("connector", "/live"))  # read again every half minute
         self.route("POST", "/api/chat", lambda r: self.client("assistant").post("/chat", r.body))
         self.route("GET", "/api/llm", lambda r: self.client("assistant").get("/llm"))
         self.route("POST", "/api/trainer/pairing", lambda r: self.client("forecaster").post("/pairing", {}))
@@ -458,6 +465,7 @@ class Web(Api):
             "plan": self.part("planner", "/dashboard"),
             "forecasts": self.part("forecaster", "/forecasts"),
             "today": self.part("connector", "/today"),
+            "live": self.part("connector", "/live"),  # the power now, of the home and of each device (HOUSE-150)
             "rules": self.shown_rules(),
             "no_pc": self.no_pc_for_long(),
             "night": self.part("connector", "/night"),  # the night button, shown and pressed on the dashboard

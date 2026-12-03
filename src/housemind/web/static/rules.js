@@ -240,7 +240,7 @@ function showPresence() {
     HM.el('p', { class: 'hint' }, 'First of all comes the night button of HouseMind, on the dashboard and the control page: '
       + 'pressed, everyone is in bed until the next wake-up. Then the sources below, in their order.'),
     p.night.sources.length ? list('night') : HM.el('p', { class: 'hint' }, 'No source found in Home Assistant.'),
-    nightButtonChoice(p),
+    nightButtonChoice(p) || '',  // nothing to add: no "null" on the page
     HM.el('p', {}, 'Sleep schedule, the last source:'),
     HM.el('p', { class: 'hint' }, 'Used only when no source above answers: the night button is not pressed and the sources '
       + 'of Home Assistant are off, unavailable or not chosen. It always answers, so HouseMind never starts a noisy '

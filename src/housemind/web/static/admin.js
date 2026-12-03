@@ -443,6 +443,8 @@ async function start() {
     await load();
   } catch (e) {
     message(e.message, 'error');
+  } finally {
+    document.body.classList.remove('loading');
   }
 }
 

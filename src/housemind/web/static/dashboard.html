@@ -7,8 +7,11 @@
 <title>HouseMind · the home today</title>
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="map.css">
+<link rel="preload" href="api/dashboard" as="fetch" crossorigin="anonymous">
 </head>
-<body>
+<body class="loading">
+<!-- shown once the data has arrived, or after two seconds whatever happens (HOUSE-150) -->
+<script>setTimeout(() => document.body.classList.remove('loading'), 2000);</script>
 <header class="top">
   <div class="brand"><span class="mark" aria-hidden="true"></span>HouseMind</div>
   <nav class="pills">
@@ -113,7 +116,7 @@
       <div class="card-head">
         <div>
           <h2>Your home</h2>
-          <p class="hint">The devices of the home in their rooms: they light up when the plan runs them this hour. The map is drawn in the setup.</p>
+          <p class="hint">The devices of the home in their rooms: they light up when they use power now, as measured, or when the plan runs them this hour. The map is drawn in the setup.</p>
         </div>
       </div>
       <p class="plan-live" id="mapLive" aria-live="polite"></p>
