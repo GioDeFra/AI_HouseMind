@@ -110,10 +110,13 @@ def test_an_administrator_goes_through_the_setup_and_saves_the_home(open_as, hom
     _, _, path = home
     page = open_as(ADMIN)
     expect(page.locator("#user")).to_have_text("Gio")
+    steps = page.locator("#steps button")
+    expect(steps.first).to_have_text("1. Assistant (optional)")  # first, for the devices step (HOUSE-155)
+    expect(page.locator("#llm-url")).to_be_visible()
+    steps.nth(1).click()
+    expect(steps.nth(1)).to_have_text("2. Home and contract")
     expect(page.locator("#home-name")).to_be_visible()
     page.fill("#home-name", "Test home")
-    steps = page.locator("#steps button")
-    expect(steps.first).to_have_text("1. Home and contract")
     steps.filter(has_text="Summary").click()
     expect(page.locator("#step-summary")).to_be_visible()
     page.click("#save")
@@ -125,7 +128,7 @@ def test_the_map_is_drawn_in_the_setup_and_saved_with_the_home(open_as, home):
     # HOUSE-141: the map starts from the devices, a room is added, and the room of each device follows the map
     _, _, path = home
     page = open_as(ADMIN)
-    expect(page.locator("#home-name")).to_be_visible()
+    expect(page.locator("#llm-url")).to_be_visible()  # the setup opens on its first step, the assistant
     page.locator("#steps button").filter(has_text="Map").click()
     expect(page.locator("#map-missing")).to_have_text("Every device of the home is on the map.")
     marks = page.locator("#map-plan .device-mark")
