@@ -15,7 +15,10 @@
 <script>setTimeout(() => document.body.classList.remove('loading'), 2000);</script>
 <header class="top">
   <h1 class="brand"><span class="mark"></span>HouseMind <small>setup</small></h1>
-  <nav class="pills"><a class="pill" href="admin.html">Control</a><a class="pill" href="dashboard.html">The home today</a><span id="user"></span></nav>
+  <nav class="pills">
+    <div class="tabs"><a class="tab" href="dashboard.html">The home today</a><a class="tab" href="admin.html">Control</a></div>
+    <span id="user" class="user"></span>
+  </nav>
 </header>
 <main>
   <nav id="steps" class="pills"></nav>

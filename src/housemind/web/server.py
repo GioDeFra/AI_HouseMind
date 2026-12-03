@@ -165,14 +165,14 @@ class Web(Api):
             raise ApiError(403, "Home Assistant administrators only")
 
     def index(self, request):
-        """The first page: the setup until the home is saved, then the control page for an administrator and the
-        dashboard for the family, sent by the server so no other page shows for an instant (HOUSE-149). The setup
-        opens from the control page only, whole (?setup) or one step (?step=...)."""
+        """The first page: the setup until the home is saved, then the home today for everyone (HOUSE-153), sent by
+        the server so no other page shows for an instant (HOUSE-149). The setup opens from the control page only,
+        whole (?setup) or one step (?step=...)."""
         asked = request.query or {}
         if not request.user["is_admin"]:
             return Raw(b"", "text/plain", headers={"Location": "dashboard.html"}, status=302)
         if "setup" not in asked and "step" not in asked and setup.current(self.settings.house_config) is not None:
-            return Raw(b"", "text/plain", headers={"Location": "admin.html"}, status=302)
+            return Raw(b"", "text/plain", headers={"Location": "dashboard.html"}, status=302)
         return static("index.html")
 
     def me(self, request):
