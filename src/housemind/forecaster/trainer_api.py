@@ -6,6 +6,10 @@
     POST /study             {"id", "model", "report", "reference", "settings", "drift_html"}
     POST /hyperparameters   {"quantity", "params", "pinball", "trials"}
     GET  /metrics/<service>                                        -> the Prometheus metrics of that service
+    POST /study/skipped     {"id"}                                 -> too little recent data for a study (HOUSE-150)
+    GET  /summary                                                  -> what the PC's own page shows (HOUSE-151)
+    GET  /replay                                                   -> the data of the one-year replay (HOUSE-151)
+    POST /replay            {"report"}                             -> the replay's result, for the control page
 
 The metrics (HOUSE-142) are read from each service on 127.0.0.1 and passed on as they are, so Prometheus and
 Grafana run on the PC with the history of the home, while the decisions stay on the server.
@@ -21,7 +25,7 @@ import logging
 import sqlite3
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import URLError
@@ -32,12 +36,22 @@ from housemind.common.store import BUSY_S
 from housemind.common import metrics
 from housemind.common.times import utc_text
 from housemind.common.times import utc_text as text
-from housemind.forecaster.data import Home, exceptional, presence_declared, presence_periods, since_change
-from housemind.forecaster.model import clean_params
+from housemind.forecaster.data import (
+    Home,
+    device_quantity,
+    exceptional,
+    presence_declared,
+    presence_periods,
+    since_change,
+)
+from housemind.forecaster.model import champion, clean_params
+from housemind.forecaster.monitor import BASELINE, RETRAIN_EVERY, active_source, model_source
 from housemind.forecaster.pairing import known_token, pair
 from housemind.forecaster.studies import accept, due
 
 log = logging.getLogger(__name__)
+REPLAY_DEVICES = {"ev_charger", "shiftable_cycle"}  # the devices the replay moves (HOUSE-151)
+MAX_REPLAY_REPORT = 1024 * 1024
 QUANTITIES = {"consumption", "pv", "non_controllable", "heat_pump"}
 HORIZONS = {"24h", "2h"}
 MAX_BODY = 64 * 1024
@@ -48,6 +62,124 @@ METRICS_TIMEOUT_S = 5
 
 def report_path(report_dir, quantity, horizon):
     return Path(report_dir) / f"drift-{quantity}-{horizon}.html"
+
+
+def weather_rows(db):
+    """Every weather forecast with the hour it was issued: the models read only what was issued before (T3)."""
+    return [
+        [r["valid_at"], r["issued_at"], r["irradiance_w_m2"], r["temperature_c"], r["cloud_cover"], r["archive"]]
+        for r in db.execute("SELECT * FROM weather ORDER BY issued_at")
+    ]
+
+
+def data_payload(db, home, quantity, horizon, now, weather=None, extras=True):
+    """The data of a study of ``quantity``, as the PC reads them; ``extras`` false leaves out the indoor and extra
+    sensors and the presence, as the replay does."""
+    return {
+        "quantity": quantity,
+        "horizon": horizon,
+        "timezone": str(home.tz),
+        "latitude": home.latitude,
+        "longitude": home.longitude,
+        "holidays": home.country,
+        "now": utc_text(now),
+        "observations": series(db, quantity, horizon),
+        "weather": weather if weather is not None else weather_rows(db),
+        "extra": {
+            **{role: series(db, role, horizon) for role in home.indoor},
+            # every extra sensor of the home: the study decides which help (HOUSE-109)
+            **{f"extra:{name}": series(db, f"extra:{name}", horizon) for name in home.extras},
+        }
+        if extras
+        else {},
+        "since_change": text(changed) if (changed := since_change(db, quantity)) else None,
+        "excluded": [[text(a), text(b)] for a, b in exceptional(db, quantity)],
+        # the periods the home was empty, when the people chose a source of it (HOUSE-104)
+        "presence": [[text(a), text(b)] for a, b in presence_periods(db)] if extras and presence_declared(db) else None,
+    }
+
+
+TRIED_KWH = (1.0, 100.0)  # the battery tried in the replay: a home battery, from 1 to 100 kWh
+TRIED_KW = (0.5, 50.0)
+
+
+def tried_battery(db):
+    """{"capacity_kwh", "power_kw"} of the battery tried in the replay only (HOUSE-151), or None."""
+    row = db.execute("SELECT capacity_kwh, power_kw FROM replay_battery WHERE id = 1").fetchone()
+    return {"capacity_kwh": row[0], "power_kw": row[1]} if row else None
+
+
+def try_battery(db, capacity_kwh, power_kw, now):
+    """Keep the battery to try in the replay, or none with ``capacity_kwh`` None; ValueError when out of range."""
+    with db:
+        if capacity_kwh is None:
+            db.execute("DELETE FROM replay_battery")
+            return None
+        capacity_kwh, power_kw = float(capacity_kwh), float(power_kw)
+        if not (TRIED_KWH[0] <= capacity_kwh <= TRIED_KWH[1] and TRIED_KW[0] <= power_kw <= TRIED_KW[1]):
+            raise ValueError("a home battery: 1 to 100 kWh, 0.5 to 50 kW")
+        db.execute(
+            "INSERT OR REPLACE INTO replay_battery (id, capacity_kwh, power_kw, changed_at) VALUES (1, ?, ?, ?)",
+            (capacity_kwh, power_kw, utc_text(now)),
+        )
+    return tried_battery(db)
+
+
+def replay_payload(db, home, config, rules, now):
+    """The data of the one-year replay (HOUSE-151): consumption and solar production with the weather forecasts,
+    the own power of the devices the plan moves, the devices, the contract and the rules. No presence, no
+    annotations of the family beyond the exceptional days: the replay is the conservative estimate."""
+    weather = weather_rows(db)
+    has_pv = db.execute("SELECT 1 FROM observations WHERE quantity = 'pv' LIMIT 1").fetchone() is not None
+    devices = [d for d in config.devices if str(d.kind) in REPLAY_DEVICES] if config is not None else []
+    return {
+        "now": utc_text(now),
+        "consumption": data_payload(db, home, "consumption", "24h", now, weather, extras=False),
+        "pv": data_payload(db, home, "pv", "24h", now, weather, extras=False) if has_pv else None,
+        "devices": {d.id: series(db, device_quantity(d.id), "24h") for d in devices},
+        "config": config.model_dump(mode="json", by_alias=True, exclude_none=True) if config is not None else None,
+        "rules": rules,
+        "tried_battery": tried_battery(db),  # played as well, only in the replay (HOUSE-151)
+    }
+
+
+def summary(db, now):
+    """What the PC's own page shows (HOUSE-151): the studies, and for each forecast the model in use, when the home
+    server trained it and when it trains it again, and how it did in the last week against the base rule."""
+    quantities = [r[0] for r in db.execute("SELECT DISTINCT quantity FROM observations") if r[0] in QUANTITIES]
+    found = []
+    for quantity in sorted(quantities):
+        best = champion(db, quantity)
+        days = db.execute(
+            "SELECT source, AVG(pinball) FROM evaluations WHERE quantity = ? AND day >= ? GROUP BY source",
+            (quantity, (now - timedelta(days=7)).date().isoformat()),
+        ).fetchall()
+        scores = {r[0]: r[1] for r in days}
+        found.append(
+            {
+                "quantity": quantity,
+                "in_use": active_source(db, quantity),
+                "trained_at": best["trained_at"] if best is not None else None,
+                "next_training": text(datetime.fromisoformat(best["trained_at"]) + RETRAIN_EVERY) if best else None,
+                "pinball": scores.get(model_source(best)) if best is not None else None,
+                "baseline_pinball": scores.get(BASELINE),
+            }
+        )
+    studies = [
+        dict(r)
+        for r in db.execute(
+            "SELECT id, quantity, horizon, reason, status, requested_at, started_at, skipped_at, finished_at"
+            " FROM studies ORDER BY id DESC LIMIT 20"
+        )
+    ]
+    replay = db.execute("SELECT received_at, report FROM replays ORDER BY id DESC LIMIT 1").fetchone()
+    return {
+        "now": utc_text(now),
+        "forecasts": found,
+        "studies": studies,
+        "replay": {"received_at": replay["received_at"], **json.loads(replay["report"])} if replay else None,
+        "tried_battery": tried_battery(db),  # the PC plays the year again when it changes
+    }
 
 
 def connect(path):
@@ -63,7 +195,9 @@ def series(db, quantity, horizon):
     return [[r["start"], r["kw"]] for r in db.execute(query, (quantity,))]
 
 
-def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_urls=None, opener=urlopen):
+def handler_for(  # noqa: PLR0913 - the parts of the forecaster the API reads
+    db_path, home, clock, model_dir=None, report_dir=None, metrics_urls=None, opener=urlopen, config=None, rules=None
+):
     class Handler(BaseHTTPRequestHandler):
         server_version = "HouseMind"
         sys_version = ""
@@ -97,7 +231,9 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                 if path != "/pair" and not self.token_ok(db):
                     return self.reply(401, {"error": "not paired"})
                 try:
-                    body = self.body(MAX_STUDY_BODY if path == "/study" else MAX_BODY)
+                    body = self.body(
+                        MAX_STUDY_BODY if path == "/study" else MAX_REPLAY_REPORT if path == "/replay" else MAX_BODY
+                    )
                 except (ValueError, json.JSONDecodeError):
                     return self.reply(400, {"error": "bad request"})
                 if path == "/pair":
@@ -109,6 +245,8 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                     return self.study(db, body)
                 if path == "/study/skipped":
                     return self.skipped(db, body)
+                if path == "/replay":
+                    return self.replayed(db, body)
                 return self.reply(404)
             finally:
                 db.close()
@@ -142,6 +280,19 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                 )
             log.info("study %s: not enough recent data on the home server, the PC tries again later", study_id)
             return self.reply(200, {"skipped": True})
+
+        def replayed(self, db, body):
+            """The result of the one-year replay (HOUSE-151): only its figures, kept for the control page."""
+            report = body.get("report")
+            figures = report.get("conservative") if isinstance(report, dict) else None
+            if not isinstance(figures, dict) or not isinstance(figures.get("with_eur"), (int, float)):
+                return self.reply(400, {"error": "bad request"})
+            with db:
+                db.execute(
+                    "INSERT INTO replays (received_at, report) VALUES (?, ?)", (utc_text(clock()), json.dumps(report))
+                )
+            log.info("one-year replay received from a home PC")
+            return self.reply(202, {"accepted": True})
 
         def hyperparameters(self, db, body):
             quantity = body.get("quantity")
@@ -193,7 +344,7 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
             try:
                 url = urlparse(self.path)
                 service = url.path.removeprefix("/metrics/") if url.path.startswith("/metrics/") else None
-                if url.path not in ("/data", "/study") and service is None:
+                if url.path not in ("/data", "/study", "/summary", "/replay") and service is None:
                     return self.reply(404)
                 if not self.token_ok(db):
                     return self.reply(401, {"error": "not paired"})
@@ -201,6 +352,10 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                     return self.metrics(service)
                 if url.path == "/study":
                     return self.reply(200, {"due": due(db)})
+                if url.path == "/summary":
+                    return self.reply(200, summary(db, clock()))
+                if url.path == "/replay":
+                    return self.reply(200, replay_payload(db, home, config, rules() if rules else None, clock()))
                 query = parse_qs(url.query)
                 quantity = query.get("quantity", [""])[0]
                 horizon = query.get("horizon", ["24h"])[0]
@@ -212,43 +367,7 @@ def handler_for(db_path, home, clock, model_dir=None, report_dir=None, metrics_u
                         " WHERE status = 'due' AND quantity = ? AND horizon = ? AND started_at IS NULL",
                         (utc_text(clock()), quantity, horizon),
                     )
-                observations = series(db, quantity, horizon)
-                weather = [
-                    [
-                        r["valid_at"],
-                        r["issued_at"],
-                        r["irradiance_w_m2"],
-                        r["temperature_c"],
-                        r["cloud_cover"],
-                        r["archive"],
-                    ]
-                    for r in db.execute("SELECT * FROM weather ORDER BY issued_at")
-                ]
-                return self.reply(
-                    200,
-                    {
-                        "quantity": quantity,
-                        "horizon": horizon,
-                        "timezone": str(home.tz),
-                        "latitude": home.latitude,
-                        "longitude": home.longitude,
-                        "holidays": home.country,
-                        "now": utc_text(clock()),
-                        "observations": observations,
-                        "weather": weather,
-                        "extra": {
-                            **{role: series(db, role, horizon) for role in home.indoor},
-                            # every extra sensor of the home: the study decides which help (HOUSE-109)
-                            **{f"extra:{name}": series(db, f"extra:{name}", horizon) for name in home.extras},
-                        },
-                        "since_change": text(changed) if (changed := since_change(db, quantity)) else None,
-                        "excluded": [[text(a), text(b)] for a, b in exceptional(db, quantity)],
-                        # the periods the home was empty, when the people chose a source of it (HOUSE-104)
-                        "presence": [[text(a), text(b)] for a, b in presence_periods(db)]
-                        if presence_declared(db)
-                        else None,
-                    },
-                )
+                return self.reply(200, data_payload(db, home, quantity, horizon, clock()))
             finally:
                 db.close()
 
@@ -264,13 +383,18 @@ def serve(  # noqa: PLR0913 - the parts of the forecaster the API reads
     model_dir=None,
     report_dir=None,
     metrics_urls=None,
+    rules=None,
 ):
     """Start the API in a background thread; return the server (port 0 picks a free one, for tests).
 
-    ``home`` is the home configuration (or a bare time zone): the study needs its clock, place and holidays.
+    ``home`` is the home configuration (or a bare time zone): the study needs its clock, place and holidays, the
+    replay its devices and contract. ``rules`` gives the rules of the home as the pages last sent them, or None.
     """
     model_dir = model_dir or str(db_path) + "-models"
-    handler = handler_for(str(db_path), Home.of(home), clock, model_dir, report_dir, metrics_urls)
+    config = home if hasattr(home, "devices") else None
+    handler = handler_for(
+        str(db_path), Home.of(home), clock, model_dir, report_dir, metrics_urls, config=config, rules=rules
+    )
     server = ThreadingHTTPServer((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

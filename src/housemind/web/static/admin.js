@@ -195,12 +195,17 @@ async function pairPc() {
 let keepHistory = false;
 let pcServer = null;  // the address written in the file of the PC (HOUSE-149)
 
+// the system of this browser, to name its starter first (HOUSE-151)
+const SYSTEM = /Windows/i.test(navigator.userAgent) ? 'Windows' : /Mac/i.test(navigator.userAgent) ? 'Mac' : 'Linux';
+const STARTER = { Windows: 'Start HouseMind (Windows).bat', Mac: 'Start HouseMind (Mac).command', Linux: 'start-housemind.sh' };
+
 async function downloadPcFile(server) {
-  // one file for the PC, filled in by the web service (HOUSE-142): no repository, no command to edit
+  // one zip for the PC, filled in by the web service (HOUSE-142, HOUSE-151): the file and a starter for each system
   try {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Rome';
     const found = await api('POST', 'api/trainer/pc-file', { server, code: pairing.code, zone, history: keepHistory });
-    const link = el('a', { href: URL.createObjectURL(new Blob([found.yaml], { type: 'text/yaml' })), download: 'housemind-pc.yaml' });
+    const bytes = Uint8Array.from(atob(found.zip), (c) => c.charCodeAt(0));
+    const link = el('a', { href: URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })), download: 'HouseMind-PC.zip' });
     document.body.append(link);
     link.click();
     link.remove();
@@ -216,27 +221,71 @@ function pairingCard(trainer) {
   pcServer = pcServer || `http://${location.hostname}:${trainer.port}`;
   const named = !/^\[?[\d.:a-f]+\]?$/i.test(location.hostname);
   const command = 'docker compose -f housemind-pc.yaml up -d';
+  const minutesLeft = Math.max(1, Math.round((pairing.until - Date.now()) / 60000));
   return el('div', { class: 'card pairing' },
-    el('p', {}, `Pairing code, valid ${pairing.valid_minutes} minutes and once:`),
-    el('p', { class: 'code' }, pairing.code),
-    el('label', {}, 'Address of HouseMind for the PC',
-      el('input', { value: pcServer, size: 34, onchange: (e) => { pcServer = e.target.value.trim(); } })),
-    named ? el('p', { class: 'hint warning' }, `"${location.hostname}" is a name: inside Docker it may not be found. Better an IP address `
-      + `of Home Assistant, of the home network or of Tailscale, for example http://100.x.y.z:${trainer.port}.`) : null,
-    el('label', { class: 'inline' }, el('input', { type: 'checkbox', checked: keepHistory ? 'checked' : null, onchange: (e) => { keepHistory = e.target.checked; } }),
-      'Also keep the history of the home on the PC (Prometheus and Grafana)'),
-    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'primary', onclick: () => downloadPcFile(pcServer) }, 'Download the file for the PC')),
-    el('p', {}, 'On the PC, with Docker installed (Docker Desktop on Windows and macOS), in the folder of the file:'),
-    el('pre', {}, command),
-    el('div', { class: 'actions' }, el('button', {
-      type: 'button',
-      onclick: async () => {
-        try { await navigator.clipboard.writeText(command); message('Command copied', 'ok'); } catch (e) { message('Select the command and copy it', 'error'); }
-      },
-    }, 'Copy the command')),
-    el('p', { class: 'hint' }, 'The file already holds the code, the address above and the trainer of this version. The PC asks every night at 01:30 '
-      + 'and studies only when a study is due; with the history, Grafana opens on http://127.0.0.1:3000 on the PC. '
-      + 'To see what it does: docker logs -f housemind-trainer. More in docs/trainer.md.'));
+    el('div', { class: 'pairing-head' },
+      el('div', {}, el('p', { class: 'hint' }, 'Pairing code'), el('p', { class: 'code' }, pairing.code)),
+      el('p', { class: 'hint' }, `Works once, for ${minutesLeft} more minutes. It is already inside the file below.`)),
+    el('ol', { class: 'pc-steps' },
+      el('li', {}, el('b', {}, 'Install Docker Desktop on the PC and open it. '),
+        el('a', { href: 'https://www.docker.com/products/docker-desktop/', target: '_blank', rel: 'noopener' }, 'Docker Desktop ↗'),
+        el('span', { class: 'hint' }, ' On Linux, Docker Engine with compose works too. Skip this if Docker is already there.')),
+      el('li', {}, el('b', {}, 'Download the file for the PC and unzip it there. '),
+        el('details', {}, el('summary', {}, 'Address of HouseMind for the PC: ', el('code', {}, pcServer)),
+          el('label', {}, 'Change it only if the PC cannot reach this one',
+            el('input', { value: pcServer, size: 34, onchange: (e) => { pcServer = e.target.value.trim(); showPcAddress(e.target); } })),
+          named ? el('p', { class: 'hint warning' }, `"${location.hostname}" is a name: inside Docker it may not be found. Better an IP address `
+            + `of Home Assistant, of the home network or of Tailscale, for example http://100.x.y.z:${trainer.port}.`) : null),
+        el('label', { class: 'inline' }, el('input', { type: 'checkbox', checked: keepHistory ? 'checked' : null, onchange: (e) => { keepHistory = e.target.checked; } }),
+          'Also keep the history of the home on the PC (Grafana and Prometheus)'),
+        el('div', { class: 'actions' }, el('button', { type: 'button', class: 'primary big', onclick: () => downloadPcFile(pcServer) }, 'Download the file for the PC'))),
+      el('li', {}, el('b', {}, `Double click “${STARTER[SYSTEM]}” in the unzipped folder.`),
+        el('span', { class: 'hint' }, SYSTEM === 'Mac' ? ' The first time macOS asks: right click on it, Open, then Open again.'
+          : SYSTEM === 'Linux' ? ' If the file manager asks, choose "Run in terminal".' : ' If Windows warns about it, choose "More info" and "Run anyway".'),
+        el('p', { class: 'hint' }, 'The page of the PC opens by itself on http://localhost:8770: there you see what it does, the studies, '
+          + 'the year played again and the reports. The ticks below confirm it here too.'))),
+    el('details', {}, el('summary', {}, 'Prefer the terminal?'),
+      el('p', {}, 'In the unzipped folder:'),
+      el('pre', {}, command),
+      el('div', { class: 'actions' }, el('button', {
+        type: 'button',
+        onclick: async () => {
+          try { await navigator.clipboard.writeText(command); message('Command copied', 'ok'); } catch (e) { message('Select the command and copy it', 'error'); }
+        },
+      }, 'Copy the command'))));
+}
+
+// a battery tried in the one-year replay only (HOUSE-151): never planned, never commanded
+function showTried(studies) {
+  if (!studies || !studies.pcs.length) { $('tried').replaceChildren(); return; }
+  if ($('tried').contains(document.activeElement)) return;  // the page reads again while a value is typed
+  const tried = studies.tried_battery, replay = studies.replay;
+  const kwh = el('input', { type: 'number', min: '1', max: '100', step: '0.5', value: tried ? tried.capacity_kwh : 10, size: 5 });
+  const kw = el('input', { type: 'number', min: '0.5', max: '50', step: '0.5', value: tried ? tried.power_kw : 5, size: 5 });
+  const send = async (body, done) => {
+    try { await api('POST', 'api/replay/battery', body); message(done, 'ok'); await load(); } catch (e) { message(e.message, 'error'); }
+  };
+  const result = replay && replay.tried_battery;
+  const symbol = replay ? ({ EUR: '€', USD: '$', GBP: '£' }[replay.currency] || `${replay.currency} `) : '';
+  $('tried').replaceChildren(el('div', { class: 'card tried' },
+    el('h3', {}, 'Try a battery in the replay'),
+    el('p', { class: 'hint' }, 'The PC plays the last year again as if the home had this battery, planned by HouseMind. Only a calculation: '
+      + 'nothing is added to the home, nothing is commanded.'),
+    el('div', { class: 'actions' },
+      el('label', { class: 'inline' }, 'Capacity kWh', kwh), el('label', { class: 'inline' }, 'Power kW', kw),
+      el('button', { type: 'button', class: 'primary', onclick: () => send({ capacity_kwh: Number(kwh.value), power_kw: Number(kw.value) },
+        'The PC plays the year again with this battery: now with "Study now" on its page, else tonight.') }, tried ? 'Play again' : 'Try it'),
+      tried ? el('button', { type: 'button', onclick: () => send({ capacity_kwh: null }, 'No battery to try.') }, 'Remove') : null),
+    result && replay.tried && tried && replay.tried.capacity_kwh === tried.capacity_kwh && replay.tried.power_kw === tried.power_kw
+      ? el('p', {}, `With a ${result.capacity_kwh} kWh battery the bill of the year would be ${symbol}${Math.round(result.with_eur)}: `
+        + `${symbol}${Math.round(result.without_battery_eur - result.with_eur)} less than without any battery, `
+        + `${symbol}${Math.round(result.without_eur - result.with_eur)} less than the same battery left on its own.`)
+      : tried ? el('p', { class: 'hint' }, 'Waiting for the PC to play the year with it.') : null));
+}
+
+function showPcAddress(input) {
+  const summary = input.closest('details').querySelector('code');
+  if (summary) summary.textContent = pcServer;
 }
 
 function lastStudies(studies) {
@@ -256,7 +305,7 @@ function showStudies(trainer, forecasts) {
   step(trainer.enabled, 'Turn on "trainer" in the add-on\'s Configuration, give port 8765 a number under Network and restart the add-on.',
     !trainer.enabled && trainer.addon_config ? [' ', el('a', { href: trainer.addon_config, target: '_top' }, 'Open the add-on configuration')] : null);
   const paired = Boolean(studies && studies.pcs.length);
-  step(paired, 'Pair a PC with Docker: the button gives a code and a file for the PC, started with one command.');
+  step(paired, 'Pair a PC with Docker: the button gives a code and a file for the PC, started with a double click.');
   const ready = trainer.set_up && trainer.enabled && studies;
   const parts = [el('ol', { class: 'steps-list' }, steps),
     el('div', { class: 'actions' }, el('button', { type: 'button', disabled: ready ? null : 'disabled', onclick: pairPc }, paired ? 'Pair another PC' : 'Pair a PC')),
@@ -306,7 +355,17 @@ function showPc(trainer, forecasts) {
   const lines = [];
   if (studies && studies.studying.length) {
     lines.push(`At work since ${when(studies.studying[0].started_at)}: ${studies.studying.map((s) => `${s.quantity} ${s.horizon}`).join(', ')}.`);
-  } else if (studies && studies.skipped && studies.skipped.length) {
+  }
+  // the one-year replay of the first studies (HOUSE-151)
+  const replay = studies && studies.replay;
+  if (replay && replay.conservative) {
+    const c = replay.conservative, p = replay.perfect || {};
+    const symbol = { EUR: '€', USD: '$', GBP: '£' }[replay.currency] || `${replay.currency} `;
+    const share = (v) => (v === null || v === undefined ? '–' : `${Math.abs(v) < 0.1 ? (100 * v).toFixed(1) : Math.round(100 * v)} %`);
+    lines.push(`The last ${replay.days} days played again with HouseMind: ${symbol}${Math.round(c.saving_eur)} saved on the bill (${share(c.saving_share)}), `
+      + `a conservative estimate; with perfect forecasts at most ${share(p.saving_share)}. Details on the page of the PC.`);
+  }
+  if (studies && !studies.studying.length && studies.skipped && studies.skipped.length) {
     // the PC looked and found too little recent data: it says so instead of "studying" (HOUSE-150)
     lines.push(`The PC looked on ${when(studies.skipped[0].skipped_at)} (${studies.skipped.map((s) => `${s.quantity} ${s.horizon}`).join(', ')}): `
       + 'too little recent data on the home server yet. A study needs 28 days of readings up to today; the PC tries again every night.');
@@ -320,6 +379,7 @@ function showPc(trainer, forecasts) {
     lines.push(`Study to run: ${studies.due.map((s) => `${s.quantity} (${s.reason})`).join(', ')}; the PC takes it when it starts and every night at 01:30.`);
   }
   $('pc-gain').replaceChildren(...lines.map((t) => el('span', {}, t, el('br'))));
+  showTried(studies);
   if (pairing) {
     const ticks = [['Code given', true], ['PC connected', newPc(studies)], ['First study received', newStudy(studies)]];
     $('studies').prepend(el('ol', { class: 'steps-list pairing-ticks' }, ticks.map(([t, done]) => el('li', { class: done ? 'done' : '' }, done ? '✓ ' : '… ', t))));

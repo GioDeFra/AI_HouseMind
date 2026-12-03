@@ -3,11 +3,13 @@
 from housemind.common.events import (
     PERIODS_CHANGED,
     PRESENCE_UPDATED,
+    RULES_CHANGED,
     SERIES_UPDATED,
     TRAINING_DECISION,
     WEATHER_UPDATED,
     PeriodsChanged,
     PresenceUpdated,
+    RulesChanged,
     SeriesUpdated,
     TrainingDecision,
     WeatherUpdated,
@@ -28,6 +30,9 @@ def main():
     service.on(PERIODS_CHANGED, PeriodsChanged, on_periods)
     service.on(PRESENCE_UPDATED, PresenceUpdated, on_presence)
     forecaster = Forecaster(service.settings.data_dir / "models")
+    # the rules of the home as the pages last sent them, for the one-year replay of a PC (HOUSE-151)
+    rules = {}
+    service.on(RULES_CHANGED, RulesChanged, lambda _, event: rules.update(rules=event.rules))
     if service.settings.trainer_port:
         serve(
             service.settings.trainer_port,
@@ -36,6 +41,7 @@ def main():
             model_dir=str(service.settings.data_dir / "models"),
             report_dir=service.settings.data_dir / REPORTS,
             metrics_urls=service.settings.metrics_urls,
+            rules=lambda: rules.get("rules"),
         )
     service.on(TRAINING_DECISION, TrainingDecision, forecaster.on_decision)
     status = StatusApi(service.settings, forecaster.quantities(service.config))
