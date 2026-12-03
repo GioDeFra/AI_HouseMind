@@ -302,6 +302,13 @@ footer button { min-width: 96px; }
 @media (max-width: 620px) { .rules .rule { grid-template-columns: 30px minmax(0, 1fr) 28px; } }
 
 /* pairing a PC of the home */
+/* the people of Home Assistant (HOUSE-152) */
+.people { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.people li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--page); }
+.people .hint { margin: 0; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--accent); }
 /* a battery tried in the replay (HOUSE-151) */
 .tried { margin-top: 10px; }
 .tried h3 { margin-top: 0; }

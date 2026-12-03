@@ -427,7 +427,18 @@ class Web(Api):
             "devices": [{"id": d["id"], "kind": d["kind"]} for d in current.get("devices", [])],
             "rules": self.part("planner", "/rules"),
             "night": self.part("connector", "/night"),  # the night button, also on this page (HOUSE-148)
+            "people": self.people(),  # who sees what (HOUSE-152)
         }
+
+    def people(self):
+        """The people of Home Assistant and what each one sees of HouseMind (HOUSE-152): the role is the one set in
+        Home Assistant, read here and never changed by HouseMind."""
+        try:
+            users = self.client("connector").get("/users")["users"]
+        except (ApiError, KeyError, TypeError) as e:
+            return {"error": str(e)}
+        return {"people": sorted(({"name": u.get("name") or "–", "is_admin": bool(u.get("is_admin"))} for u in users),
+                                 key=lambda u: (not u["is_admin"], u["name"].lower()))}  # fmt: skip
 
     def pc_file(self, request):
         """The compose file for a PC of the home, with the code just given (HOUSE-142)."""

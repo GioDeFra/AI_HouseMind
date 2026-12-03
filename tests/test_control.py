@@ -413,3 +413,10 @@ def test_the_control_page_says_what_each_part_is_doing(tmp_path):
     )
     shown = web.control(None)["services"]["forecaster"]
     assert shown["activity"] == "Forecasting every hour with the model of pv"
+
+
+def test_the_control_page_lists_the_people_and_what_each_one_sees(tmp_path):
+    # HOUSE-152: the people of Home Assistant with the role Home Assistant gives them, administrators first
+    web = Web(web_settings(tmp_path), clients={"connector": FakeConnector()}, now=lambda: NOW)
+    assert web.people() == {"people": [{"name": "Gio", "is_admin": True}, {"name": "–", "is_admin": False}]}
+    assert "error" in Web(web_settings(tmp_path), clients={}, now=lambda: NOW).people()  # the connector is off

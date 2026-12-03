@@ -90,13 +90,13 @@ function buildScene() {
     <path d="M0 330 C150 270 300 300 450 320 S800 260 1000 320 V440 H0Z" fill="#6fa77c"/>
     <path d="M0 362 C200 345 400 372 600 360 S850 350 1000 366 V440 H0Z" fill="#4f8a5f"/>
     <g fill="#3c7350"><circle cx="150" cy="300" r="36"/><circle cx="118" cy="322" r="26"/><circle cx="182" cy="322" r="26"/></g><rect x="145" y="326" width="10" height="38" fill="#5a4636"/>
-    <g fill="#3c7350"><circle cx="745" cy="322" r="24"/><circle cx="725" cy="336" r="17"/><circle cx="765" cy="336" r="17"/></g><rect x="741" y="340" width="7" height="24" fill="#5a4636"/>
+    <g fill="#3c7350"><circle cx="795" cy="322" r="24"/><circle cx="775" cy="336" r="17"/><circle cx="815" cy="336" r="17"/></g><rect x="791" y="340" width="7" height="24" fill="#5a4636"/>
     <g fill="none" stroke="#59606f" stroke-width="3" stroke-linejoin="round"><path d="M880 368 L898 196 L916 368 M886 310 H910 M890 262 H906 M872 220 H924 M878 240 H918 M886 310 L906 262 M910 310 L890 262"/></g>
     <rect x="404" y="226" width="232" height="140" fill="url(#wall)"/>
     <polygon points="384,230 442,156 598,156 656,230" fill="url(#roof)"/>
     ${panels()}
     <rect x="498" y="302" width="44" height="64" rx="3" fill="#7a5c43"/><circle cx="534" cy="336" r="2.5" fill="#e6c88a"/>
-    <g id="heatPumpUnit" class="unit" tabindex="0" role="button" aria-label="Heat pump"><title id="heatPumpTitle">Heat pump</title><rect x="648" y="326" width="56" height="40" rx="4" fill="#d9dde3"/><circle cx="676" cy="346" r="14" fill="#aab2bd"/><g class="fan" id="fan"><path d="M676 334 L681 346 L676 358 L671 346Z M664 346 L676 341 L688 346 L676 351Z" fill="#59606f"/></g><rect id="heatPumpRing" x="644" y="322" width="64" height="48" rx="7" fill="none" stroke-width="3"/></g>
+    <g id="heatPumpUnit" class="unit" tabindex="0" role="button" aria-label="Heat pump"><title id="heatPumpTitle">Heat pump</title><g transform="translate(700 366) scale(1.4) translate(-676 -366)"><rect x="648" y="326" width="56" height="40" rx="4" fill="#d9dde3"/><circle cx="676" cy="346" r="14" fill="#aab2bd"/><g class="fan" id="fan"><path d="M676 334 L681 346 L676 358 L671 346Z M664 346 L676 341 L688 346 L676 351Z" fill="#59606f"/></g><rect id="heatPumpRing" x="644" y="322" width="64" height="48" rx="7" fill="none" stroke-width="3"/></g></g>
     <g id="carUnit"><path d="M214 366 V350 Q214 342 222 340 L240 322 Q244 318 252 318 H284 Q292 318 296 324 L310 340 Q320 342 320 350 V366 Z" fill="#5d7fa8"/><path d="M246 324 H264 V338 H234Z M270 324 H286 L298 338 H270Z" fill="#c9daea"/><circle cx="238" cy="366" r="9" fill="#23262e"/><circle cx="298" cy="366" r="9" fill="#23262e"/><path id="carBolt" d="M268 346 L262 356 H267 L265 364 L272 352 H267Z" fill="#ffe08a"/></g>
     <g id="batteryUnit"><rect x="336" y="290" width="44" height="76" rx="6" fill="#2d3340"/><rect x="342" y="296" width="32" height="64" rx="3" fill="#191d26"/><path d="M360 318 L352 332 H358 L356 342 L364 328 H358Z" fill="#fff"/></g>
     <rect id="night" width="1000" height="440" fill="#070b20"/>
@@ -106,6 +106,9 @@ function buildScene() {
     ${flowPath('fHomeBattery', 'M500 342 C450 356 420 340 382 332')}
     ${flowPath('fBatteryHome', 'M382 332 C420 340 450 356 500 342')}
     ${flowPath('fHomeCar', 'M404 360 C380 372 350 372 322 360')}
+    ${flowPath('fHomePump', 'M636 346 C642 348 648 350 655 352')}
+    ${flowPath('fGridHome', 'M898 214 C820 190 700 200 640 232')}
+    ${flowPath('fHomeGrid', 'M640 232 C700 200 820 190 898 214')}
     ${chip('chipSun', 520, 122)}${chip('chipHome', 560, 398)}${chip('chipBattery', 358, 254)}${chip('chipClimate', 760, 262)}${chip('chipCar', 228, 304)}
   </svg>`;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('scene').querySelector('svg').pauseAnimations();
@@ -127,7 +130,7 @@ function setChip(id, name, value, color, visible = true) {
   if (!visible) return;
   const labelText = group.querySelector('.chip-label'), valueText = group.querySelector('.chip-value');
   labelText.textContent = name;
-  valueText.textContent = value;
+  valueText.textContent = String(value).replace(/[A-Za-z]+/g, (w) => (/^(kW|kWh|W)$/.test(w) ? w : w.toUpperCase()));  // OFF NOW, 0.9 kW NOW
   const width = Math.max(labelText.getComputedTextLength(), valueText.getComputedTextLength()) + 44;
   const rect = group.querySelector('.chip');
   rect.setAttribute('x', -width / 2);
@@ -211,6 +214,7 @@ function renderScene(data) {
   const pumpKw = step(pump);
   $('heatPumpUnit').style.display = pump ? '' : 'none';
   $('fan').classList.toggle('spin', Boolean(pump) && power(pump, pumpKw) > 0.05);
+  setFlow('fHomePump', pump ? power(pump, pumpKw) : 0, '#eb6834');
   $('heatPumpUnit').classList.toggle('managed', Boolean(climate && climate.mode === 'managed'));
   $('heatPumpUnit').classList.toggle('clickable', Boolean(climate && data.admin));
   $('chipClimate').classList.toggle('clickable', Boolean(climate && data.admin));
@@ -229,6 +233,10 @@ function renderScene(data) {
   setFlow('fSunHome', pv || 0, sun);
   setFlow('fHomeBattery', Math.max(battery || 0, 0), green);
   setFlow('fBatteryHome', Math.max(-(battery || 0), 0), green);
+  // the grid: what the home takes or gives back, after the sun and the battery (HOUSE-152)
+  const grid = use === null ? 0 : use - (pv || 0) + (battery || 0);
+  setFlow('fGridHome', Math.max(grid, 0), '#9aa3b2');
+  setFlow('fHomeGrid', Math.max(-grid, 0), sun);
   setChip('chipSun', pvNow !== null ? 'SUN · NOW' : 'SUN · LAST HOUR', pv === null ? '–' : kw(pv), sun, pv !== null);
   setChip('chipHome', useNow !== null ? 'HOME · NOW' : 'HOME · LAST HOUR', use === null ? '–' : kw(use), '#ffffff', use !== null);
   setChip('chipBattery', battery > 0.05 ? 'BATTERY · CHARGING' : battery < -0.05 ? 'BATTERY · IN USE' : 'BATTERY',

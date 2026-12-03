@@ -255,8 +255,26 @@ function pairingCard(trainer) {
       }, 'Copy the command'))));
 }
 
-// a battery tried in the one-year replay only (HOUSE-151): never planned, never commanded
+// who sees what (HOUSE-152): the people of Home Assistant, with the role Home Assistant gives them
+function showPeople(found) {
+  if (!found || found.error) { $('people').replaceChildren(el('p', { class: 'hint' }, 'Not available now.')); return; }
+  $('people').replaceChildren(
+    el('ul', { class: 'people' }, found.people.map((p) => el('li', {},
+      el('span', { class: 'avatar', 'aria-hidden': 'true' }, (p.name || '?').slice(0, 1).toUpperCase()),
+      el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'hint' }, p.is_admin
+        ? 'Administrator: the home today, the control page and the setup' : 'Family: the home today and the night button')),
+      el('span', { class: `state ${p.is_admin ? 'ok' : ''}` }, p.is_admin ? 'Administrator' : 'Family')))),
+    el('div', { class: 'actions' }, el('a', { class: 'pill', href: '/config/person', target: '_top' }, 'Manage people in Home Assistant ↗')));
+}
+
+// a battery tried in the one-year replay only (HOUSE-151): never planned, never commanded; a home with a battery of its
+// own already has it in the replay (HOUSE-152)
+let homeHasBattery = false;
 function showTried(studies) {
+  if (homeHasBattery) {
+    $('tried').replaceChildren(el('p', { class: 'hint' }, 'The home has a battery: the year played again already plans it.'));
+    return;
+  }
   if (!studies || !studies.pcs.length) { $('tried').replaceChildren(); return; }
   if ($('tried').contains(document.activeElement)) return;  // the page reads again while a value is typed
   const tried = studies.tried_battery, replay = studies.replay;
@@ -483,12 +501,14 @@ let currency = 'EUR';  // of the tariff, for the amounts of the page (HOUSE-145)
 async function load() {
   const control = await api('GET', 'api/control');
   currency = control.currency || 'EUR';
+  homeHasBattery = (control.devices || []).some((d) => d.kind === 'battery');
   showServices(control.services);
   showNow(control.services, control.forecasts);
   showDevices(control.modes);
   showForecasts(control.forecasts, control.trainer);
   showStudies(control.trainer, control.forecasts);
   showPc(control.trainer, control.forecasts);
+  showPeople(control.people);
   if (typeof startRules === 'function') startRules(control);  // the rules and the contract, edited here (HOUSE-149)
   showQuestions(control.questions);
   showQuality(control.quality);

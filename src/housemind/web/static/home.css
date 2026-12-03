@@ -90,14 +90,23 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 16px 32px; }
   display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center;
   padding: 12px 0 10px; background: var(--page);
 }
-.toggles { display: flex; gap: 6px; }
+.toggles { display: flex; gap: 10px; }
+/* the switches of the home stand out (HOUSE-152) */
 .toggle {
-  padding: 7px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface);
-  color: var(--ink-2); cursor: pointer; font-size: 14px;
+  display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 14px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--surface);
+  color: var(--ink); cursor: pointer; font-size: 15px; font-weight: 650;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 14px rgb(0 0 0 / 0.06);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
-.toggle::before { content: "○ "; }
-.toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-.toggle[aria-pressed="true"]::before { content: "● "; }
+.toggle:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.toggle::before { content: ""; width: 30px; height: 18px; border-radius: 99px; background: var(--line); flex: none;
+  box-shadow: inset 0 0 0 2px var(--line); background-image: radial-gradient(circle at 9px 50%, #fff 6px, transparent 6.5px); }
+#nightButton::after { content: "🌙"; }
+#climateButton::after { content: "❄️"; }
+.toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.toggle[aria-pressed="true"]::before { background-color: rgb(255 255 255 / 0.35); box-shadow: none;
+  background-image: radial-gradient(circle at 21px 50%, #fff 6px, transparent 6.5px); }
 .clock { flex: 1 1 320px; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .play { width: 36px; height: 36px; flex: none; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
 
@@ -212,7 +221,7 @@ th { color: var(--ink-2); font-weight: 600; }
 @keyframes drift { to { transform: translate(calc(var(--x) + 46px), var(--y)) scale(var(--scale)); } }
 #sunGroup, #moonGroup, #stars, #night, #clouds { transition: opacity 0.5s linear; }
 .flow { fill: none; stroke-width: 0; stroke-linecap: round; stroke-dasharray: 1 9; }
-.flow.on { stroke-width: 3; opacity: 0.55; }
+.flow.on { stroke-width: 3.5; opacity: 0.75; animation: run 0.9s linear infinite; }  /* the current runs (HOUSE-152) */
 .arrow { stroke: rgb(0 0 0 / 0.35); stroke-width: 1; stroke-linejoin: round; }
 @keyframes run { to { stroke-dashoffset: -13; } }
 .fan { transform-origin: 676px 346px; }
