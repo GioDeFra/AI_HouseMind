@@ -34,6 +34,7 @@ from housemind.trainer.study import TRIALS, run_study
 
 log = logging.getLogger("housemind.trainer")
 STATE = Path(os.environ.get("HOUSEMIND_TRAINER_STATE", Path.home() / ".housemind-trainer"))
+REPAIR = "This PC is paired with an earlier installation of HouseMind. Take a new file from the control page."
 
 
 class Server:
@@ -151,6 +152,17 @@ def replay_once(server, state, page=None):
     return report
 
 
+def refused(server):
+    """Whether the home server no longer knows the token of this PC (it answers 401)."""
+    try:
+        server.due()
+    except HTTPError as e:
+        return e.code == 401
+    except (URLError, OSError, ValueError):
+        return False
+    return False
+
+
 def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None, page=None):  # noqa: PLR0913
     """Every study the server says is due, one after the other, then the one-year replay if not made yet; return
     how many studies were sent.
@@ -231,10 +243,18 @@ def daemon(server, state, args, clock=datetime.now, sleep=time.sleep, nights=Non
             log.info("%d studies sent", sent)
             if page is not None:
                 page.answered(True)
-        except (URLError, OSError, ValueError) as e:
+        except HTTPError as e:
+            log.warning("the home server refused the request (%s): trying again next night", e)
+            if page is not None:
+                page.answered(False, f"HTTP {e.code}")
+                if e.code == 401:  # its token is no longer known there: HouseMind was installed again (HOUSE-155)
+                    page.stopped(REPAIR)
+        except (URLError, OSError) as e:
             log.warning("the home server did not answer (%s): trying again next night", e)
             if page is not None:
                 page.answered(False, str(getattr(e, "reason", e)))
+        except ValueError as e:  # the server answered: the study itself failed, on this PC (HOUSE-155)
+            log.warning("a study stopped (%s): trying again next night", e)
         done += 1
         if nights is not None and done >= nights:
             break
@@ -297,6 +317,11 @@ def main(argv=None):
         logging.getLogger().addHandler(station.LogLines(page))
         station.serve(args.station_port, page)
     problem = None
+    if args.code and server.token and refused(server):
+        # a new file after HouseMind was installed again: the old token is gone there, the new code pairs (HOUSE-155)
+        log.info("the token of this PC is no longer known to the home server: pairing again with the new code")
+        server.token = None
+        token_file.unlink(missing_ok=True)
     if args.code and not server.token:
         try:
             token_file.write_text(server.pair(args.code, args.name))

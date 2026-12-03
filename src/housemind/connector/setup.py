@@ -100,6 +100,14 @@ def hinted_box(candidate, room):
     return next((box for box, words in HINTS.items() if any(w in text for w in words)), None)
 
 
+OUTDOOR_WORDS = ("outdoor", "outside", "external", "esterno", "esterna", "exterior", "weather", "meteo")
+
+
+def outdoor(c):
+    text = f"{c.entity} {c.name}".lower()
+    return any(w in text for w in OUTDOOR_WORDS)
+
+
 def propose(prefs, found, room_of):
     """{box: [entities]}: the Energy panel first, then names and rooms; only sensors without problems."""
     usable = {c.entity: c for c in found if not c.problems}
@@ -134,7 +142,8 @@ def propose(prefs, found, room_of):
     for e in devices:  # devices of the Energy panel without a hint are loads HouseMind does not plan
         put("non_controllable", e)
     for kind in (Kind.TEMPERATURE, Kind.HUMIDITY):
-        same = [c for c in usable.values() if c.kind == kind]
+        # a sensor named outdoor is not the indoors of the home (HOUSE-155)
+        same = [c for c in usable.values() if c.kind == kind and not outdoor(c)]
         living = [c for c in same if any(w in (room_of.get(c.entity) or "").lower() for w in ("soggiorno", "living"))]
         for c in (living or same)[:1]:
             put("environment", c.entity)

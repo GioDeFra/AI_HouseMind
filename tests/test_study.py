@@ -152,6 +152,20 @@ def test_the_windows_and_folds_never_read_after_the_fold_start(db, tmp_path):
     assert study.data_hash(payload) == study.data_hash(json.loads(json.dumps(payload)))
 
 
+def test_a_history_that_ends_years_ago_waits_for_recent_data(tmp_path):
+    load_kw, _, _ = home(DAYS, seed=4)
+    later = NOW + timedelta(days=8 * 365)  # an old CSV and one day of live readings (HOUSE-155)
+    live = {later - timedelta(hours=h): 1.0 for h in range(1, 25)}
+    payload = {
+        "quantity": "consumption",
+        "timezone": "Europe/Rome",
+        "now": later.isoformat(),
+        "observations": [[t.isoformat(), v] for t, v in sorted({**load_kw, **live}.items())],
+        "weather": [],
+    }
+    assert study.run_study(payload, tmp_path, minutes=1, trials=1) is None
+
+
 @pytest.mark.requirement("RF-07")
 def test_the_study_runs_on_the_pc_and_its_model_enters_as_challenger(db, api, tmp_path, quick):
     server = paired(db, api)

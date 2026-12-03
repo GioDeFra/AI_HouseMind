@@ -33,4 +33,4 @@ $('llm-save').addEventListener('click', async () => {
 });
 
 $('llm-no-key').addEventListener('change', (e) => { $('llm-key').disabled = e.target.checked; if (e.target.checked) $('llm-key').value = ''; });
-loadLlm();
+HM.addStep({ id: 'assistant', title: 'Assistant (optional)', show: loadLlm }, 'home');  // first (HOUSE-155)

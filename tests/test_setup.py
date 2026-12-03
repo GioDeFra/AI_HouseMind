@@ -11,11 +11,12 @@ from conftest import EXAMPLE, ROOT
 from test_probe import NOW, FakeHomeAssistant, ms
 
 from housemind.common.api import Api, ApiError, Client
-from housemind.common.config import load_config
+from housemind.common.config import Kind, load_config
 from housemind.common.holidays import FIXED
 from housemind.common.service import Service
 from housemind.common.settings import Settings
-from housemind.connector.setup import SetupReads, home_assistant_view, users
+from housemind.connector.probe import Candidate
+from housemind.connector.setup import SetupReads, home_assistant_view, propose, users
 from housemind.web import setup
 from housemind.web.schema import MIGRATIONS
 from housemind.web.server import Web
@@ -421,3 +422,13 @@ def test_country_list_and_service_not_running():
     with pytest.raises(ApiError) as refused:
         Client("http://127.0.0.1:9", "k" * 32, timeout_s=2).get("/rules/costs")
     assert refused.value.status == 503 and "not running yet" in str(refused.value)
+
+
+def test_an_outdoor_sensor_is_not_proposed_as_the_indoors():
+    def sensor(entity, name):
+        return Candidate(entity, name, Kind.TEMPERATURE, "°C", "12", "measurement")
+
+    outdoor = sensor("sensor.pecan_outdoor_temperature", "Pecan outdoor temperature")
+    assert propose(None, [outdoor], {})["environment"] == []  # HOUSE-155
+    living = sensor("sensor.living_temperature", "Living temperature")
+    assert propose(None, [outdoor, living], {})["environment"] == ["sensor.living_temperature"]
