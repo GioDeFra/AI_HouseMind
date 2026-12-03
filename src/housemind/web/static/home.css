@@ -425,6 +425,9 @@ h2 + .hint, .card-head .hint { margin-top: 4px; }
 .top .tab { border: 0; background: none; padding: 6px 14px; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); text-decoration: none; }
 .top .tab:hover { color: var(--ink); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .top .tab.on { background: var(--accent); color: #fff; }
+/* the plan chip as tall as the tabs, its text in the middle (HOUSE-154) */
+.top .pills { align-items: center; }
+.top .pill { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border-radius: 11px; font-size: 13.5px; font-weight: 600; }
 .top .icon-button {
   display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 11px; cursor: pointer;
   border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
