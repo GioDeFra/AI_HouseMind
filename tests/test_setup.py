@@ -344,7 +344,7 @@ def test_the_server_sends_each_user_to_the_right_first_page(web, tmp_path):
     assert first_page(url, "/", "u2") == (302, "dashboard.html")  # the family
     assert first_page(url, "/", "u1") == (200, None)  # an administrator, before the home is saved: the setup
     setup.write_home(tmp_path / "home.yaml", setup.check(draft())["home"])
-    assert first_page(url, "/", "u1") == (302, "admin.html")
+    assert first_page(url, "/", "u1") == (302, "dashboard.html")  # the home today first, for everyone (HOUSE-153)
     assert first_page(url, "/?setup", "u1") == (200, None)  # opened from the control page
     assert first_page(url, "/?step=rules", "u1") == (200, None)
 

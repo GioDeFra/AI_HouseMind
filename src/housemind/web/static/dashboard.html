@@ -16,9 +16,12 @@
   <div class="brand"><span class="mark" aria-hidden="true"></span>HouseMind</div>
   <nav class="pills">
     <span class="pill" id="planStatus">Loading…</span>
-    <!-- the control page is for the administrators only: the link shows for them (HOUSE-149) -->
-    <a class="pill" href="admin.html" id="toControl" hidden>Control</a>
-    <button class="pill" id="refresh" type="button">Refresh</button>
+    <!-- the control page is for the administrators only: the tabs show for them (HOUSE-149, HOUSE-153) -->
+    <div class="tabs" id="tabs" hidden>
+      <a class="tab on" href="dashboard.html" aria-current="page">The home today</a>
+      <a class="tab" href="admin.html" id="toControl">Control</a>
+    </div>
+    <button class="icon-button" id="refresh" type="button" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></button>
   </nav>
 </header>
 

@@ -13,7 +13,11 @@
 <script>setTimeout(() => document.body.classList.remove('loading'), 2000);</script>
 <header class="top">
   <h1 class="brand"><span class="mark"></span>HouseMind <small>control</small></h1>
-  <nav class="pills"><a class="pill" href="dashboard.html">The home today</a><button id="refresh" type="button">Refresh</button><span id="user"></span></nav>
+  <nav class="pills">
+    <div class="tabs"><a class="tab" href="dashboard.html">The home today</a><a class="tab on" href="admin.html" aria-current="page">Control</a></div>
+    <button class="icon-button" id="refresh" type="button" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></button>
+    <span id="user" class="user"></span>
+  </nav>
 </header>
 <main>
   <p id="message" hidden></p>

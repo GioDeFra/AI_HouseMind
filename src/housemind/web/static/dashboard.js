@@ -534,7 +534,7 @@ function showSwitches(data) {
     pump.title = pump.disabled ? 'Needs an indoor temperature sensor: add it in the setup.'
       : 'Managed: HouseMind sets the thermostat. Off: the heat pump keeps its own thermostat and HouseMind only forecasts it.';
   }
-  $('toControl').hidden = !data.admin;
+  $('tabs').hidden = !data.admin;
   $('toggleNote').textContent = on ? `Good night: HouseMind keeps quiet until ${homeTime(night.until)}${home.timezone ? ` (time of the home)` : ''}.` : '';
 }
 
