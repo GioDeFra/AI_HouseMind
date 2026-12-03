@@ -113,6 +113,9 @@ class Web(Api):
         self.route("GET", "/api/llm", lambda r: self.client("assistant").get("/llm"))
         self.route("POST", "/api/trainer/pairing", lambda r: self.client("forecaster").post("/pairing", {}))
         self.route("POST", "/api/trainer/pc-file", self.pc_file)
+        self.route(
+            "POST", "/api/replay/battery", lambda r: self.client("forecaster").post("/replay/battery", r.body or {})
+        )  # a battery tried in the one-year replay only (HOUSE-151)
         self.route("GET", "/api/studies/{quantity}/{horizon}/drift", self.drift_report)
         self.route("PUT", "/api/llm", lambda r: self.client("assistant").put("/llm", r.body))
         self.route("PUT", "/api/modes/{device}", self.change_mode)

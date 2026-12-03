@@ -17,6 +17,9 @@ covering any deficit on its own. The same year with perfect forecasts is the upp
 button and the annotations of the family are left out: the result is the conservative estimate, and the page
 says that they, and the weekly retraining, can raise the saving with use. Heat pump and water heater stay as they
 ran: their saving is not counted here.
+
+A battery the administrator wants to try (control page) is played too, in the replay only: the same year with that
+battery planned by HouseMind, against the same battery on its own and against the home without it.
 """
 
 import logging
@@ -297,13 +300,27 @@ def run_replay(payload, clock=time.monotonic):
     if end - start < MIN_PLAYED:
         return None
     found = {}
+    tried = payload.get("tried_battery")
+    if tried and battery_of(config) is None:  # a battery to try, in the replay only (HOUSE-151)
+        raw = config.model_dump(mode="json", by_alias=True, exclude_none=True)
+        raw["devices"].append({"id": "tried_battery", "kind": "battery", "capacity_kwh": tried["capacity_kwh"],
+                               "max_charge_kw": tried["power_kw"], "max_discharge_kw": tried["power_kw"]})  # fmt: skip
+        with_battery = HouseConfig.model_validate(raw)
+        load_fc = WeeklyForecasts(payload["consumption"], "model")  # trained again from the start: no leakage
+        pv_fc = WeeklyForecasts(payload["pv"], "model") if payload.get("pv") else None
+        played = play(with_battery, rules, load, pv, devices, start, end, load_fc, pv_fc, "model")
+        found["tried_battery"] = {**tried, **figures(played)}
+        log.info("replay with the battery tried: %.2f against %.2f", played.with_eur, played.without_eur)
     for method in METHODS:
         load_fc = WeeklyForecasts(payload["consumption"], method)
         pv_fc = WeeklyForecasts(payload["pv"], method) if payload.get("pv") else None
         played = play(config, rules, load, pv, devices, start, end, load_fc, pv_fc, method)
         found["conservative" if method == "model" else "perfect"] = figures(played)
         log.info("replay with %s forecasts: %.2f against %.2f", method, played.with_eur, played.without_eur)
+    if "tried_battery" in found:  # against the home as it was, without any battery
+        found["tried_battery"]["without_battery_eur"] = found["conservative"]["without_eur"]
     return {
+        "tried": tried,
         "from": start.isoformat(),
         "to": end.isoformat(),
         "days": round((end - start) / timedelta(days=1)),

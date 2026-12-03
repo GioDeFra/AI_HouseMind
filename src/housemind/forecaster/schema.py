@@ -227,4 +227,13 @@ MIGRATIONS = [
         report TEXT NOT NULL
     );
     """,
+    # A battery to try in the replay only, from the control page: never planned, never commanded (HOUSE-151).
+    """
+    CREATE TABLE replay_battery (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        capacity_kwh REAL NOT NULL,
+        power_kw REAL NOT NULL,
+        changed_at TEXT NOT NULL
+    );
+    """,
 ]

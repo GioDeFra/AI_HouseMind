@@ -99,6 +99,32 @@ def data_payload(db, home, quantity, horizon, now, weather=None, extras=True):
     }
 
 
+TRIED_KWH = (1.0, 100.0)  # the battery tried in the replay: a home battery, from 1 to 100 kWh
+TRIED_KW = (0.5, 50.0)
+
+
+def tried_battery(db):
+    """{"capacity_kwh", "power_kw"} of the battery tried in the replay only (HOUSE-151), or None."""
+    row = db.execute("SELECT capacity_kwh, power_kw FROM replay_battery WHERE id = 1").fetchone()
+    return {"capacity_kwh": row[0], "power_kw": row[1]} if row else None
+
+
+def try_battery(db, capacity_kwh, power_kw, now):
+    """Keep the battery to try in the replay, or none with ``capacity_kwh`` None; ValueError when out of range."""
+    with db:
+        if capacity_kwh is None:
+            db.execute("DELETE FROM replay_battery")
+            return None
+        capacity_kwh, power_kw = float(capacity_kwh), float(power_kw)
+        if not (TRIED_KWH[0] <= capacity_kwh <= TRIED_KWH[1] and TRIED_KW[0] <= power_kw <= TRIED_KW[1]):
+            raise ValueError("a home battery: 1 to 100 kWh, 0.5 to 50 kW")
+        db.execute(
+            "INSERT OR REPLACE INTO replay_battery (id, capacity_kwh, power_kw, changed_at) VALUES (1, ?, ?, ?)",
+            (capacity_kwh, power_kw, utc_text(now)),
+        )
+    return tried_battery(db)
+
+
 def replay_payload(db, home, config, rules, now):
     """The data of the one-year replay (HOUSE-151): consumption and solar production with the weather forecasts,
     the own power of the devices the plan moves, the devices, the contract and the rules. No presence, no
@@ -113,6 +139,7 @@ def replay_payload(db, home, config, rules, now):
         "devices": {d.id: series(db, device_quantity(d.id), "24h") for d in devices},
         "config": config.model_dump(mode="json", by_alias=True, exclude_none=True) if config is not None else None,
         "rules": rules,
+        "tried_battery": tried_battery(db),  # played as well, only in the replay (HOUSE-151)
     }
 
 
@@ -151,6 +178,7 @@ def summary(db, now):
         "forecasts": found,
         "studies": studies,
         "replay": {"received_at": replay["received_at"], **json.loads(replay["report"])} if replay else None,
+        "tried_battery": tried_battery(db),  # the PC plays the year again when it changes
     }
 
 
@@ -256,7 +284,8 @@ def handler_for(  # noqa: PLR0913 - the parts of the forecaster the API reads
         def replayed(self, db, body):
             """The result of the one-year replay (HOUSE-151): only its figures, kept for the control page."""
             report = body.get("report")
-            if not isinstance(report, dict) or not isinstance(report.get("with_eur"), (int, float)):
+            figures = report.get("conservative") if isinstance(report, dict) else None
+            if not isinstance(figures, dict) or not isinstance(figures.get("with_eur"), (int, float)):
                 return self.reply(400, {"error": "bad request"})
             with db:
                 db.execute(

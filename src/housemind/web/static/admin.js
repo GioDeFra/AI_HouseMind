@@ -255,6 +255,34 @@ function pairingCard(trainer) {
       }, 'Copy the command'))));
 }
 
+// a battery tried in the one-year replay only (HOUSE-151): never planned, never commanded
+function showTried(studies) {
+  if (!studies || !studies.pcs.length) { $('tried').replaceChildren(); return; }
+  if ($('tried').contains(document.activeElement)) return;  // the page reads again while a value is typed
+  const tried = studies.tried_battery, replay = studies.replay;
+  const kwh = el('input', { type: 'number', min: '1', max: '100', step: '0.5', value: tried ? tried.capacity_kwh : 10, size: 5 });
+  const kw = el('input', { type: 'number', min: '0.5', max: '50', step: '0.5', value: tried ? tried.power_kw : 5, size: 5 });
+  const send = async (body, done) => {
+    try { await api('POST', 'api/replay/battery', body); message(done, 'ok'); await load(); } catch (e) { message(e.message, 'error'); }
+  };
+  const result = replay && replay.tried_battery;
+  const symbol = replay ? ({ EUR: '€', USD: '$', GBP: '£' }[replay.currency] || `${replay.currency} `) : '';
+  $('tried').replaceChildren(el('div', { class: 'card tried' },
+    el('h3', {}, 'Try a battery in the replay'),
+    el('p', { class: 'hint' }, 'The PC plays the last year again as if the home had this battery, planned by HouseMind. Only a calculation: '
+      + 'nothing is added to the home, nothing is commanded.'),
+    el('div', { class: 'actions' },
+      el('label', { class: 'inline' }, 'Capacity kWh', kwh), el('label', { class: 'inline' }, 'Power kW', kw),
+      el('button', { type: 'button', class: 'primary', onclick: () => send({ capacity_kwh: Number(kwh.value), power_kw: Number(kw.value) },
+        'The PC plays the year again with this battery: now with "Study now" on its page, else tonight.') }, tried ? 'Play again' : 'Try it'),
+      tried ? el('button', { type: 'button', onclick: () => send({ capacity_kwh: null }, 'No battery to try.') }, 'Remove') : null),
+    result && replay.tried && tried && replay.tried.capacity_kwh === tried.capacity_kwh && replay.tried.power_kw === tried.power_kw
+      ? el('p', {}, `With a ${result.capacity_kwh} kWh battery the bill of the year would be ${symbol}${Math.round(result.with_eur)}: `
+        + `${symbol}${Math.round(result.without_battery_eur - result.with_eur)} less than without any battery, `
+        + `${symbol}${Math.round(result.without_eur - result.with_eur)} less than the same battery left on its own.`)
+      : tried ? el('p', { class: 'hint' }, 'Waiting for the PC to play the year with it.') : null));
+}
+
 function showPcAddress(input) {
   const summary = input.closest('details').querySelector('code');
   if (summary) summary.textContent = pcServer;
@@ -351,6 +379,7 @@ function showPc(trainer, forecasts) {
     lines.push(`Study to run: ${studies.due.map((s) => `${s.quantity} (${s.reason})`).join(', ')}; the PC takes it when it starts and every night at 01:30.`);
   }
   $('pc-gain').replaceChildren(...lines.map((t) => el('span', {}, t, el('br'))));
+  showTried(studies);
   if (pairing) {
     const ticks = [['Code given', true], ['PC connected', newPc(studies)], ['First study received', newStudy(studies)]];
     $('studies').prepend(el('ol', { class: 'steps-list pairing-ticks' }, ticks.map(([t, done]) => el('li', { class: done ? 'done' : '' }, done ? '✓ ' : '… ', t))));

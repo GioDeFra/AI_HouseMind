@@ -19,7 +19,7 @@ from housemind.forecaster.model import champion
 from housemind.forecaster.monitor import BASELINE, active_source, model_source
 from housemind.forecaster.pairing import CODE_VALID, new_code
 from housemind.forecaster.studies import due, last_study, waiting_for_pc
-from housemind.forecaster.trainer_api import HORIZONS, report_path
+from housemind.forecaster.trainer_api import HORIZONS, report_path, tried_battery, try_battery
 
 DAYS = 7
 STUDYING_FOR = timedelta(hours=3)  # a study takes at most two hours on the PC
@@ -49,8 +49,20 @@ class StatusApi:
         api.route("GET", "/questions", self.questions)
         api.route("POST", "/questions/{kind}", self.answer)
         api.route("POST", "/pairing", self.pairing)
+        api.route("POST", "/replay/battery", self.replay_battery)
         api.route("GET", "/studies/{quantity}/{horizon}/drift", self.drift_report)
         return api
+
+    def replay_battery(self, request):
+        """A battery to try in the one-year replay only (HOUSE-151): the PC plays the year again with it."""
+        body = request.body or {}
+        db = self.db()
+        try:
+            return {"tried_battery": try_battery(db, body.get("capacity_kwh"), body.get("power_kw"), self.clock())}
+        except (TypeError, ValueError) as e:
+            raise ApiError(400, str(e)) from None
+        finally:
+            db.close()
 
     def pairing(self, request):
         """A six-digit code, valid ten minutes, for a PC of the home (D-54)."""
@@ -140,6 +152,7 @@ class StatusApi:
             "studying": studying,  # due and taken by a PC: it is at work (HOUSE-147)
             "skipped": skipped,  # due, but too little recent data for the PC to study (HOUSE-150)
             "replay": self.replay(db),  # the one-year replay of the first study (HOUSE-151)
+            "tried_battery": tried_battery(db),
             "waiting_for_pc": bool(waiting_for_pc(db, self.clock())),
             "pcs": pcs,
             "last": last,

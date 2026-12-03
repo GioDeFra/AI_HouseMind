@@ -116,9 +116,22 @@ def test_the_pc_reads_the_summary_and_sends_the_replay_to_the_server(db, tmp_pat
         assert data["consumption"]["observations"] and data["config"]["devices"]
         assert data["consumption"]["presence"] is None and data["consumption"]["extra"] == {}  # the conservative one
         assert set(data["devices"]) == {"washing_machine", "dishwasher"}  # only what the replay moves
-        report = {"with_eur": 10.0, "conservative": {"with_eur": 10.0}}
+        report = {"days": 300, "conservative": {"with_eur": 10.0}}
         server.send_replay(report)
-        assert server.summary()["replay"]["with_eur"] == 10.0
+        assert server.summary()["replay"]["conservative"]["with_eur"] == 10.0
+        # a battery tried in the replay only, from the control page: in the data of the replay, and in its bounds
+        from housemind.forecaster.status_api import StatusApi
+
+        status = StatusApi(SimpleNamespace(database=lambda name: str(tmp_path / "forecaster.sqlite")), ["consumption"])
+        asked = SimpleNamespace(body={"capacity_kwh": 10, "power_kw": 5})
+        assert status.replay_battery(asked)["tried_battery"] == {"capacity_kwh": 10.0, "power_kw": 5.0}
+        assert server.replay_data()["tried_battery"] == {"capacity_kwh": 10.0, "power_kw": 5.0}
+        assert server.summary()["tried_battery"]["capacity_kwh"] == 10.0
+        from housemind.common.api import ApiError
+
+        with pytest.raises(ApiError):
+            status.replay_battery(SimpleNamespace(body={"capacity_kwh": 1000, "power_kw": 5}))
+        assert status.replay_battery(SimpleNamespace(body={"capacity_kwh": None}))["tried_battery"] is None
         with pytest.raises(HTTPError):
             server.call("POST", "/replay", {"report": "not figures"})
     finally:
@@ -129,19 +142,27 @@ def test_the_replay_is_made_once_and_kept(tmp_path, monkeypatch):
     made = []
 
     class Fake:
+        battery = None
+
         def replay_data(self):
             return {}
+
+        def summary(self):
+            return {"tried_battery": self.battery}
 
         def send_replay(self, report):
             made.append(report)
 
     monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: None)
     assert replay_once(Fake(), tmp_path) is None and not made  # too little history: tried again another night
-    figures = {"conservative": {"saving_share": 0.2}, "days": 365}
+    figures = {"conservative": {"saving_share": 0.2}, "days": 365, "tried": None}
     monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: dict(figures))
-    assert replay_once(Fake(), tmp_path)["days"] == 365 and len(made) == 1
+    server = Fake()
+    assert replay_once(server, tmp_path)["days"] == 365 and len(made) == 1
     assert (tmp_path / "replay.json").exists()
-    assert replay_once(Fake(), tmp_path) is None and len(made) == 1  # once only
+    assert replay_once(server, tmp_path) is None and len(made) == 1  # once only
+    server.battery = {"capacity_kwh": 10.0, "power_kw": 5.0}  # a battery to try, asked on the control page
+    assert replay_once(server, tmp_path) is not None and len(made) == 2  # played again
 
 
 # --- the one-year replay ---------------------------------------------------------------------------------------------
@@ -224,8 +245,11 @@ def test_the_replay_of_a_synthetic_home_saves_and_perfect_forecasts_bound_it():
                 "extra": {}, "since_change": None, "excluded": [], "presence": None}  # fmt: skip
 
     payload = {"now": (START + timedelta(days=70)).isoformat(), "consumption": data("consumption", load_kw),
-               "pv": data("pv", pv_kw), "devices": {}, "config": config, "rules": None}  # fmt: skip
+               "pv": data("pv", pv_kw), "devices": {}, "config": config, "rules": None,
+               "tried_battery": {"capacity_kwh": 5.0, "power_kw": 2.5}}  # fmt: skip
     found = run_replay(payload)
+    battery = found["tried_battery"]  # a battery tried in the replay only: it lowers the bill of the home
+    assert battery["with_eur"] < battery["without_battery_eur"] == found["conservative"]["without_eur"]
     assert found["days"] >= 14 and found["currency"] == "EUR"
     assert found["conservative"]["with_eur"] <= found["conservative"]["without_eur"] + 1e-6
     assert found["perfect"]["with_eur"] <= found["conservative"]["with_eur"] + 1e-6

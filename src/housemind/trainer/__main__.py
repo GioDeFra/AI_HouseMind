@@ -130,8 +130,13 @@ def replay_once(server, state, page=None):
     """The one-year replay, once (HOUSE-151): kept in the state folder and sent to the server; None when the home
     has too little history yet, to try again on another night."""
     path = state / "replay.json"
-    if path.exists():
-        return None
+    if path.exists():  # made: again only for another battery to try, asked on the control page
+        try:
+            made = json.loads(path.read_text()).get("tried")
+        except (OSError, ValueError):
+            made = None
+        if made == server.summary().get("tried_battery"):
+            return None
     (page or Quiet()).now_doing("Playing the last year again with HouseMind")
     log.info("one-year replay: the last year of the home played again with HouseMind")
     report = run_replay(server.replay_data())
@@ -192,7 +197,10 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None, page=N
         shutil.rmtree(folder)  # the data and the trials leave the PC once the study is sent (D-59)
         sent += 1
     if deadline is None or time.monotonic() < deadline:
-        replay_once(server, state, page)
+        try:
+            replay_once(server, state, page)
+        except (HTTPError, KeyError, TypeError, ValueError) as e:  # never in the way of the studies
+            log.warning("one-year replay not made: %s", e)
     page.now_doing("Done for now")
     return sent
 

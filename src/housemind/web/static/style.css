@@ -302,6 +302,10 @@ footer button { min-width: 96px; }
 @media (max-width: 620px) { .rules .rule { grid-template-columns: 30px minmax(0, 1fr) 28px; } }
 
 /* pairing a PC of the home */
+/* a battery tried in the replay (HOUSE-151) */
+.tried { margin-top: 10px; }
+.tried h3 { margin-top: 0; }
+.tried input { width: 90px; }
 /* the pairing in three steps (HOUSE-151) */
 .pairing-head { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: flex-end; justify-content: space-between; }
 .pairing-head .hint { margin: 0; }

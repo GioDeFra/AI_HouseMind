@@ -86,6 +86,18 @@ function months(list) {
   return box;
 }
 
+// a battery tried in the replay only, asked on the control page (HOUSE-151)
+function tried(r) {
+  const b = r.tried_battery;
+  if (!b) return null;
+  return el('div', {},
+    el('h3', {}, `With a ${b.capacity_kwh} kWh battery (${b.power_kw} kW), tried in the replay only`),
+    el('div', { class: 'compare' },
+      el('div', { class: 'tile' }, el('b', {}, money(b.with_eur)), el('span', {}, 'bill with the battery and HouseMind')),
+      el('div', { class: 'tile' }, el('b', {}, share(1 - b.with_eur / b.without_battery_eur)), el('span', {}, 'saved against the home without a battery')),
+      el('div', { class: 'tile' }, el('b', {}, share(b.saving_share)), el('span', {}, 'saved against the same battery on its own'))));
+}
+
 function showReplay(replay, serverReplay) {
   const r = replay || serverReplay;
   const state = $('replayState');
@@ -113,6 +125,7 @@ function showReplay(replay, serverReplay) {
         el('div', { class: 'tile' }, el('b', {}, `${num(c.import_without_kwh)} → ${num(c.import_kwh)} kWh`), el('span', {}, 'energy taken from the grid')),
         el('div', { class: 'tile' }, el('b', {}, `${pct(c.solar_used_without_share)} → ${pct(c.solar_used_share)}`), el('span', {}, 'solar energy used at home')),
         el('div', { class: 'tile' }, el('b', {}, c.moved), el('span', {}, 'cycles and charges moved')))),
+    tried(r),
     months(c.months || []),
     el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--muted-bar)' }), 'Bill as it went'), el('span', {}, el('i', { style: 'background:var(--accent)' }), 'With HouseMind')),
     el('p', { class: 'note' }, 'A conservative estimate: each day the forecasts come from a model trained only on the days before, with the '
