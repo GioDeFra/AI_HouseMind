@@ -75,6 +75,47 @@ HM.el = function (tag, attributes, ...children) {
   return node;
 };
 
+// required fields (HOUSE-158): marked with a star, and the setup does not go on or save while one is empty
+HM.star = (on) => (on ? [HM.el('span', { class: 'req', title: 'Required' }, ' *')] : []);
+
+HM.markRequired = function (root) {
+  // the star goes right after the name of the field, on its line: the name is wrapped in a span if it is bare text
+  root.querySelectorAll('label').forEach((label) => {
+    const field = label.querySelector('input[required], select[required]');
+    if (!field || label.querySelector('.req')) return;
+    const before = [];
+    for (let node = label.firstChild; node && node !== field && !node.contains(field); node = node.nextSibling) before.push(node);
+    const name = before.length === 1 && before[0].nodeType === 1 ? before[0] : HM.el('span', {}, ...before);
+    if (!name.parentNode) field.before(name);
+    name.append(...HM.star(true));
+  });
+};
+
+function emptyOn(stepId) {
+  const box = $(`step-${stepId}`);
+  if (!box) return 0;
+  box.querySelectorAll('.missing').forEach((f) => f.classList.remove('missing'));
+  const empty = [...box.querySelectorAll('input[required], select[required]')]
+    .filter((f) => f.offsetParent !== null && String(f.value).trim() === '');
+  empty.forEach((f) => f.classList.add('missing'));
+  return empty.length;
+}
+
+function requiredMissing() {
+  const home = HM.state.home || {}, tariff = HM.state.tariff || {}, found = [];
+  if (['name', 'latitude', 'longitude', 'timezone'].some((k) => home[k] === null || home[k] === undefined || home[k] === '')
+    || tariff.sell_eur_kwh === null || tariff.sell_eur_kwh === undefined
+    || [tariff.buy_eur_kwh].flat().some((v) => v === null || v === undefined)
+    || (tariff.buy_eur_kwh && typeof tariff.buy_eur_kwh === 'object' && Object.values(tariff.buy_eur_kwh).some((v) => v === null))) {
+    found.push('Home and contract');
+  }
+  for (const d of HM.state.devices || []) {
+    const required = ((HM.kinds || {})[d.kind] || {}).required || [];
+    if (required.some((k) => d[k] === null || d[k] === undefined)) found.push(`Devices: ${d.id}`);
+  }
+  return found;
+}
+
 HM.addStep = function (step, before) {
   const at = before ? HM.steps.findIndex((s) => s.id === before) : -1;
   HM.steps.splice(at < 0 ? HM.steps.length : at, 0, step);
@@ -302,6 +343,8 @@ function changeAnswer() {
 }
 
 async function save() {
+  const missing = requiredMissing();
+  if (missing.length) { HM.message(`Fill in the fields marked * first: ${missing.join(', ')}.`, 'error'); return; }
   try {
     const result = await HM.api('POST', 'api/setup/save', { ...HM.draft(), change: changeAnswer() });
     const link = $('download');
@@ -366,6 +409,7 @@ function fromCurrent(current) {
 }
 
 async function start() {
+  HM.markRequired(document);
   try {
     const me = await HM.api('GET', 'api/me');
     $('user').textContent = me.user.name || '';
@@ -396,7 +440,9 @@ async function start() {
     for (const device of view.proposed || []) {
       if (!HM.state.devices.some((d) => d.kind === device.kind)) HM.state.devices.push(device);
     }
-    HM.current = Math.max(0, HM.steps.findIndex((s) => s.id === HM.only));
+    // the step left last time (HOUSE-158), or the one asked from the control page
+    const at = new URLSearchParams(location.search).get('at');
+    HM.current = Math.max(0, HM.steps.findIndex((s) => s.id === (HM.only || at)));
     showStep();
   } catch (e) {
     HM.message(e.message, 'error');
@@ -417,6 +463,10 @@ function showStep() {
     type: 'button', class: i === HM.current ? 'active' : '', onclick: () => go(i),
   }, `${i + 1}. ${s.title}`)));
   document.querySelectorAll('.step').forEach((n) => { n.hidden = n.id !== `step-${HM.steps[HM.current].id}`; });
+  if (!single && window.rememberPage) {  // the step is kept, so HouseMind opens on it next time (HOUSE-158)
+    history.replaceState(null, '', `${location.pathname}?setup&at=${HM.steps[HM.current].id}`);
+    window.rememberPage();
+  }
   $('back').disabled = HM.current === 0;
   $('next').hidden = HM.current === HM.steps.length - 1;
   Promise.resolve(HM.steps[HM.current].show()).catch((e) => HM.message(e.message, 'error'));
@@ -424,6 +474,10 @@ function showStep() {
 
 function go(index) {
   const leaving = HM.steps[HM.current];
+  if (index > HM.current && emptyOn(leaving.id)) {
+    HM.message('Fill in the fields marked * before going on.', 'error');
+    return;
+  }
   if (leaving.leave) leaving.leave();
   HM.message('');
   HM.current = Math.max(0, Math.min(index, HM.steps.length - 1));

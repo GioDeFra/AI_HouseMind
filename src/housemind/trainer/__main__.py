@@ -34,6 +34,7 @@ from housemind.trainer.study import TRIALS, run_study
 
 log = logging.getLogger("housemind.trainer")
 STATE = Path(os.environ.get("HOUSEMIND_TRAINER_STATE", Path.home() / ".housemind-trainer"))
+KEEP_DATA_S = 20 * 3600  # the data of a stopped study, kept until the next night at most
 REPAIR = "This PC is paired with an earlier installation of HouseMind. Take a new file from the control page."
 
 
@@ -100,7 +101,9 @@ class Server:
 def study_data(server, study, folder):
     """The data of a study: kept from an earlier night if the study was stopped, else downloaded and kept."""
     path = folder / "data.json"
-    if path.exists():
+    # data of an earlier night are kept for a study stopped by the morning, not for long: the home server may have
+    # had a CSV imported or its data deleted since (HOUSE-158)
+    if path.exists() and time.time() - path.stat().st_mtime < KEEP_DATA_S:
         log.info("study %s: continuing with the data downloaded on an earlier night", study["id"])
         return json.loads(path.read_text())
     payload = server.data(study["quantity"], study["horizon"])
@@ -108,6 +111,25 @@ def study_data(server, study, folder):
     path.write_text(json.dumps(payload))
     path.chmod(0o600)
     return payload
+
+
+def gaps(payload):
+    """Why the data of a study are too few, in plain words (HOUSE-158): the months with no readings at all, which
+    after a CSV import are the ones the home server has not taken in yet."""
+    seen = sorted(datetime.fromisoformat(t) for t, v in payload.get("observations") or [] if v is not None)
+    if not seen:
+        return "the home server has no readings yet"
+    now = datetime.fromisoformat(payload["now"])
+    month, missing = seen[0].replace(day=1, hour=0, minute=0, second=0, microsecond=0), []
+    have = {(t.year, t.month) for t in seen}
+    while month <= now:
+        if (month.year, month.month) not in have:
+            missing.append(month.strftime("%b %Y"))
+        month = (month + timedelta(days=32)).replace(day=1)
+    if not missing:
+        return "the last weeks have too few readings"
+    span = missing[0] if len(missing) == 1 else f"{missing[0]} to {missing[-1]}"
+    return f"no readings from {span}: after a CSV import the home server takes it in two weeks every five minutes"
 
 
 def forget(state, keep):
@@ -122,6 +144,9 @@ def forget(state, keep):
 
 class Quiet:
     """The page of the PC, when there is none."""
+
+    def waiting(self, why):
+        pass
 
     def now_doing(self, what, **details):
         pass
@@ -183,9 +208,14 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None, page=N
         page.now_doing(f"Studying {quantity} {horizon}", reason=study["reason"], study=study["id"])
         folder = state / "studies" / str(study["id"])
         budget = minutes if deadline is None else max(1.0, min(minutes, (deadline - time.monotonic()) / 60))
-        result = run_study(study_data(server, study, folder), folder, budget, trials, seed)
+        data = study_data(server, study, folder)
+        result = run_study(data, folder, budget, trials, seed)
         if result is None:
-            log.info("study %s: not enough recent data yet on the home server", study["id"])
+            why = gaps(data)
+            log.info(
+                "study %s: not enough recent data yet on the home server%s", study["id"], f" ({why})" if why else ""
+            )
+            page.waiting(why)
             shutil.rmtree(folder, ignore_errors=True)
             server.skip_study(study["id"])
             continue

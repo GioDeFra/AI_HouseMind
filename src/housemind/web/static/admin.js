@@ -445,6 +445,14 @@ function showAnnotations(annotations) {
       el('button', { type: 'button', onclick: () => act(api('DELETE', `api/annotations/${a.id}`), 'Annotation removed') }, 'Remove')])));
 }
 
+// HOUSE-158: while an imported history is being taken in, the forecasts wait for it: the page says so and how long
+function showTakingIn(box, part) {
+  const t = part && !part.error ? part.taking_in : null;
+  box.hidden = !t;
+  if (t) box.textContent = `⏳ HouseMind is taking in the imported history: ${t.days_left} days still to go, about `
+    + `${t.minutes_left} minutes. The forecasts, the plan and the studies of the PC use it once it is all in.`;
+}
+
 function showImports(imports) {
   if (failed(imports)) { $('imports').replaceChildren(el('li', {}, imports.error)); return; }
   $('imports').replaceChildren(...imports.imports.map((i) => el('li', {},
@@ -526,6 +534,7 @@ async function load() {
   $('use-weather').checked = control.use_weather !== false;  // HOUSE-157
   showAnnotations(control.annotations);
   showImports(control.imports);
+  showTakingIn($('taking-in'), control.taking_in);
   showLlm(control.llm);
 }
 

@@ -26,13 +26,65 @@ def clean(text):
     return "".join(ch for ch in text if ch.isprintable())[:MAX_NAME]
 
 
+# what each kind is and what each field means, in the words of a datasheet: a bare "ev_charger" with the name of a
+# car, or "max_kw" of a heat pump, left the model unsure, and it answered null (HOUSE-158)
+WHAT = {
+    "battery": "a home battery storage system",
+    "heat_pump": "a heat pump or air conditioner that heats and cools the home",
+    "water_heater": "an electric water heater, with a resistance or a heat pump",
+    "shiftable_cycle": "a household appliance that runs a programme, such as a washing machine, dishwasher or dryer",
+    "dehumidifier": "a dehumidifier",
+    "ev_charger": "an electric car charged at home (the brand and model are those of the car, or of its wall charger)",
+}
+MEANS = {
+    ("battery", "capacity_kwh"): "usable energy capacity",
+    ("battery", "max_charge_kw"): "maximum continuous charging power",
+    ("battery", "max_discharge_kw"): "maximum continuous discharging power",
+    ("heat_pump", "max_kw"): "maximum electrical input power, not the heating or cooling output",
+    ("heat_pump", "min_kw"): "lowest electrical input power while running; 0 if it only switches on and off",
+    ("water_heater", "max_kw"): "electrical power of the resistance or of the compressor",
+    ("water_heater", "tank_litres"): "volume of the tank",
+    ("water_heater", "cop"): "coefficient of performance; 1 for a plain electric resistance",
+    ("shiftable_cycle", "max_kw"): "average electrical power over a standard programme, not the peak",
+    ("shiftable_cycle", "cycle_hours"): "length of the standard (eco) programme",
+    ("dehumidifier", "max_kw"): "rated electrical input power",
+    ("ev_charger", "max_kw"): "highest AC charging power the car takes at home (its on-board charger)",
+    ("ev_charger", "min_kw"): "lowest AC charging power, usually 6 A on one phase (about 1.4 kW)",
+    ("ev_charger", "capacity_kwh"): "usable capacity of the battery",
+}
+
+
+# any other device, or a field not described above, is told from its label and its unit: a new kind of device
+# needs no new words here to get a clear question
+UNITS = {
+    "kW": "electrical power it draws from (or gives to) the home, not a heating or cooling output",
+    "kWh": "usable energy",
+    "h": "duration in hours",
+    "L": "volume in litres",
+    "COP": "coefficient of performance",
+}
+
+
+def meaning(kind, name, unit):
+    found = MEANS.get((kind, name))
+    if found:
+        return found
+    words = name.removesuffix(f"_{unit.lower()}").replace("_", " ")
+    return f"{words}, {UNITS[unit]}" if unit in UNITS else words
+
+
 def prompt(kind, brand, model):
-    fields = ", ".join(f'"{name}" ({unit})' for name, (unit, *_rest) in KINDS[kind]["fields"].items())
+    what = WHAT.get(kind) or f"a household device of the kind {KINDS[kind]['label'].lower()}"
+    fields = "\n".join(
+        f'- "{name}" ({unit}): {meaning(kind, name, unit)}' for name, (unit, *_rest) in KINDS[kind]["fields"].items()
+    )
     return (
-        f"Device kind: {kind}. Brand: {brand}. Model: {model}.\n"
-        f"Give the manufacturer's technical data for these fields: {fields}. "
-        "Answer only with a JSON object with those keys and numbers; use null for a value you do not know. "
-        "Do not guess."
+        f"Device: {what}. Brand: {brand}. Model: {model}.\n"
+        "The brand and model may name the device itself or the product it belongs to: answer for this device.\n"
+        f"Give these values of this model, from its datasheet:\n{fields}\n"
+        "Answer only with a JSON object with those keys and numbers. If the model has several versions, give the "
+        "values of the most common one. Use null only for a value this model does not have, or that you cannot give "
+        "within about 20 %."
     )
 
 

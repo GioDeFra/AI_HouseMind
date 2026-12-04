@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>HouseMind · the home today</title>
+<script src="lastpage.js"></script>
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="map.css">
 <link rel="preload" href="api/dashboard" as="fetch" crossorigin="anonymous">
@@ -30,6 +31,8 @@
   <p class="note" id="no-pc" hidden>💡 The forecasts could be better: a PC of the home with Docker can study them on the
     data of this home now and then. The administrator pairs it on the <a href="admin.html">control page</a>.
     <button type="button" id="no-pc-close" class="close" aria-label="Close">×</button></p>
+
+  <p class="note" id="taking-in" role="status" hidden></p>
 
   <!-- the switches of the home, as in the prototype (HOUSE-148, HOUSE-149) -->
   <section class="controls" aria-label="Switches of the home">

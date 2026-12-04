@@ -367,11 +367,20 @@ def drift_report(rows, spec, inputs, now, path):
     recent = rows["issue"] >= inputs.position(floor(now, HOUR) - RECENT)
     if recent.sum() < 50 or (~recent).sum() < 50:
         return None
-    names = [n for n in spec.features if n in rows and np.isfinite(rows[n]).any()]
+    # a feature empty in either period cannot be compared (a sensor added lately, the sun of a winter month)
+    names = [
+        n for n in spec.features if n in rows and all(np.isfinite(rows[n][part]).any() for part in (recent, ~recent))
+    ]
+    if not names:
+        return None
     definition = DataDefinition(numerical_columns=names)
     current = Dataset.from_pandas(frame(subset(rows, recent), names), data_definition=definition)
     past = Dataset.from_pandas(frame(subset(rows, ~recent), names), data_definition=definition)
-    Report([DataDriftPreset()]).run(current, past).save_html(str(path))
+    try:
+        Report([DataDriftPreset()]).run(current, past).save_html(str(path))
+    except (ValueError, TypeError, ZeroDivisionError) as e:  # the report is an extra: it never stops a study
+        log.warning("drift report not made: %s", e)
+        return None
     return path
 
 

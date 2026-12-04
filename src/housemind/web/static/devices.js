@@ -69,9 +69,12 @@ function deviceCard(device) {
       HM.el('label', {}, 'Model', input('model')),
       HM.el('label', {}, 'Control entity', input('control', { list: 'controls', placeholder: 'optional' })),
       ...Object.entries(spec.fields).map(([key, unit]) => HM.el('label', {},
-        `${NUMBER_LABELS[key] || key} (${unit})`, input(key, { type: 'number', step: 'any', min: '0' }))),
-      device.kind === 'shiftable_cycle' ? HM.el('label', {}, 'Start when it pays: finish time from',  // HOUSE-105
-        input('request', { placeholder: 'input_datetime.washing_machine_finish' })) : null,
+        `${NUMBER_LABELS[key] || key} (${unit})`,
+        input(key, { type: 'number', step: 'any', min: '0', required: (spec.required || []).includes(key) ? 'required' : null }))),
+      // HOUSE-105: the family sets in Home Assistant by when it must be done, HouseMind picks the cheapest start
+      device.kind === 'shiftable_cycle' ? HM.el('label', { title: 'An input_datetime of Home Assistant: the family sets by when the cycle must be over, and HouseMind starts it at the cheapest time that ends by then.' },
+        'Done by (optional): a time set in Home Assistant',
+        input('request', { placeholder: 'input_datetime.washing_machine_done_by' })) : null,
       device.kind === 'heat_pump' ? HM.el('label', {}, 'The heat pump',  // D-67: forecast unless chosen
         HM.el('select', { onchange: (e) => { device.mode = e.target.value; } },
           HEAT_PUMP_MODES.map(([value, label]) => HM.el('option', {
@@ -91,6 +94,7 @@ function deviceCard(device) {
           showDevices();
         },
       }, 'Remove')));
+  HM.markRequired(card);  // HOUSE-158
   return card;
 }
 
@@ -181,12 +185,23 @@ function showMapping() {
 async function readFile(event) {
   const file = event.target.files[0];
   if (!file) return;
+  // HOUSE-158: a large file takes some seconds to reach the home server and be read: say so at once
+  const box = $('csv-result');
+  box.replaceChildren(HM.el('span', { class: 'spinner', 'aria-hidden': 'true' }),
+    ` Reading ${file.name} (${(file.size / 2 ** 20).toFixed(1)} MB): the columns appear here in a moment…`);
+  box.className = 'result working';
+  box.hidden = false;
+  $('csv-mapping').replaceChildren();
+  event.target.disabled = true;
   try {
     upload = await HM.api('POST', 'api/history/upload', undefined, await file.text());
     upload.name = file.name;
+    box.hidden = true;
     showMapping();
   } catch (e) {
-    HM.message(e.message, 'error');
+    showResult(box, e.message, 'error');
+  } finally {
+    event.target.disabled = false;
   }
 }
 
@@ -201,7 +216,12 @@ async function importFile(event) {
     const noWeather = result.without_weather_hours
       ? ` ${result.without_weather_hours} of these hours are before ${result.archive_since}: Open-Meteo has no weather forecasts for them, so the models learn them from the calendar only and forecast worse. The weather of the later hours is fetched in the next minutes; the control page shows how much was found.`
       : ' Their weather forecasts are fetched in the next minutes; the control page shows how much was found.';
-    showResult($('csv-result'), `✓ Imported ${result.accepted} readings from ${result.from || '-'} to ${result.to || '-'}; ${result.rejected} rejected by the checks. ${result.interval.text}${noWeather}`, result.without_weather_hours ? 'warning' : 'ok');
+    // HOUSE-158: the readings are in, the forecasts take them in two weeks at a time: how long, said plainly
+    const days = result.from && result.to ? (new Date(result.to) - new Date(result.from)) / 86400000 : 0;
+    const takingIn = days > 14
+      ? ` The forecasts take this history in two weeks at a time: about ${Math.ceil(days / 14) * 5} minutes, shown on the control page. Until then "No plan yet" and "Waiting for more data" are normal.`
+      : '';
+    showResult($('csv-result'), `✓ Imported ${result.accepted} readings from ${result.from || '-'} to ${result.to || '-'}; ${result.rejected} rejected by the checks. ${result.interval.text}${noWeather}${takingIn}`, result.without_weather_hours ? 'warning' : 'ok');
     $('csv-mapping').replaceChildren();
     $('csv-file').value = '';
     showImports();

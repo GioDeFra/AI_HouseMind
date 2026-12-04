@@ -22,6 +22,7 @@ from housemind.connector.annotations import KINDS as ANNOTATIONS
 from housemind.connector.annotations import add_annotation, annotations_between, remove_annotation
 from housemind.connector.csv_match import propose_mapping
 from housemind.connector.live import live
+from housemind.connector.job import taking_in
 from housemind.connector.presence import away_view, night_button, press_away, press_night
 from housemind.connector.privacy import delete_everything, export_data
 from housemind.connector.quality import quality, training_days
@@ -69,6 +70,7 @@ class ConnectorApi:
         api.route("POST", "/csv/upload", self.csv_upload)
         api.route("POST", "/csv/import", self.csv_import)
         api.route("GET", "/imports", self.imports)
+        api.route("GET", "/taking-in", self.taking_in)
         api.route("DELETE", "/imports/{id}", self.remove)
         api.route("GET", "/presence/sources", self.presence_sources)
         api.route("GET", "/night", self.night)
@@ -375,7 +377,17 @@ class ConnectorApi:
                 "SELECT i.*, MIN(r.ts) AS first, MAX(r.ts) AS last FROM imports i"
                 " LEFT JOIN readings r ON r.import_id = i.id GROUP BY i.id ORDER BY i.id"
             ).fetchall()
-            return {"imports": [{**dict(r), "problems": json.loads(r["problems"])} for r in rows]}
+            return {
+                "imports": [{**dict(r), "problems": json.loads(r["problems"])} for r in rows],
+                "taking_in": taking_in(db),  # HOUSE-158
+            }
+        finally:
+            db.close()
+
+    def taking_in(self, request):
+        db = self.db()
+        try:
+            return {"taking_in": taking_in(db)}
         finally:
             db.close()
 

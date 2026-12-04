@@ -209,8 +209,10 @@ def test_a_csv_history_is_loaded_and_can_be_taken_away(connector_api):
     assert any(event.quantity == "consumption" for _, event in service.sent)
 
     assert client.delete(f"/imports/{result['import']}") == {"removed": 5}
-    assert client.get("/imports") == {"imports": []}
+    assert client.get("/imports")["imports"] == []
     assert db.execute("SELECT COUNT(*) FROM rebuilds").fetchone()[0] == 1  # the period is rebuilt without it
+    # and the pages say it is on its way, and how long (HOUSE-158)
+    assert client.get("/taking-in") == {"taking_in": {"days_left": 1, "minutes_left": 5}}
 
 
 def test_before_the_setup_there_is_nothing_to_import(tmp_path):
@@ -259,3 +261,26 @@ def test_a_long_rebuild_goes_on_two_weeks_at_a_time(tmp_path):
         connector.rebuilds(service, NOW, budget_s=0)
         runs += 1
     assert runs == 5  # 59 days in parts of 14
+
+
+def test_the_question_to_the_llm_says_what_the_device_is_and_what_each_value_means():
+    # HOUSE-158: a bare "ev_charger" with the name of a car left the model unsure, and it answered null
+    from housemind.assistant.limits import MEANS, WHAT, prompt
+    from housemind.common.devices import KINDS
+
+    for kind in ("battery", "heat_pump", "water_heater", "shiftable_cycle", "dehumidifier", "ev_charger"):
+        assert kind in WHAT and all((kind, field) in MEANS for field in KINDS[kind]["fields"])
+    car = prompt("ev_charger", "Volkswagen", "ID.3")
+    assert "electric car" in car and "on-board charger" in car and "usable capacity" in car
+    assert "Do not guess" not in car and '"capacity_kwh" (kWh)' in car
+
+
+def test_a_new_kind_of_device_gets_a_clear_question_without_new_words(monkeypatch):
+    # HOUSE-158: a kind added later is told from its label and the units of its fields
+    from housemind.assistant import limits
+
+    heater = {"label": "Pool heater", "fields": {"max_kw": ("kW", 0.5, 20, False), "run_h": ("h", 0.5, 12, False)}}
+    monkeypatch.setitem(limits.KINDS, "pool_heater", heater)
+    text = limits.prompt("pool_heater", "Acme", "P1")
+    assert "pool heater" in text and '"max_kw" (kW): max, electrical power' in text
+    assert '"run_h" (h): run, duration in hours' in text

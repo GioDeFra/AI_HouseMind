@@ -52,6 +52,7 @@ class Station:
         self.contact = {"ok": None, "at": None, "error": None}
         self.problem = None  # what stops the trainer, in plain words (a code expired, no address)
         self.next_night = None
+        self.why_waiting = None  # why the last study found too few data, in plain words (HOUSE-158)
         self.summary, self.summary_at = None, 0.0
 
     # --- what the trainer tells ---------------------------------------------------------------------------------
@@ -62,6 +63,10 @@ class Station:
     def answered(self, ok, error=None):
         with self.lock:
             self.contact = {"ok": ok, "at": now_text(), "error": error}
+
+    def waiting(self, why):
+        with self.lock:
+            self.why_waiting = why
 
     def stopped(self, problem):
         with self.lock:
@@ -155,6 +160,7 @@ class Station:
                 "contact": dict(self.contact),
                 "doing": dict(self.doing),
                 "next_night": self.next_night,
+                "why_waiting": self.why_waiting,
                 "summary": summary,
                 "reports": self.reports(),
                 "replay": self.replay(),

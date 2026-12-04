@@ -441,3 +441,5 @@ h2 + .hint, .card-head .hint { margin-top: 4px; }
   content: ""; width: 26px; height: 26px; border-radius: 50%; flex: none;
   background: color-mix(in srgb, var(--accent) 22%, var(--surface)) radial-gradient(circle at 50% 38%, var(--accent) 4.5px, transparent 5px);
 }
+#taking-in { padding: 12px 14px; border-radius: 12px; font-size: 14px; color: var(--ink);
+  background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); }

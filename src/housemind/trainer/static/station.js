@@ -166,14 +166,16 @@ function studyState(s) {
   return [STATUS[s.status] || s.status, s.status === 'done' ? 'ok' : ''];
 }
 
+let whyWaiting = null;  // the reason of the last study that found too few data (HOUSE-158)
+
 function showStudies(summary) {
   if (!summary) { $('studies').replaceChildren(el('p', { class: 'empty' }, 'Waiting for the home server.')); return; }
   if (!summary.studies.length) { $('studies').replaceChildren(el('p', { class: 'empty' }, 'No study asked yet.')); return; }
   // why a study waits, in plain words (HOUSE-157)
   const waiting = summary.studies.some((s) => s.status === 'due' && s.skipped_at)
-    ? el('p', { class: 'note' }, 'Waiting for more data: a study needs the last weeks of the home with their weather. '
-      + 'After a CSV import the weather of its days is fetched a month every five minutes, and a history that ends long '
-      + 'ago waits for new readings. The studies are tried again every night, or now with "Study now".')
+    ? el('p', { class: 'note waiting-note' }, el('b', {}, 'Why "Waiting for more data": '),
+      whyWaiting ? `${whyWaiting}. ` : 'a study needs the last weeks of the home. ',
+      'The studies are tried again every night, or now with "Study now".')
     : null;
   $('studies').replaceChildren(...[waiting].filter(Boolean), el('div', { class: 'table-wrap' }, el('table', {},
     el('tr', {}, ['Study', 'Why', 'State', 'Asked'].map((h) => el('th', {}, h))),
@@ -231,6 +233,7 @@ async function load() {
   try {
     const response = await fetch('api/state');
     const s = await response.json();
+    whyWaiting = s.why_waiting ? s.why_waiting[0].toUpperCase() + s.why_waiting.slice(1) : null;
     showNow(s);
     showReplay(s.replay, s.summary && s.summary.replay);
     showForecasts(s.summary);
