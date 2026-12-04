@@ -202,13 +202,10 @@ def present(kind, horizon, sources):
     names = [f.name for f in catalogue(kind, horizon) if f.needs <= set(sources) | {"calendar"}]
     if kind == "heat_pump":
         rooms = [f"now_{s.split(':', 1)[1]}" for s in sources if s.startswith("indoor:")]
-        after = (
-            names.index("humidity_now") + 1
-            if "humidity_now" in names
-            else names.index("sun_now") + 1
-            if ("sun_now" in names)
-            else names.index("trend_1h") + 1
-        )
+        # after the indoor humidity, else the sun, else the indoor trend; a home with none of them (no indoor
+        # sensor and the weather left out) puts them at the end (HOUSE-160)
+        anchor = next((n for n in ("humidity_now", "sun_now", "trend_1h") if n in names), None)
+        after = names.index(anchor) + 1 if anchor else len(names)
         names[after:after] = rooms
     return names + extra_names(sources)
 

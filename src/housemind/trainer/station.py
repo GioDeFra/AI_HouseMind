@@ -12,6 +12,7 @@ server never says yes: no other site can press it.
 
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -38,6 +39,18 @@ PRESS_HEADER = "X-HouseMind-Station"
 
 def now_text():
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def processors():
+    """The processors the container may use (its CPU quota), not all those of the PC: XGBoost with 20 threads on a
+    quota of 2 only waits for its turn (HOUSE-160)."""
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max":
+            return max(1, math.ceil(int(quota) / int(period)))
+    except (OSError, ValueError):
+        pass
+    return os.cpu_count() or 2
 
 
 class Station:
@@ -132,7 +145,7 @@ class Station:
 
     def resources(self):
         """CPU, memory and disk the trainer takes, as the container sees them."""
-        found = {"cpus": os.cpu_count()}
+        found = {"cpus": os.cpu_count(), "cpu_limit": processors()}  # HOUSE-160
         try:
             found["load"] = round(os.getloadavg()[0], 2)
         except (AttributeError, OSError):

@@ -269,3 +269,23 @@ def test_the_replay_of_a_synthetic_home_saves_and_perfect_forecasts_bound_it():
     assert found["days"] >= 14 and found["currency"] == "EUR"
     assert found["conservative"]["with_eur"] <= found["conservative"]["without_eur"] + 1e-6
     assert found["perfect"]["with_eur"] <= found["conservative"]["with_eur"] + 1e-6
+
+
+def test_the_pc_takes_half_the_processors_of_docker():
+    # HOUSE-160: 2 processors of a PC with 20 made the studies as slow as on the home server
+    from housemind.trainer.station import processors
+    from housemind.web.pc_file import LINUX, WINDOWS, pc_file
+
+    text = pc_file("http://100.113.252.35:8765", "123456", "Europe/Rome", "img:1", False)
+    assert "cpus: ${HOUSEMIND_CPUS:-2}" in text
+    assert "docker info --format '{{.NCPU}}'" in LINUX and "/ 2" in LINUX and "export HOUSEMIND_CPUS" in LINUX
+    assert 'docker info --format "{{.NCPU}}"' in WINDOWS and "HOUSEMIND_CPUS=%CORES%/2" in WINDOWS
+    assert processors() >= 1
+
+
+def test_a_heat_pump_without_indoor_sensor_nor_weather_has_its_inputs():
+    # HOUSE-160: no indoor sensor and the weather left out (the Pecan home): the study of the PC was refused
+    from housemind.forecaster.features import present
+
+    names = present("heat_pump", "24h", {"target", "calendar"})
+    assert names and "sun_now" not in names and "humidity_now" not in names
