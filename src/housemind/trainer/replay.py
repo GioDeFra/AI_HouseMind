@@ -46,6 +46,7 @@ LEADS = 24
 YEAR = timedelta(days=365)
 MIN_TRAIN = timedelta(days=28)  # the first weeks only train the first model
 MIN_PLAYED = timedelta(days=14)
+MIN_COVERAGE = 0.8  # share of the hours played that must have readings (HOUSE-158)
 RETRAIN = timedelta(days=7)
 RUNNING_KW = 0.05
 METHODS = ("model", "perfect")
@@ -299,6 +300,17 @@ def run_replay(payload, clock=time.monotonic):
     start = max(floor(min(load), HOUR) + MIN_TRAIN, end - YEAR)
     if end - start < MIN_PLAYED:
         return None
+    # a history with holes (an import not all in, months of a sensor off) would play a few weeks as if a year:
+    # the replay waits for one with at least 80 % of its hours (HOUSE-158)
+    hours = (end - start) / HOUR
+    coverage = sum(1 for t in load if start <= t < end) / hours if hours else 0.0
+    if coverage < MIN_COVERAGE:
+        log.info(
+            "replay: %.0f %% of the hours have readings, at least %.0f %% are needed",
+            100 * coverage,
+            100 * MIN_COVERAGE,
+        )
+        return None
     found = {}
     tried = payload.get("tried_battery")
     if tried and battery_of(config) is None:  # a battery to try, in the replay only (HOUSE-151)
@@ -327,7 +339,8 @@ def run_replay(payload, clock=time.monotonic):
         "currency": config.home.currency,
         "devices_moved": sorted(devices),
         "battery": battery_of(config) is not None,
-        "weather": payload["consumption"].get("use_weather", True),  # without weather: a lower bound (HOUSE-157)
+        "weather": payload["consumption"].get("use_weather", True),
+        "coverage": round(coverage, 3),  # HOUSE-158  # without weather: a lower bound (HOUSE-157)
         "minutes": round((clock() - started) / 60, 1),
         **found,
     }

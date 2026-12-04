@@ -257,6 +257,22 @@ def test_raw_data_are_kept_only_ninety_days(connector_db):
     assert [r["resolution"] for r in kept] == ["1h", "15min"]  # hourly kept forever
 
 
+def test_readings_still_to_be_rebuilt_survive_the_retention(connector_db):
+    # HOUSE-158: a year of CSV is rebuilt two weeks at a time; removed before, months of history were lost
+    config = load_config(EXAMPLE)
+    old = NOW - timedelta(days=200)
+    ingest(connector_db, [Reading("sensor.home_power", old, 1, "W")], config, "ha_state")
+    with connector_db:
+        connector_db.execute(
+            "INSERT INTO rebuilds (start, end, reason, requested_at) VALUES (?, ?, 'import 1', ?)",
+            (old.isoformat(), NOW.isoformat(), NOW.isoformat()),
+        )
+    assert apply_retention(connector_db, NOW) == 0
+    with connector_db:
+        connector_db.execute("DELETE FROM rebuilds")
+    assert apply_retention(connector_db, NOW) == 1  # once rebuilt, the raw readings go as usual
+
+
 def test_huge_or_strange_files_are_refused(connector_db, tmp_path):
     config = load_config(EXAMPLE)
     big = tmp_path / "big.csv"

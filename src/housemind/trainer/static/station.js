@@ -47,7 +47,7 @@ const gain = (model, base) => (model && base ? Math.round(100 * (1 - model / bas
 const gainText = (g) => (g === null ? '–' : el('span', { class: g >= 0 ? 'good' : 'worse' }, g >= 0 ? `${g} % better` : `${-g} % worse`));
 
 // --- now ------------------------------------------------------------------------------------------------------------
-const IDLE = ['Waiting for the night', 'Done for now', 'Not paired'];
+const IDLE = ['Waiting for the night', 'Done for now', 'Not paired', 'Waiting for the home server to take in the history'];
 let pressedAt = 0;
 
 function showNow(s) {
@@ -73,6 +73,34 @@ function showNow(s) {
     el('div', { class: 'tile' }, el('b', {}, cap(ago(contact.at))), el('span', {}, 'last answer of the home server')),
     el('div', { class: 'tile' }, el('b', {}, studied), el('span', {}, studied === 1 ? 'study made here' : 'studies made here')),
     el('div', { class: 'tile' }, el('b', {}, s.next_night ? when(s.next_night) : '–'), el('span', {}, 'next night of work')));
+}
+
+// --- the imported history on its way (HOUSE-158) -----------------------------------------------------------------
+let wasTakingIn = false;
+function showHistory(summary) {
+  const t = summary && summary.taking_in;
+  const box = $('history');
+  if (t) {
+    wasTakingIn = true;
+    box.hidden = false;
+    box.replaceChildren(
+      el('div', { class: 'card-head' },
+        el('div', {}, el('h2', {}, 'The home server is taking in the imported history'),
+          el('p', { class: 'hint' }, `Two weeks of history every five minutes: ${t.days_left} days still to go, about ${t.minutes_left} minutes.`)),
+        el('span', { class: 'state busy' }, `${t.percent} %`)),
+      el('div', { class: 'bar big-bar' }, el('i', { style: `width:${Math.max(3, t.percent)}%` })),
+      el('p', { class: 'note' }, 'Wait for the bar to fill before pressing "Study now": the studies and the replay of the year need the whole history. '
+        + 'This PC waits for it by itself too.'));
+    return;
+  }
+  const waiting = summary && summary.studies && summary.studies.some((s) => s.status === 'due');
+  box.hidden = !(wasTakingIn && waiting);
+  if (!box.hidden) {
+    box.replaceChildren(
+      el('div', { class: 'card-head' }, el('h2', {}, 'The history is all in'), el('span', { class: 'state ok' }, '100 %')),
+      el('div', { class: 'bar big-bar' }, el('i', { style: 'width:100%' })),
+      el('p', { class: 'note' }, 'Now press "Study now": the studies run, then the replay of the year.'));
+  }
 }
 
 // --- the one-year replay ----------------------------------------------------------------------------------------------
@@ -235,6 +263,7 @@ async function load() {
     const s = await response.json();
     whyWaiting = s.why_waiting ? s.why_waiting[0].toUpperCase() + s.why_waiting.slice(1) : null;
     showNow(s);
+    showHistory(s.summary);
     showReplay(s.replay, s.summary && s.summary.replay);
     showForecasts(s.summary);
     showStudies(s.summary);

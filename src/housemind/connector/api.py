@@ -277,8 +277,8 @@ class ConnectorApi:
     def request_rebuild(self, db, start, end, reason):
         with db:
             db.execute(
-                "INSERT INTO rebuilds (start, end, reason, requested_at) VALUES (?, ?, ?, ?)",
-                (start, end, reason, utc_text(self.clock())),
+                "INSERT INTO rebuilds (start, end, reason, requested_at, first) VALUES (?, ?, ?, ?, ?)",
+                (start, end, reason, utc_text(self.clock()), start),
             )
 
     # past readings from CSV (D-31) ----------------------------------------------------------------------------

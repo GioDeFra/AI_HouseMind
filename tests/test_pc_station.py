@@ -155,7 +155,7 @@ def test_the_replay_is_made_once_and_kept(tmp_path, monkeypatch):
 
     monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: None)
     assert replay_once(Fake(), tmp_path) is None and not made  # too little history: tried again another night
-    figures = {"conservative": {"saving_share": 0.2}, "days": 365, "tried": None}
+    figures = {"conservative": {"saving_share": 0.2}, "days": 365, "tried": None, "coverage": 1.0}
     monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: dict(figures))
     server = Fake()
     assert replay_once(server, tmp_path)["days"] == 365 and len(made) == 1
@@ -163,6 +163,9 @@ def test_the_replay_is_made_once_and_kept(tmp_path, monkeypatch):
     assert replay_once(server, tmp_path) is None and len(made) == 1  # once only
     server.battery = {"capacity_kwh": 10.0, "power_kw": 5.0}  # a battery to try, asked on the control page
     assert replay_once(server, tmp_path) is not None and len(made) == 2  # played again
+    # a replay made on a history with holes, before HOUSE-158, is played again
+    (tmp_path / "replay.json").write_text(json.dumps({**figures, "tried": server.battery, "coverage": 0.3}))
+    assert replay_once(server, tmp_path) is not None and len(made) == 3
 
 
 # --- the one-year replay ---------------------------------------------------------------------------------------------
@@ -228,6 +231,15 @@ def test_too_little_history_gives_no_replay():
     short = [[(T0 + k * HOUR).isoformat(), 0.5] for k in range(24 * 20)]
     payload = {"now": (T0 + 20 * 24 * HOUR).isoformat(), "consumption": {"observations": short}, "pv": None,
                "devices": {}, "config": config}  # fmt: skip
+    assert run_replay(payload) is None
+
+
+def test_a_history_with_holes_gives_no_replay():
+    # HOUSE-158: an import not all in left months empty, and the replay played a few weeks as if a year
+    config = replay_home().model_dump(mode="json", by_alias=True, exclude_none=True)
+    hours = [T0 + k * HOUR for k in range(24 * 200) if not 24 * 40 <= k < 24 * 170]  # four months missing
+    payload = {"now": (T0 + 200 * 24 * HOUR).isoformat(), "pv": None, "devices": {}, "config": config,
+               "consumption": {"observations": [[t.isoformat(), 0.5] for t in hours]}}  # fmt: skip
     assert run_replay(payload) is None
 
 
