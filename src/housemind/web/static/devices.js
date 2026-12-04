@@ -267,19 +267,19 @@ async function historyReady() {
     file.disabled = true;
     finish.hidden = true;
     wait.hidden = false;
-    const notYet = /not set up yet/.test(e.message);
-    let saved = false;
-    if (notYet) { try { saved = (await HM.api('GET', 'api/me')).set_up; } catch (x) { saved = false; } }
-    if (notYet && saved) {
+    // "save first" only when the home is really not saved; while HouseMind starts again the pages may not answer
+    // for a moment: then it waits, whatever the answer (HOUSE-159)
+    let saved = null;
+    try { saved = (await HM.api('GET', 'api/me')).set_up; } catch (x) { saved = null; }
+    const notYet = saved === false;
+    if (!notYet) {
       wait.replaceChildren(HM.el('span', { class: 'spinner', 'aria-hidden': 'true' }),
         ' HouseMind is starting with the saved home: the file can be chosen in a few seconds…');
       readyPoll = setTimeout(() => { if (!$('step-history').hidden) showImports(); }, 3000);
-    } else if (notYet) {
+    } else {
       const summary = HM.steps.findIndex((s) => s.id === 'summary');
       wait.replaceChildren('Save the home file first, then come back here. ',
         HM.el('button', { type: 'button', class: 'primary', onclick: () => go(summary) }, 'Go to the summary'));
-    } else {
-      wait.replaceChildren(e.message);
     }
     return null;
   }

@@ -342,21 +342,63 @@ function changeAnswer() {
   };
 }
 
+// after a save the services start again with the new home: the save is done only once they all answer with it,
+// so the next steps (the CSV above all) find HouseMind ready (HOUSE-159)
+const STARTING = ['connector', 'forecaster', 'planner'];
+const SERVICE_WORDS = { connector: 'data', forecaster: 'forecasts', planner: 'plan' };
+
+async function servicesReady(since, say) {
+  const until = Date.now() + 120000;
+  for (let first = true; Date.now() < until; first = false) {
+    if (!first) await new Promise((resolve) => { setTimeout(resolve, 2000); });
+    try {
+      const control = await HM.api('GET', 'api/control');
+      // services never heard of (the first setup, before they ever ran): nothing to wait for here, the CSV step
+      // waits for them itself
+      if (STARTING.every((name) => (control.services[name] || {}).status === 'unknown')) return null;
+      const waited = (Date.now() - since) / 1000;
+      const late = STARTING.filter((name) => {
+        const s = control.services[name] || {};
+        return s.status !== 'ok' || s.seconds_ago === null || s.seconds_ago > waited;
+      });
+      if (!late.length) { await HM.api('GET', 'api/history'); return true; }
+      say(`HouseMind starts again with the new home: waiting for ${late.map((n) => SERVICE_WORDS[n]).join(', ')}…`);
+    } catch (e) {
+      say('HouseMind starts again with the new home…');  // the pages answer again in a moment
+    }
+  }
+  return false;
+}
+
 async function save() {
   const missing = requiredMissing();
   if (missing.length) { HM.message(`Fill in the fields marked * first: ${missing.join(', ')}.`, 'error'); return; }
+  const button = $('save');
+  button.disabled = true;
+  button.classList.add('working');
+  button.textContent = 'Saving…';
+  const since = Date.now();
   try {
     const result = await HM.api('POST', 'api/setup/save', { ...HM.draft(), change: changeAnswer() });
     const link = $('download');
     link.href = URL.createObjectURL(new Blob([result.yaml], { type: 'text/yaml' }));
     link.hidden = false;
-    HM.message(result.saved
-      ? 'Home file saved: the services restart with the new configuration.'
-      : 'The home file cannot be written here: download it and put it in place.', result.saved ? 'ok' : 'warning');
-    if (result.saved && !HM.only) showNext();  // the next steps, now that the home file exists (HOUSE-149)
+    if (!result.saved) {
+      HM.message('The home file cannot be written here: download it and put it in place.', 'warning');
+      return;
+    }
     if (HM.afterSave) await HM.afterSave(result);
+    const ready = await servicesReady(since, (text) => { button.textContent = text; });
+    HM.message(ready === null ? 'Home file saved: the services start with it in a moment.'
+      : ready ? 'Home file saved: HouseMind runs with the new home.'
+        : 'Home file saved: HouseMind is still starting with it, give it another minute.', ready === false ? 'warning' : 'ok');
+    if (!HM.only) showNext();  // the next steps, now that HouseMind runs with the home (HOUSE-149)
   } catch (e) {
     HM.message(e.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.classList.remove('working');
+    button.textContent = 'Save the home file';
   }
 }
 

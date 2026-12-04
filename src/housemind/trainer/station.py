@@ -118,6 +118,7 @@ class Station:
                     "baseline_pinball": (cv.get("baseline") or {}).get("pinball"),
                     "coverage": (report.get("coverage") or {}).get("calibrated"),
                     "drift": drift if (folder / drift).exists() else None,
+                    "drift_verdict": report.get("drift"),  # whether the data changed, in plain words (HOUSE-159)
                 }
             )
         return found

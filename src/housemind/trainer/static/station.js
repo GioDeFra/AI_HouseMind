@@ -43,8 +43,20 @@ function ago(iso) {
   return `${Math.round(minutes / 1440)} days ago`;
 }
 
-const gain = (model, base) => (model && base ? Math.round(100 * (1 - model / base)) : null);
-const gainText = (g) => (g === null ? '–' : el('span', { class: g >= 0 ? 'good' : 'worse' }, g >= 0 ? `${g} % better` : `${-g} % worse`));
+const gain = (model, base) => (model && base ? 100 * (1 - model / base) : null);
+// below 1 % the decimal stays: 0.4 % better, not 0 % (HOUSE-159)
+const pctText = (v) => (Math.abs(v) < 1 ? Math.abs(v).toFixed(1) : String(Math.round(Math.abs(v))));
+const gainText = (g) => (g === null ? '–' : el('span', { class: g >= 0 ? 'good' : 'worse' }, `${pctText(g)} % ${g >= 0 ? 'better' : 'worse'}`));
+
+// whether the data of the home changed, from the drift report, in plain words (HOUSE-159)
+function driftCell(r) {
+  if (!r.drift) return '–';
+  const v = r.drift_verdict;
+  const words = !v ? null : v.changed
+    ? el('span', { class: 'worse' }, `Data changed: ${Math.round(100 * v.share)} % of the inputs, against ${v.against}`)
+    : el('span', { class: 'good' }, `No meaningful change against ${v.against}`);
+  return [words, words ? ' · ' : null, el('a', { href: `reports/${r.drift}`, target: '_blank', rel: 'noopener' }, 'Evidently')].filter(Boolean);
+}
 
 // --- now ------------------------------------------------------------------------------------------------------------
 const IDLE = ['Waiting for the night', 'Done for now', 'Not paired', 'Waiting for the home server to take in the history'];
@@ -227,7 +239,7 @@ function showReports(reports) {
       el('td', {}, gainText(gain(r.pinball, r.baseline_pinball))),
       el('td', {}, r.coverage === null || r.coverage === undefined ? '–' : `${Math.round(100 * r.coverage)} %`),
       el('td', {}, cap(r.window) || '–'),
-      el('td', {}, r.drift ? el('a', { href: `reports/${r.drift}`, target: '_blank', rel: 'noopener' }, 'Evidently') : '–'))))));
+      el('td', {}, ...[driftCell(r)].flat()))))));
 }
 
 function showLinks(s) {
