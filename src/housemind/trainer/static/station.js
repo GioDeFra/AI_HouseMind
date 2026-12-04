@@ -142,7 +142,7 @@ function showReplay(replay, serverReplay) {
     state.textContent = 'Not made yet';
     state.className = 'state waiting';
     $('replay').replaceChildren(el('p', { class: 'empty' },
-      'Made once, after the first studies, when the home has at least six weeks of history. It takes a few minutes on this PC.'));
+      'Made once, after the first studies, when the home has at least six weeks of history and most of its hours. It takes a few minutes on this PC.'));
     return;
   }
   currency = r.currency || 'EUR';

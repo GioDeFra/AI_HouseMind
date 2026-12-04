@@ -97,6 +97,25 @@ def test_the_broker_allows_what_the_code_does():
             assert allowed(rules[service]["read"], topic), f"{service} cannot read {topic}"
 
 
+def test_the_broker_allows_every_topic_the_code_names():
+    # HOUSE-158: the lists above are kept by hand, and a new topic was missed (the import progress never reached
+    # the PC, the rules never reached the replay): here every publish and subscription is read from the code
+    import re
+
+    calls = re.compile(r"(?:publish|\.on)\(\s*([A-Z_]+)\s*,")
+    for service in ("connector", "forecaster", "planner", "assistant", "web"):
+        for path in (ROOT / "src" / "housemind" / service).glob("*.py"):
+            text = path.read_text()
+            for name in calls.findall(text):
+                topic = getattr(events, name, None)
+                if not isinstance(topic, str):
+                    continue
+                if re.search(rf"\.on\(\s*{name}\s*,", text):
+                    assert allowed(acl()[service]["read"], topic), f"{service} cannot read {topic} ({path.name})"
+                if re.search(rf"publish\(\s*{name}\s*,", text):
+                    assert allowed(acl()[service]["write"], topic), f"{service} cannot publish {topic} ({path.name})"
+
+
 def test_only_the_planner_asks_for_commands_and_only_the_connector_speaks_for_home_assistant():
     rules = acl()
     writers = {

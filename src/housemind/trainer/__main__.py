@@ -164,6 +164,8 @@ def replay_once(server, state, page=None):
         whole = made.get("coverage", 0) >= MIN_COVERAGE  # one made before HOUSE-158 is checked again
         if whole and made.get("tried") == server.summary().get("tried_battery"):
             return None
+        if not whole:  # not shown any more: the page says it is made again once the history is complete
+            path.unlink(missing_ok=True)
     (page or Quiet()).now_doing("Playing the last year again with HouseMind")
     log.info("one-year replay: the last year of the home played again with HouseMind")
     report = run_replay(server.replay_data())
