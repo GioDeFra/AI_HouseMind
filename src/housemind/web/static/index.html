@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>HouseMind</title>
+<script src="lastpage.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="map.css">
 <link rel="preload" href="api/me" as="fetch" crossorigin="anonymous">
@@ -56,9 +57,9 @@
       stays in kW and kWh.</p>
     <div class="grid">
       <label>Name <input id="home-name" required></label>
-      <label>Latitude <input id="home-latitude" type="number" step="0.01" min="-90" max="90"></label>
-      <label>Longitude <input id="home-longitude" type="number" step="0.01" min="-180" max="180"></label>
-      <label>Time zone <input id="home-timezone"></label>
+      <label>Latitude <input id="home-latitude" type="number" step="0.01" min="-90" max="90" required></label>
+      <label>Longitude <input id="home-longitude" type="number" step="0.01" min="-180" max="180" required></label>
+      <label>Time zone <input id="home-timezone" required></label>
       <label>Country
         <select id="home-holidays">
           <option value="">None</option>
@@ -106,11 +107,11 @@
           <option value="single">Single price</option>
         </select>
       </label>
-      <label class="bands"><span>F1 <span class="cur">€</span>/kWh</span> <input id="tariff-F1" type="number" step="0.001" min="0"></label>
-      <label class="bands"><span>F2 <span class="cur">€</span>/kWh</span> <input id="tariff-F2" type="number" step="0.001" min="0"></label>
-      <label class="bands"><span>F3 <span class="cur">€</span>/kWh</span> <input id="tariff-F3" type="number" step="0.001" min="0"></label>
-      <label class="single"><span>Price <span class="cur">€</span>/kWh</span> <input id="tariff-single" type="number" step="0.001" min="0"></label>
-      <label><span>Sale of exported energy <span class="cur">€</span>/kWh</span> <input id="tariff-sell" type="number" step="0.001" min="0"></label>
+      <label class="bands"><span>F1 <span class="cur">€</span>/kWh</span> <input id="tariff-F1" type="number" step="0.001" min="0" required></label>
+      <label class="bands"><span>F2 <span class="cur">€</span>/kWh</span> <input id="tariff-F2" type="number" step="0.001" min="0" required></label>
+      <label class="bands"><span>F3 <span class="cur">€</span>/kWh</span> <input id="tariff-F3" type="number" step="0.001" min="0" required></label>
+      <label class="single"><span>Price <span class="cur">€</span>/kWh</span> <input id="tariff-single" type="number" step="0.001" min="0" required></label>
+      <label><span>Sale of exported energy <span class="cur">€</span>/kWh</span> <input id="tariff-sell" type="number" step="0.001" min="0" required></label>
       <label>Contracted power kW <input id="tariff-contracted" type="number" step="0.5" min="0"></label>
     </div>
     <p class="hint">Final prices, with charges and taxes: the starting values are an example to replace with your bill.</p>

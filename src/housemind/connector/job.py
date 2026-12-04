@@ -18,6 +18,7 @@ reported in the service health.
 """
 
 import logging
+import math
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -77,6 +78,7 @@ log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 CHUNK = timedelta(days=7)  # keeps each message small, even when a year of history is sent the first time
 REBUILD_PART = timedelta(days=14)  # a rebuilt period is saved two weeks at a time (HOUSE-147)
+REBUILD_EVERY_MIN = 5  # one part a run of the connector, at least
 REBUILD_BUDGET_S = 15  # and takes at most this long a run, so the pages do not wait for a year of readings
 # What the forecaster keeps a copy of: the quantities it forecasts and the indoor data the heat pump reads (D-60);
 # besides these, the own power of every device with a sensor, for the device models (D-69)
@@ -303,3 +305,17 @@ class Connector:
         if hours:
             event = WeatherUpdated(source=service.name, issued_at=now, hours=hours, archive=True)
             service.bus.publish(WEATHER_UPDATED, event)
+
+
+def taking_in(db):
+    """How much of an imported or deleted history is still to be rebuilt and sent to the forecasts, so the pages can
+    say it instead of a silent "not enough data" (HOUSE-158): None when nothing is waiting."""
+    rows = db.execute("SELECT start, end FROM rebuilds").fetchall()
+    days = sum(
+        max(0.0, (datetime.fromisoformat(r["end"]) - datetime.fromisoformat(r["start"])) / timedelta(days=1))
+        for r in rows
+    )
+    if not rows or days <= 0:
+        return None
+    parts = math.ceil(days / (REBUILD_PART / timedelta(days=1)))
+    return {"days_left": math.ceil(days), "minutes_left": parts * REBUILD_EVERY_MIN}

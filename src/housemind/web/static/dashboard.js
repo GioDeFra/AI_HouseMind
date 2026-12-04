@@ -555,6 +555,11 @@ function showSwitches(data) {
 
 function show(data) {
   home.timezone = data.timezone || null;
+  // HOUSE-158: no plan yet because an imported history is still on its way, said plainly
+  const t = data.taking_in && !data.taking_in.error ? data.taking_in.taking_in : null;
+  $('taking-in').hidden = !t;
+  if (t) $('taking-in').textContent = `⏳ HouseMind is taking in the imported history: about ${t.minutes_left} minutes `
+    + 'still. The forecasts and the plan come once it is all in.';
   showSwitches(data);
   Object.assign(home, { currency: (data.plan || {}).currency || 'EUR', units: (data.plan || {}).units || 'metric' });
   const plan = data.plan || {};

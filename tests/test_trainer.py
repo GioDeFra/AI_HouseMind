@@ -408,3 +408,36 @@ def test_the_pc_tells_the_server_when_a_study_has_too_little_data(tmp_path, monk
     server = FakeServer([{"id": 7, "quantity": "consumption", "horizon": "24h", "reason": "first study"}], {})
     assert run_due(server, tmp_path, 1) == 0
     assert server.skipped == [7] and server.sent == []
+
+
+def test_data_kept_for_more_than_a_night_are_downloaded_again(tmp_path):
+    # HOUSE-158: a CSV imported (or the data deleted) on the home server since then makes them stale
+    import os
+
+    from housemind.trainer.__main__ import KEEP_DATA_S, study_data
+
+    folder = tmp_path / "studies" / "3"
+    folder.mkdir(parents=True)
+    (folder / "data.json").write_text('{"n": 1}')
+    server = FakeServer([], {"n": 2})
+    assert study_data(server, {"id": 3, "quantity": "pv", "horizon": "24h"}, folder) == {"n": 1}
+    old = (folder / "data.json").stat().st_mtime - KEEP_DATA_S - 60
+    os.utime(folder / "data.json", (old, old))
+    assert study_data(server, {"id": 3, "quantity": "pv", "horizon": "24h"}, folder) == {"n": 2}
+
+
+def test_a_waiting_study_says_which_months_have_no_readings():
+    # HOUSE-158: after a CSV import the home server takes the history in two weeks at a time
+    from housemind.trainer.__main__ import gaps
+
+    payload = {
+        "now": "2026-12-04T09:00:00+00:00",
+        "observations": [
+            ["2025-12-01T06:00:00+00:00", 1.0],
+            ["2026-01-10T06:00:00+00:00", 1.0],
+            ["2026-12-03T06:00:00+00:00", None],
+            ["2026-12-04T06:00:00+00:00", 1.0],
+        ],
+    }
+    assert gaps(payload).startswith("no readings from Feb 2026 to Nov 2026")
+    assert gaps({"now": payload["now"], "observations": []}) == "the home server has no readings yet"

@@ -48,6 +48,7 @@ STATIC = {
     "map.js": "text/javascript; charset=utf-8",
     "map.css": "text/css; charset=utf-8",
     "control-rules.js": "text/javascript; charset=utf-8",
+    "lastpage.js": "text/javascript; charset=utf-8",  # HOUSE-158
 }
 # the rules the user can add, by device kind, with their starting values (D-80)
 ADDABLE_VIEW = {kind: {"device_kind": device_kind, "params": params} for kind, (device_kind, params) in ADDABLE.items()}
@@ -174,12 +175,12 @@ class Web(Api):
     def index(self, request):
         """The first page: the setup until the home is saved, then the home today for everyone (HOUSE-153), sent by
         the server so no other page shows for an instant (HOUSE-149). The setup opens from the control page only,
-        whole (?setup) or one step (?step=...)."""
+        whole (?setup) or one step (?step=...). "entry" lets the page open the one each person left (HOUSE-158)."""
         asked = request.query or {}
         if not request.user["is_admin"]:
-            return Raw(b"", "text/plain", headers={"Location": "dashboard.html"}, status=302)
+            return Raw(b"", "text/plain", headers={"Location": "dashboard.html?entry=1"}, status=302)
         if "setup" not in asked and "step" not in asked and setup.current(self.settings.house_config) is not None:
-            return Raw(b"", "text/plain", headers={"Location": "dashboard.html"}, status=302)
+            return Raw(b"", "text/plain", headers={"Location": "dashboard.html?entry=1"}, status=302)
         return static("index.html")
 
     def me(self, request):
@@ -193,7 +194,11 @@ class Web(Api):
         except ApiError as e:
             ha = {"error": str(e)}
         kinds = {
-            kind: {"label": spec["label"], "fields": {name: f[0] for name, f in spec["fields"].items()}}
+            kind: {
+                "label": spec["label"],
+                "fields": {name: f[0] for name, f in spec["fields"].items()},
+                "required": [name for name, f in spec["fields"].items() if f[3]],  # marked * (HOUSE-158)
+            }
             for kind, spec in KINDS.items()
         }
         return {
@@ -427,6 +432,7 @@ class Web(Api):
             "weather": self.part("connector", "/weather"),
             "annotations": self.part("connector", "/annotations"),
             "imports": self.part("connector", "/imports"),
+            "taking_in": self.part("connector", "/taking-in"),  # HOUSE-158
             "llm": self.part("assistant", "/spend"),
             "trainer": self.trainer_view(),
             "currency": (current := setup.current(self.settings.house_config) or {})
@@ -499,6 +505,7 @@ class Web(Api):
             "no_pc": self.no_pc_for_long(),
             "night": self.part("connector", "/night"),  # the night button, shown and pressed on the dashboard
             "away": self.part("connector", "/away"),  # the home empty switch (HOUSE-156)
+            "taking_in": self.part("connector", "/taking-in"),  # an imported history still on its way (HOUSE-158)
             # the switches of the home, as in the prototype: who may press which, and the home's time zone (HOUSE-149)
             "admin": bool(request.user and request.user.get("is_admin")),
             "climate": self.climate_view(),

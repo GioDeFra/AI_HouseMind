@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>HouseMind · control</title>
+<script src="lastpage.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="preload" href="api/control" as="fetch" crossorigin="anonymous">
 </head>
@@ -23,6 +24,9 @@
   <p id="message" hidden></p>
 
   <!-- what the home server is doing now, in plain words (HOUSE-149) -->
+  <!-- an imported history still on its way to the forecasts, said plainly (HOUSE-158) -->
+  <p class="note progress-note" id="taking-in" role="status" hidden></p>
+
   <section class="card now-card">
     <h2>Now on the home server</h2>
     <ul id="now" class="now-list"></ul>
