@@ -73,8 +73,8 @@ function deviceCard(device) {
         input(key, { type: 'number', step: 'any', min: '0', required: (spec.required || []).includes(key) ? 'required' : null }))),
       // HOUSE-105: the family sets in Home Assistant by when it must be done, HouseMind picks the cheapest start
       device.kind === 'shiftable_cycle' ? HM.el('label', { title: 'An input_datetime of Home Assistant: the family sets by when the cycle must be over, and HouseMind starts it at the cheapest time that ends by then.' },
-        'Done by (optional): a time set in Home Assistant',
-        input('request', { placeholder: 'input_datetime.washing_machine_done_by' })) : null,
+        'Done by (optional)',
+        input('request', { placeholder: 'input_datetime.…' })) : null,
       device.kind === 'heat_pump' ? HM.el('label', {}, 'The heat pump',  // D-67: forecast unless chosen
         HM.el('select', { onchange: (e) => { device.mode = e.target.value; } },
           HEAT_PUMP_MODES.map(([value, label]) => HM.el('option', {

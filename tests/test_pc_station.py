@@ -166,6 +166,10 @@ def test_the_replay_is_made_once_and_kept(tmp_path, monkeypatch):
     # a replay made on a history with holes, before HOUSE-158, is played again
     (tmp_path / "replay.json").write_text(json.dumps({**figures, "tried": server.battery, "coverage": 0.3}))
     assert replay_once(server, tmp_path) is not None and len(made) == 3
+    # and while the history is not whole yet, the partial one leaves the page
+    (tmp_path / "replay.json").write_text(json.dumps({**figures, "coverage": 0.3}))
+    monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: None)
+    assert replay_once(server, tmp_path) is None and not (tmp_path / "replay.json").exists()
 
 
 # --- the one-year replay ---------------------------------------------------------------------------------------------

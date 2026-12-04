@@ -287,4 +287,5 @@ HM.afterSave = async function (result) {
 
 HM.addStep({ id: 'rules', title: 'Rules', show: showRules }, 'summary');
 $('presence-preview-button').addEventListener('click', preview);
-$('save-rules').addEventListener('click', () => HM.saveRules().catch((e) => HM.message(e.message, 'error')));
+// a button of their own only on the control page; in the setup they are saved with the home file (HOUSE-158)
+if ($('save-rules')) $('save-rules').addEventListener('click', () => HM.saveRules().catch((e) => HM.message(e.message, 'error')));
