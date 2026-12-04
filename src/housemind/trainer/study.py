@@ -29,6 +29,7 @@ import numpy as np
 
 import housemind
 from housemind.common.times import floor
+from housemind.forecaster import features as feature_lists
 from housemind.forecaster.data import KIND, Home, build_inputs, weather_arrays
 from housemind.forecaster.features import (
     DRIFT_FEATURES,
@@ -62,7 +63,21 @@ WINDOWS = {"180 days": 180, "365 days": 365, "all": None}
 MAX_TREES, EARLY_STOPPING = 3000, 50
 TRIALS = 30
 ISSUE_EVERY = {"24h": 2 * HOUR, "2h": HOUR}  # a forecast every two hours keeps a year of rows small enough
-RECENT = timedelta(days=28)  # the "current" data of the drift report
+# the drift report (HOUSE-159): the last two weeks against the same two weeks a year before, or the two weeks before
+# when there is no year yet; the calendar is left out (it changes by itself), and the data have changed only when
+# at least DRIFT_SHARE of the other features did
+RECENT = timedelta(days=14)
+YEAR_AGO = timedelta(days=364)  # 52 weeks: the same weekdays
+DRIFT_SHARE = 0.3
+MIN_DRIFT_ROWS = 50
+# the features that only read the clock and the holidays: never compared, they change by themselves
+CALENDAR = {
+    f.name
+    for value in vars(feature_lists).values()
+    if isinstance(value, list)
+    for f in value
+    if isinstance(f, feature_lists.Feature) and f.needs <= {"calendar", "holidays"}
+}
 
 
 def search_space(trial):
@@ -356,32 +371,52 @@ def frame(rows, names):
     return pd.DataFrame({name: rows[name] for name in names if name in rows})
 
 
+def drift_periods(rows, inputs, now):
+    """(recent, reference, against): masks of the rows of the last two weeks and of the weeks they are compared
+    with, the same ones a year before if the history has them, else the two weeks before."""
+    end = floor(now, HOUR)
+    issue = rows["issue"]
+    recent = issue >= inputs.position(end - RECENT)
+    year = (issue >= inputs.position(end - YEAR_AGO - RECENT)) & (issue < inputs.position(end - YEAR_AGO))
+    if year.sum() >= MIN_DRIFT_ROWS:
+        return recent, year, "the same two weeks a year ago"
+    before = (issue >= inputs.position(end - 2 * RECENT)) & ~recent
+    return recent, before, "the two weeks before"
+
+
 def drift_report(rows, spec, inputs, now, path):
-    """Evidently's data drift report of every feature, the last 4 weeks against the rest (D-56)."""
+    """Evidently's data drift report (D-56, HOUSE-159): (path, verdict) or (None, None). The verdict says, in plain
+    words for the page of the PC, whether the data of the home have changed."""
     os.environ.setdefault("DO_NOT_TRACK", "1")  # no usage statistics leave the PC
     try:
         from evidently import Dataset, DataDefinition, Report
         from evidently.presets import DataDriftPreset
     except ImportError:
-        return None
-    recent = rows["issue"] >= inputs.position(floor(now, HOUR) - RECENT)
-    if recent.sum() < 50 or (~recent).sum() < 50:
-        return None
-    # a feature empty in either period cannot be compared (a sensor added lately, the sun of a winter month)
+        return None, None
+    recent, base, against = drift_periods(rows, inputs, now)
+    if recent.sum() < MIN_DRIFT_ROWS or base.sum() < MIN_DRIFT_ROWS:
+        return None, None
+    # the calendar changes by itself; a feature empty in either period cannot be compared
     names = [
-        n for n in spec.features if n in rows and all(np.isfinite(rows[n][part]).any() for part in (recent, ~recent))
+        n
+        for n in spec.features
+        if n in rows and n not in CALENDAR and all(np.isfinite(rows[n][part]).any() for part in (recent, base))
     ]
     if not names:
-        return None
+        return None, None
     definition = DataDefinition(numerical_columns=names)
     current = Dataset.from_pandas(frame(subset(rows, recent), names), data_definition=definition)
-    past = Dataset.from_pandas(frame(subset(rows, ~recent), names), data_definition=definition)
+    past = Dataset.from_pandas(frame(subset(rows, base), names), data_definition=definition)
     try:
-        Report([DataDriftPreset()]).run(current, past).save_html(str(path))
-    except (ValueError, TypeError, ZeroDivisionError) as e:  # the report is an extra: it never stops a study
+        snapshot = Report([DataDriftPreset(drift_share=DRIFT_SHARE)]).run(current, past)
+        snapshot.save_html(str(path))
+        counted = next(m["value"] for m in snapshot.dict()["metrics"] if "DriftedColumnsCount" in m["metric_name"])
+    except (ValueError, TypeError, ZeroDivisionError, KeyError, StopIteration) as e:  # an extra: never in the way
         log.warning("drift report not made: %s", e)
-        return None
-    return path
+        return None, None
+    share = float(counted["share"])
+    verdict = {"share": round(share, 3), "columns": len(names), "changed": share >= DRIFT_SHARE, "against": against}
+    return path, verdict
 
 
 def log_to_mlflow(report, files):
@@ -539,8 +574,9 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
     }
     files = []
     report_file = state_dir / f"report-{quantity}-{horizon}.json"
-    drift = drift_report(rows, spec, inputs, now, state_dir / f"drift-{quantity}-{horizon}.html")
+    drift, verdict = drift_report(rows, spec, inputs, now, state_dir / f"drift-{quantity}-{horizon}.html")
     report["drift_report"] = drift.name if drift else "Evidently not installed or too few rows"
+    report["drift"] = verdict
     report_file.write_text(json.dumps(report, indent=2))
     files.append(report_file)
     if drift:

@@ -398,3 +398,21 @@ def test_the_user_is_told_how_much_of_the_history_has_weather(tmp_path):
     assert coverage(db, now, ["sensor.home_power"])["hours"] == 16  # the home's own
     assert archive_days_missing(db, now, ["sensor.old_power"])[0].isoformat() == "2024-01-01"  # its own days only
     assert archive_days_missing(db, now, ["sensor.not_there"]) == []  # no data of the home: no weather to ask
+
+
+def test_the_drift_compares_two_weeks_with_the_same_weeks_a_year_ago():
+    # HOUSE-159: against the rest of the history it found drift every time, from the season alone
+    from types import SimpleNamespace
+
+    from housemind.trainer.study import CALENDAR, drift_periods
+
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    inputs = SimpleNamespace(position=lambda t: int((t - start) / HOUR))
+    now = start + timedelta(days=400)
+    rows = {"issue": np.arange(0, 400 * 24, 2)}
+    recent, base, against = drift_periods(rows, inputs, now)
+    assert against == "the same two weeks a year ago" and recent.sum() == base.sum() == 14 * 12
+    short = {"issue": np.arange(0, 100 * 24, 2)}
+    recent, base, against = drift_periods(short, inputs, start + timedelta(days=100))
+    assert against == "the two weeks before" and not (recent & base).any()
+    assert {"hour", "dow", "month", "holiday"} <= CALENDAR and "lag_24h" not in CALENDAR
