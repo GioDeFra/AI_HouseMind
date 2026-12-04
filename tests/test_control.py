@@ -369,7 +369,9 @@ def test_the_pc_gets_one_file_and_one_command(tmp_path):
     )
     # the settings are inside the file, and the $ of the alerts survive compose's variables
     assert "/metrics/forecaster" in found["configs"]["prometheus-pc_yml"]["content"]
-    assert "$$labels.job" in found["configs"]["alerts_yml"]["content"] and "${" not in text.replace("$${", "")
+    # the only variable left to compose is the processors, set by the starter (HOUSE-160)
+    left = text.replace("$${", "").replace("${HOUSEMIND_CPUS:-2}", "")
+    assert "$$labels.job" in found["configs"]["alerts_yml"]["content"] and "${" not in left
     for wrong in ({"server": "http://x:8765; rm -rf /"}, {"code": "12"}, {"zone": "Europe/Rome\nevil: 1"}):
         with pytest.raises(ApiError) as refused:
             web.pc_file(SimpleNamespace(body={**body, **wrong}))
