@@ -39,6 +39,7 @@ from housemind.forecaster.features import (
     LEVEL_FEATURE,
     table,
 )
+from housemind.trainer.station import processors
 from housemind.forecaster.metrics import reference, scores
 from housemind.forecaster.model import (
     PARAMS,
@@ -233,7 +234,7 @@ def tune(rows, spec, folds, inputs, window, since_change, storage, name, trials,
     check = subset(rows, (rows["issue"] >= validation) & (rows["target"] + length_of(spec) <= evaluation))
 
     def objective(trial):
-        params = {**PARAMS, **search_space(trial), "nthread": os.cpu_count() or 2, "seed": seed}
+        params = {**PARAMS, **search_space(trial), "nthread": processors(), "seed": seed}
         parts = fit_parts(fit_on, spec, params, MAX_TREES, inputs.step, valid=check, early_stopping=EARLY_STOPPING)
         trial.set_user_attr("trees", [part["trees"] for part in parts])
         q = predict_parts({"spec": spec, "parts": parts}, check)
@@ -274,7 +275,7 @@ def compare_on_last_fold(rows, spec, inputs, tuning, window, since_change, seed)
     test = rows["issue"] >= evaluation
     found = {}
     for name in ("fixed", "best"):
-        params = {**PARAMS, **tuning[name]["params"], "nthread": os.cpu_count() or 2, "seed": seed}
+        params = {**PARAMS, **tuning[name]["params"], "nthread": processors(), "seed": seed}
         trees = [{k: v or ROUNDS for k, v in t.items()} for t in tuning[name]["trees"]]
         model = {"spec": spec, "parts": fit_parts(known, spec, params, ROUNDS, inputs.step, trees=trees)}
         tested = subset(rows, test)
@@ -476,7 +477,7 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
     if not folds:
         return None
     digest = data_hash(payload)
-    fixed = {**PARAMS, "nthread": os.cpu_count() or 2, "seed": seed}
+    fixed = {**PARAMS, "nthread": processors(), "seed": seed}
 
     chosen_window = choose_window(rows, spec, folds, inputs, now, since_change, fixed)
     if chosen_window is None:

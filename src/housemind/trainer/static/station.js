@@ -255,11 +255,12 @@ function showLinks(s) {
 }
 
 function showResources(r) {
+  if (r.cpu_limit) $('limits').textContent = `What the trainer takes: at most ${r.cpu_limit} of the ${r.cpus} processors and 4 GB, so the PC stays usable.`;
   const meter = (name, used, total, text) => el('div', { class: 'meter' },
     el('div', {}, el('b', {}, name), el('span', {}, text)),
     el('div', { class: 'bar' }, el('i', { style: `width:${total ? Math.min(100, Math.round(100 * used / total)) : 0}%` })));
   $('resources').replaceChildren(
-    meter('Processor', r.load || 0, r.cpus || 1, `load ${num(r.load, 1)} of ${r.cpus || '–'} CPUs`),
+    meter('Processor', r.load || 0, r.cpu_limit || r.cpus || 1, `load ${num(r.load, 1)} of ${r.cpu_limit || r.cpus || '–'} CPUs`),
     meter('Memory', r.memory_used || 0, r.memory_limit || 0, r.memory_limit ? `${gb(r.memory_used)} of ${gb(r.memory_limit)}` : gb(r.memory_used)),
     meter('Disk', (r.disk_total || 0) - (r.disk_free || 0), r.disk_total || 0, `${gb(r.disk_free)} free`));
 }

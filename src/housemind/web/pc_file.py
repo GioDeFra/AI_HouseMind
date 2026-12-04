@@ -41,7 +41,8 @@ def pc_file(server, code, zone, image, history, deploy=DEPLOY):
     env.update(HOUSEMIND_SERVER=server, HOUSEMIND_CODE=code, TZ=zone)
     for name in ("HOUSEMIND_TRAINER_AT", "HOUSEMIND_TRAINER_HOURS"):
         env[name] = re.sub(r"^\$\{[A-Z_]+:-(.*)\}$", r"\1", str(env[name]))  # the defaults, without compose's syntax
-    trainer["cpus"], trainer["mem_limit"] = 2, "4g"
+    # half the processors Docker has on the PC, set by the starter (HOUSE-160); 2 when started by hand
+    trainer["cpus"], trainer["mem_limit"] = "${HOUSEMIND_CPUS:-2}", "4g"
     if not history:
         env.pop("HOUSEMIND_METRICS_PORT")
     found["services"]["trainer"] = trainer
@@ -83,6 +84,12 @@ if ! docker info >/dev/null 2>&1; then
   echo "Docker is not running. Open Docker Desktop (or start Docker), wait until it is ready, then try again."
   printf "Press Enter to close. "; read -r _; exit 1
 fi
+# half the processors Docker can use, at least 2: the studies go faster and the PC stays usable (HOUSE-160)
+cores=$(docker info --format '{{{{.NCPU}}}}' 2>/dev/null)
+HOUSEMIND_CPUS=$(( ${{cores:-4}} / 2 ))
+[ "$HOUSEMIND_CPUS" -lt 2 ] && HOUSEMIND_CPUS=2
+export HOUSEMIND_CPUS
+echo "HouseMind may use $HOUSEMIND_CPUS of the $cores processors of Docker."
 if docker compose -f housemind-pc.yaml up -d; then
   echo "HouseMind runs on this PC: its page is {PAGE}"
   sleep 4
@@ -102,6 +109,12 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+rem half the processors Docker can use, at least 2 (HOUSE-160)
+set CORES=4
+for /f %%c in ('docker info --format "{{{{.NCPU}}}}"') do set CORES=%%c
+set /a HOUSEMIND_CPUS=%CORES%/2
+if %HOUSEMIND_CPUS% LSS 2 set HOUSEMIND_CPUS=2
+echo HouseMind may use %HOUSEMIND_CPUS% of the %CORES% processors of Docker.
 docker compose -f housemind-pc.yaml up -d
 if errorlevel 1 (
   echo HouseMind did not start: the lines above say why.
