@@ -139,6 +139,16 @@ function intervalNote() {
   return HM.el('div', { class: `interval ${!found.regular || hourly ? 'warning' : ''}` }, HM.el('p', {}, found.error || found.text), choose);
 }
 
+// the unit of each column (HOUSE-158): of the same family as its sensor, proposed from the column's name, since a
+// column in °C may go to a sensor Home Assistant shows in °F
+const UNIT_FAMILIES = [['W', 'kW'], ['Wh', 'kWh'], ['°C', '°F'], ['%']];
+const NAME_UNITS = [[/_kwh$/i, 'kWh'], [/_wh$/i, 'Wh'], [/_kw$/i, 'kW'], [/_w$/i, 'W'], [/_c$|celsius/i, '°C'], [/_f$|fahrenheit/i, '°F']];
+const unitsLike = (unit) => UNIT_FAMILIES.find((family) => family.includes(unit)) || [unit];
+function unitOf(column, sensor) {
+  const named = (NAME_UNITS.find(([pattern]) => pattern.test(column)) || [])[1];
+  return named && unitsLike(sensor.unit).includes(named) ? named : sensor.unit;
+}
+
 // the import as a list (HOUSE-149): the file, the time, then one row per column with its first values, the sensor
 // it goes to and its unit; nothing to scroll sideways
 function showMapping() {
@@ -152,16 +162,19 @@ function showMapping() {
     const at = preview.header.indexOf(column);
     const first = preview.rows.slice(0, 3).map((r) => r[at]).filter((v) => v !== '' && v !== undefined).join(' · ');
     const sensor = sensors.find((x) => x.source === mapping.columns[column]);
+    if (sensor && !mapping.units[column]) mapping.units[column] = unitOf(column, sensor);
     return HM.el('tr', { class: mapping.columns[column] ? '' : 'ignored' },
       HM.el('td', {}, HM.el('b', {}, column)),
       HM.el('td', {}, HM.el('small', {}, first || '—')),
       HM.el('td', {}, select(sensorOptions, mapping.columns[column] || '', (v) => {
         if (v) mapping.columns[column] = v; else delete mapping.columns[column];
         const chosen = sensors.find((x) => x.source === v);
-        if (chosen) mapping.units[column] = chosen.unit;
+        if (chosen) mapping.units[column] = unitOf(column, chosen);
         showMapping();
       })),
-      HM.el('td', {}, sensor ? (mapping.units[column] || sensor.unit) : '—'));
+      HM.el('td', {}, sensor
+        ? select(unitsLike(sensor.unit).map((u) => [u, u]), mapping.units[column], (v) => { mapping.units[column] = v; })
+        : '—'));
   });
   $('csv-mapping').replaceChildren(
     HM.el('h3', {}, '1. The file'),
@@ -196,6 +209,7 @@ async function readFile(event) {
   try {
     upload = await HM.api('POST', 'api/history/upload', undefined, await file.text());
     upload.name = file.name;
+    upload.mapping.units = {};  // proposed from each column's name, below (HOUSE-158)
     box.hidden = true;
     showMapping();
   } catch (e) {
@@ -237,9 +251,45 @@ function showResult(box, text, kind) {
   box.hidden = false;
 }
 
+let readyPoll = null;
+
+// the file only once the home is saved and HouseMind has started with it; meanwhile a wait, or the way to save (HOUSE-158)
+async function historyReady() {
+  clearTimeout(readyPoll);
+  const wait = $('csv-wait'), file = $('csv-file'), finish = document.querySelector('#step-history .finish');
+  try {
+    const found = await HM.api('GET', 'api/history');
+    wait.hidden = true;
+    file.disabled = false;
+    finish.hidden = false;
+    return found;
+  } catch (e) {
+    file.disabled = true;
+    finish.hidden = true;
+    wait.hidden = false;
+    const notYet = /not set up yet/.test(e.message);
+    let saved = false;
+    if (notYet) { try { saved = (await HM.api('GET', 'api/me')).set_up; } catch (x) { saved = false; } }
+    if (notYet && saved) {
+      wait.replaceChildren(HM.el('span', { class: 'spinner', 'aria-hidden': 'true' }),
+        ' HouseMind is starting with the saved home: the file can be chosen in a few seconds…');
+      readyPoll = setTimeout(() => { if (!$('step-history').hidden) showImports(); }, 3000);
+    } else if (notYet) {
+      const summary = HM.steps.findIndex((s) => s.id === 'summary');
+      wait.replaceChildren('Save the home file first, then come back here. ',
+        HM.el('button', { type: 'button', class: 'primary', onclick: () => go(summary) }, 'Go to the summary'));
+    } else {
+      wait.replaceChildren(e.message);
+    }
+    return null;
+  }
+}
+
 async function showImports() {
   try {
-    const { imports } = await HM.api('GET', 'api/history');
+    const found = await historyReady();
+    if (!found) { $('csv-imports').replaceChildren(); return; }
+    const { imports } = found;
     $('csv-imports').replaceChildren(...imports.map((i) => HM.el('li', {},
       `${i.name}: ${i.accepted} readings (${(i.first || '').slice(0, 10)} … ${(i.last || '').slice(0, 10)}), ${i.rejected} rejected `,
       HM.el('button', { type: 'button', onclick: async () => { await HM.api('DELETE', `api/history/${i.id}`); showImports(); } }, 'Remove'))));

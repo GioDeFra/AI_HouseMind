@@ -162,6 +162,9 @@ class FakeServer:
     def skip_study(self, study_id):
         self.skipped = [*getattr(self, "skipped", []), study_id]
 
+    def summary(self):
+        return getattr(self, "pending", None) and {"taking_in": self.pending}  # an import on its way (HOUSE-158)
+
     def replay_data(self):
         return {"too": "little"}  # the replay (HOUSE-151) finds too little history in it
 
@@ -441,3 +444,10 @@ def test_a_waiting_study_says_which_months_have_no_readings():
     }
     assert gaps(payload).startswith("no readings from Feb 2026 to Nov 2026")
     assert gaps({"now": payload["now"], "observations": []}) == "the home server has no readings yet"
+
+
+def test_the_pc_waits_while_the_home_server_takes_in_an_imported_history(tmp_path):
+    # HOUSE-158: a study, and the replay of the year, on a part of the history would be wrong
+    server = FakeServer([{"id": 5, "quantity": "pv", "horizon": "24h", "reason": "first study"}], {"n": 1})
+    server.pending = {"days_left": 200, "minutes_left": 75, "percent": 40}
+    assert run_due(server, tmp_path, minutes=1) == 0 and server.downloads == 0

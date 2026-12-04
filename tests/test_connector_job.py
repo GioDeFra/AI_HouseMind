@@ -229,7 +229,9 @@ def test_each_part_tells_what_it_is_doing(db, config, tmp_path):
     from housemind.common.settings import Settings
     from housemind.connector.job import Connector
 
-    service = SimpleNamespace(name="connector", db=db, config=config, activity=None)
+    from test_device_models import FakeBus
+
+    service = SimpleNamespace(name="connector", db=db, config=config, activity=None, bus=FakeBus())
     connector = Connector(Settings.from_env({}))
     with db:
         db.execute(
@@ -238,7 +240,10 @@ def test_each_part_tells_what_it_is_doing(db, config, tmp_path):
         )
     connector.tell(service, datetime(2026, 3, 1, tzinfo=UTC))
     assert service.activity == "Rebuilding the imported history: done up to 2018-03-01, it ends at 2019-01-01"
+    told = service.bus.sent[-1][1]  # and the PC is told how much is still to come (HOUSE-158)
+    assert told.days_left == 306 and told.percent == 0
     with db:
         db.execute("DELETE FROM rebuilds")
     connector.tell(service, datetime(2026, 3, 1, tzinfo=UTC))
     assert service.activity == "Reading Home Assistant every 5 minutes"
+    assert service.bus.sent[-1][1].percent == 100 and service.bus.sent[-1][2]  # all in, retained

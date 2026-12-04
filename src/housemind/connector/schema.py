@@ -194,4 +194,8 @@ MIGRATIONS = [
         source TEXT
     );
     """,
+    # Where each rebuild started, so the pages can show how much of an import is in (HOUSE-158).
+    """
+    ALTER TABLE rebuilds ADD COLUMN first TEXT;
+    """,
 ]

@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 
 from housemind.common import metrics
 from housemind.common.events import (
+    HISTORY_PROGRESS,
     PERIODS_CHANGED,
     READINGS_READY,
     SERIES_UPDATED,
@@ -33,6 +34,7 @@ from housemind.common.events import (
     ReadingsReady,
     SeriesPoint,
     SeriesUpdated,
+    HistoryProgress,
     WeatherHour,
     WeatherUpdated,
 )
@@ -270,7 +272,10 @@ class Connector:
         service.bus.publish(WEATHER_UPDATED, WeatherUpdated(source=service.name, issued_at=issued_at, hours=hours))
 
     def tell(self, service, now):
-        """What the connector is doing, in plain words, for the control page (HOUSE-149)."""
+        """What the connector is doing, in plain words, for the control page (HOUSE-149), and how much of an imported
+        history is still to come, for the page of the PC (HOUSE-158)."""
+        left = taking_in(service.db) or {"days_left": 0, "minutes_left": 0, "percent": 100}
+        service.bus.publish(HISTORY_PROGRESS, HistoryProgress(source=service.name, **left), retain=True)
         row = service.db.execute("SELECT start, end FROM rebuilds ORDER BY id LIMIT 1").fetchone()
         if row is not None:
             service.activity = (
@@ -310,12 +315,18 @@ class Connector:
 def taking_in(db):
     """How much of an imported or deleted history is still to be rebuilt and sent to the forecasts, so the pages can
     say it instead of a silent "not enough data" (HOUSE-158): None when nothing is waiting."""
-    rows = db.execute("SELECT start, end FROM rebuilds").fetchall()
-    days = sum(
-        max(0.0, (datetime.fromisoformat(r["end"]) - datetime.fromisoformat(r["start"])) / timedelta(days=1))
-        for r in rows
-    )
-    if not rows or days <= 0:
+    rows = db.execute("SELECT start, end, first FROM rebuilds").fetchall()
+
+    def days(a, b):
+        return max(0.0, (datetime.fromisoformat(b) - datetime.fromisoformat(a)) / timedelta(days=1))
+
+    left = sum(days(r["start"], r["end"]) for r in rows)
+    if not rows or left <= 0:
         return None
-    parts = math.ceil(days / (REBUILD_PART / timedelta(days=1)))
-    return {"days_left": math.ceil(days), "minutes_left": parts * REBUILD_EVERY_MIN}
+    total = sum(days(r["first"] or r["start"], r["end"]) for r in rows) or left
+    parts = math.ceil(left / (REBUILD_PART / timedelta(days=1)))
+    return {
+        "days_left": math.ceil(left),
+        "minutes_left": parts * REBUILD_EVERY_MIN,
+        "percent": min(99, round(100 * (1 - left / total))),  # HOUSE-158
+    }

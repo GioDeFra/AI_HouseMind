@@ -212,7 +212,7 @@ def test_a_csv_history_is_loaded_and_can_be_taken_away(connector_api):
     assert client.get("/imports")["imports"] == []
     assert db.execute("SELECT COUNT(*) FROM rebuilds").fetchone()[0] == 1  # the period is rebuilt without it
     # and the pages say it is on its way, and how long (HOUSE-158)
-    assert client.get("/taking-in") == {"taking_in": {"days_left": 1, "minutes_left": 5}}
+    assert client.get("/taking-in") == {"taking_in": {"days_left": 1, "minutes_left": 5, "percent": 0}}
 
 
 def test_before_the_setup_there_is_nothing_to_import(tmp_path):

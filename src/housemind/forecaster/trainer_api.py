@@ -196,8 +196,24 @@ def series(db, quantity, horizon):
     return [[r["start"], r["kw"]] for r in db.execute(query, (quantity,))]
 
 
+def taking_in_of(event):
+    """The import still on its way, as the page of the PC shows it; None when the history is all in (HOUSE-158)."""
+    if event is None or event.days_left <= 0:
+        return None
+    return {"days_left": event.days_left, "minutes_left": event.minutes_left, "percent": event.percent}
+
+
 def handler_for(  # noqa: PLR0913 - the parts of the forecaster the API reads
-    db_path, home, clock, model_dir=None, report_dir=None, metrics_urls=None, opener=urlopen, config=None, rules=None
+    db_path,
+    home,
+    clock,
+    model_dir=None,
+    report_dir=None,
+    metrics_urls=None,
+    opener=urlopen,
+    config=None,
+    rules=None,
+    progress=None,
 ):
     class Handler(BaseHTTPRequestHandler):
         server_version = "HouseMind"
@@ -354,7 +370,7 @@ def handler_for(  # noqa: PLR0913 - the parts of the forecaster the API reads
                 if url.path == "/study":
                     return self.reply(200, {"due": due(db)})
                 if url.path == "/summary":
-                    return self.reply(200, summary(db, clock()))
+                    return self.reply(200, {**summary(db, clock()), "taking_in": progress() if progress else None})
                 if url.path == "/replay":
                     return self.reply(200, replay_payload(db, home, config, rules() if rules else None, clock()))
                 query = parse_qs(url.query)
@@ -385,6 +401,7 @@ def serve(  # noqa: PLR0913 - the parts of the forecaster the API reads
     report_dir=None,
     metrics_urls=None,
     rules=None,
+    progress=None,
 ):
     """Start the API in a background thread; return the server (port 0 picks a free one, for tests).
 
@@ -394,7 +411,15 @@ def serve(  # noqa: PLR0913 - the parts of the forecaster the API reads
     model_dir = model_dir or str(db_path) + "-models"
     config = home if hasattr(home, "devices") else None
     handler = handler_for(
-        str(db_path), Home.of(home), clock, model_dir, report_dir, metrics_urls, config=config, rules=rules
+        str(db_path),
+        Home.of(home),
+        clock,
+        model_dir,
+        report_dir,
+        metrics_urls,
+        config=config,
+        rules=rules,
+        progress=progress,
     )
     server = ThreadingHTTPServer((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

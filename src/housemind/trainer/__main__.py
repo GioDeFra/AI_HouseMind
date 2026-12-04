@@ -29,7 +29,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from housemind.trainer import relay, station
-from housemind.trainer.replay import run_replay
+from housemind.trainer.replay import MIN_COVERAGE, run_replay
 from housemind.trainer.study import TRIALS, run_study
 
 log = logging.getLogger("housemind.trainer")
@@ -156,12 +156,13 @@ def replay_once(server, state, page=None):
     """The one-year replay, once (HOUSE-151): kept in the state folder and sent to the server; None when the home
     has too little history yet, to try again on another night."""
     path = state / "replay.json"
-    if path.exists():  # made: again only for another battery to try, asked on the control page
+    if path.exists():  # made: again only for another battery to try, or if made on a history with holes
         try:
-            made = json.loads(path.read_text()).get("tried")
+            made = json.loads(path.read_text())
         except (OSError, ValueError):
-            made = None
-        if made == server.summary().get("tried_battery"):
+            made = {}
+        whole = made.get("coverage", 0) >= MIN_COVERAGE  # one made before HOUSE-158 is checked again
+        if whole and made.get("tried") == server.summary().get("tried_battery"):
             return None
     (page or Quiet()).now_doing("Playing the last year again with HouseMind")
     log.info("one-year replay: the last year of the home played again with HouseMind")
@@ -197,6 +198,16 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None, page=N
     page = page or Quiet()
     sent = 0
     page.now_doing("Asking the home server what to study")
+    # an imported history still on its way: studying now would study a part of it, and the replay too (HOUSE-158)
+    try:
+        pending = (server.summary() or {}).get("taking_in")
+    except (HTTPError, KeyError, TypeError, ValueError):
+        pending = None
+    if pending:
+        log.info("the home server is taking in the history (%s %%): the studies wait for it", pending["percent"])
+        page.waiting("the home server is still taking in the imported history")
+        page.now_doing("Waiting for the home server to take in the history")
+        return 0
     due = server.due()
     forget(state, {str(s["id"]) for s in due})
     for study in due:
