@@ -450,4 +450,22 @@ def test_the_pc_waits_while_the_home_server_takes_in_an_imported_history(tmp_pat
     # HOUSE-158: a study, and the replay of the year, on a part of the history would be wrong
     server = FakeServer([{"id": 5, "quantity": "pv", "horizon": "24h", "reason": "first study"}], {"n": 1})
     server.pending = {"days_left": 200, "minutes_left": 75, "percent": 40}
-    assert run_due(server, tmp_path, minutes=1) == 0 and server.downloads == 0
+    assert run_due(server, tmp_path, minutes=1) is None and server.downloads == 0
+    # the daemon asks again in a few minutes, not the next night (HOUSE-161)
+    slept = []
+    now = datetime(2026, 3, 1, 20, 0)
+    args = SimpleNamespace(minutes=1, trials=1, hours=5, at="01:30")
+    daemon(server, tmp_path, args, clock=lambda: now, sleep=slept.append, nights=2)
+    assert slept == [600.0]
+
+
+def test_the_reports_of_an_earlier_installation_leave_the_page(tmp_path):
+    # HOUSE-161: the home server installed again knows nothing of them, and its studies get the same numbers
+    from housemind.trainer.__main__ import set_aside
+
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "1-report-pv-24h.json").write_text("{}")
+    (tmp_path / "replay.json").write_text("{}")
+    kept = set_aside(tmp_path)
+    assert not (tmp_path / "reports").exists() and not (tmp_path / "replay.json").exists()
+    assert (kept / "reports" / "1-report-pv-24h.json").exists() and set_aside(tmp_path) is None
