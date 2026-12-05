@@ -35,6 +35,7 @@ REPORT = re.compile(r"^\d+-drift-[a-z_]+-(24h|2h)\.html$")
 SUMMARY_FOR_S = 30  # the server is asked again at most this often
 LINES = 200
 PRESS_HEADER = "X-HouseMind-Station"
+TAKING_IN = "Waiting for the home server to take in the history"
 
 
 def now_text():
@@ -88,7 +89,8 @@ class Station:
     def sleeping_until(self, wake):
         with self.lock:
             self.next_night = wake.isoformat(timespec="minutes")
-            self.doing = {"what": "Waiting for the night", "since": now_text()}
+            if self.doing.get("what") != TAKING_IN:  # what it waits for is the history, not the night (HOUSE-161)
+                self.doing = {"what": "Waiting for the night", "since": now_text()}
 
     def wait(self, seconds):
         """Sleep until the night or until "study now"; True when woken by the page."""

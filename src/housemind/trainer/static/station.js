@@ -84,7 +84,8 @@ function showNow(s) {
   $('tiles').replaceChildren(
     el('div', { class: 'tile' }, el('b', {}, cap(ago(contact.at))), el('span', {}, 'last answer of the home server')),
     el('div', { class: 'tile' }, el('b', {}, studied), el('span', {}, studied === 1 ? 'study made here' : 'studies made here')),
-    el('div', { class: 'tile' }, el('b', {}, s.next_night ? when(s.next_night) : '–'), el('span', {}, 'next night of work')));
+    el('div', { class: 'tile' }, el('b', {}, s.next_night ? when(s.next_night) : '–'),
+      el('span', {}, s.doing.what === IDLE[3] ? 'next check of the history' : 'next night of work')));
 }
 
 // --- the imported history on its way (HOUSE-158) -----------------------------------------------------------------

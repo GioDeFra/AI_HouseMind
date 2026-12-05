@@ -35,6 +35,7 @@ from housemind.trainer.study import TRIALS, run_study
 log = logging.getLogger("housemind.trainer")
 STATE = Path(os.environ.get("HOUSEMIND_TRAINER_STATE", Path.home() / ".housemind-trainer"))
 KEEP_DATA_S = 20 * 3600  # the data of a stopped study, kept until the next night at most
+HISTORY_CHECK = timedelta(minutes=10)  # how often a PC asks again while the home server takes in a history
 REPAIR = "This PC is paired with an earlier installation of HouseMind. Take a new file from the control page."
 
 
@@ -111,6 +112,20 @@ def study_data(server, study, folder):
     path.write_text(json.dumps(payload))
     path.chmod(0o600)
     return payload
+
+
+def set_aside(state):
+    """The reports and the replay of an earlier installation of the home server, moved out of the page: the new one
+    knows nothing of them, and its studies get the same numbers (HOUSE-161). Kept in a folder, not deleted."""
+    earlier = [p for p in (state / "reports", state / "replay.json", state / "studies") if p.exists()]
+    if not earlier:
+        return None
+    folder = state / f"earlier-{datetime.now().strftime('%Y%m%d-%H%M')}"
+    folder.mkdir(exist_ok=True)
+    for path in earlier:
+        shutil.move(str(path), folder / path.name)
+    log.info("the reports of the earlier installation are kept in %s", folder.name)
+    return folder
 
 
 def gaps(payload):
@@ -208,8 +223,8 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None, page=N
     if pending:
         log.info("the home server is taking in the history (%s %%): the studies wait for it", pending["percent"])
         page.waiting("the home server is still taking in the imported history")
-        page.now_doing("Waiting for the home server to take in the history")
-        return 0
+        page.now_doing(station.TAKING_IN)
+        return None  # not a night's work: asked again in a few minutes (HOUSE-161)
     due = server.due()
     forget(state, {str(s["id"]) for s in due})
     for study in due:
@@ -280,10 +295,12 @@ def daemon(server, state, args, clock=datetime.now, sleep=time.sleep, nights=Non
     With the page of the PC, "study now" there ends the wait at once."""
     done = 0
     while nights is None or done < nights:
+        sent = 0
         try:
             deadline = time.monotonic() + args.hours * 3600
             sent = run_due(server, state, args.minutes, args.trials, deadline=deadline, page=page)
-            log.info("%d studies sent", sent)
+            if sent is not None:
+                log.info("%d studies sent", sent)
             if page is not None:
                 page.answered(True)
         except HTTPError as e:
@@ -302,6 +319,8 @@ def daemon(server, state, args, clock=datetime.now, sleep=time.sleep, nights=Non
         if nights is not None and done >= nights:
             break
         wake = next_night(clock(), args.at)
+        if sent is None:  # the history on its way: the studies start once it is in, not the next night (HOUSE-161)
+            wake = min(wake, clock() + HISTORY_CHECK)
         log.info("next check at %s", wake.isoformat(timespec="minutes"))
         if page is not None:
             page.sleeping_until(wake)
@@ -365,6 +384,7 @@ def main(argv=None):
         log.info("the token of this PC is no longer known to the home server: pairing again with the new code")
         server.token = None
         token_file.unlink(missing_ok=True)
+        set_aside(STATE)
     if args.code and not server.token:
         try:
             token_file.write_text(server.pair(args.code, args.name))
