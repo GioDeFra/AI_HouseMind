@@ -22,6 +22,7 @@ BACKUP_BELOW_C = 0.0  # outdoor temperature below which the backup resistance ma
 MIN_DAYS = 14  # days of complete data a model needs
 MIN_SEASON_HOURS = 72  # hours of heat pump running in a season to trust its effect
 MIN_CYCLES = 5
+DEHUMIDIFIER_MAX_C = 0.2  # °C per hour for 1 kW of dehumidifier: above this the fit has mistaken it for something else
 TANK_BELOW_C, TANK_ABOVE_C = 5.0, 10.0  # band of the tank around its setpoint
 WATER_KWH_PER_L_C = 4.186 / 3600
 THERMAL_TERMS = (
@@ -186,23 +187,42 @@ def fit_thermal(temp, t_out, sun, hp_kw, dehum_kw, occupied, local_hour, max_kw=
         known &= ~np.asarray(excluded, dtype=bool)
     rows = known & np.append(known[1:], False) & np.isfinite(design).all(axis=1) & np.isfinite(d_temp)
     if rows.sum() < MIN_DAYS * 24:
-        return Fitted("thermal", False, f"meno di {MIN_DAYS} giorni con temperatura interna, esterna e pompa di calore")
+        return Fitted("thermal", False, f"fewer than {MIN_DAYS} days with indoor and outdoor temperature and heat pump")
+    # A device that has hardly run (the heat pump out of season, a dehumidifier only on standby) leaves a column
+    # that is nearly constant: the fit would trade it against the constant and give it any value. Its effect is
+    # fixed at 0 instead, and the plan does not count on it.
+    dehum = np.nan_to_num(np.asarray(dehum_kw, dtype=float))
+    seasons = [
+        season
+        for season, hours in (("cool", is_warm), ("heat", ~is_warm))
+        if (rows & hours & (hp > HP_RUNNING_KW)).sum() >= MIN_SEASON_HOURS
+    ]
+    dehum_runs = dehum.any() and (rows & (dehum >= running_threshold(dehum))).sum() >= MIN_SEASON_HOURS / 3
+    unknown = [k for k, season in ((2, "cool"), (3, "heat")) if season not in seasons] + ([] if dehum_runs else [4])
+    design = design.copy()
+    design[:, unknown] = 0.0
+    slopes = slopes.copy()
+    slopes[:, [k - 2 for k in unknown if k < 4]] = 0.0
     coef, slope, fixed = fit_thermal_coefficients(design, slopes, d_temp, rows)
-    seasons = []
-    if (rows & is_warm & (hp > HP_RUNNING_KW)).sum() >= MIN_SEASON_HOURS and coef[2] < 0:
-        seasons.append("cool")
-    if (rows & ~is_warm & (hp > HP_RUNNING_KW)).sum() >= MIN_SEASON_HOURS and coef[3] > 0:
-        seasons.append("heat")
+    coef[unknown] = 0.0
+    slope[[k - 2 for k in unknown if k < 4]] = 0.0
     if not 0 < coef[0] < 0.2:
-        return Fitted("thermal", False, "lo scambio con l'esterno è fuori dall'intervallo fisico")
+        return Fitted("thermal", False, "the exchange with outdoors is outside the physical range")
     if not seasons:
-        return Fitted("thermal", False, "l'effetto della pompa di calore non si riconosce nei dati")
+        return Fitted("thermal", False, "the effect of the heat pump cannot be seen in the data")
+    if ("cool" in seasons and coef[2] >= 0) or ("heat" in seasons and coef[3] <= 0):
+        return Fitted("thermal", False, "the effect of the heat pump has the wrong sign")
+    if dehum_runs and not 0 <= coef[4] <= DEHUMIDIFIER_MAX_C:
+        return Fitted(
+            "thermal", False, "the effect of the dehumidifier on the temperature is outside the physical range"
+        )
     residual = d_temp - np.column_stack([design, slopes]).dot(np.r_[coef, slope])
     params = {
         "coefficients": [float(c) for c in coef],
         "terms": list(THERMAL_TERMS),
         "slopes": [float(s) for s in slope],
         "slopes_fixed_at_zero": fixed,
+        "terms_fixed_at_zero": [THERMAL_TERMS[k] for k in unknown],
         "seasons": seasons,
         "hours": int(rows.sum()),
         "residual_c": float(np.sqrt(np.nanmean(residual[rows] ** 2))),
@@ -254,17 +274,28 @@ def fit_humidity(temp, rh, w_out, is_warm, dehum_kw, hp_kw, occupied, local_hour
         & np.isfinite(change)
     )
     if rows.sum() < MIN_DAYS * 24:
-        return Fitted("humidity", False, f"meno di {MIN_DAYS} giorni con umidità interna, esterna e deumidificatore")
+        return Fitted(
+            "humidity", False, f"fewer than {MIN_DAYS} days with indoor and outdoor humidity and dehumidifier"
+        )
     measured = dehum[np.isfinite(dehum)]
     running = np.isfinite(dehum) & (dehum >= running_threshold(measured))
     if running.sum() < MIN_SEASON_HOURS / 3:
-        return Fitted("humidity", False, "il deumidificatore ha funzionato troppo poco per misurarne l'effetto")
+        return Fitted("humidity", False, "the dehumidifier ran too little to measure its effect")
+    # the heat pump out of season leaves a column of zeros or standby: its effect is fixed at 0, as in fit_thermal
+    unknown = [
+        k
+        for k, hours in ((2, is_warm), (3, ~np.asarray(is_warm, dtype=bool)))
+        if (rows & hours & (hp > HP_RUNNING_KW)).sum() < MIN_SEASON_HOURS
+    ]
+    design[:, unknown] = 0.0
     coefficients, *_ = np.linalg.lstsq(design[rows], change[rows], rcond=None)
+    coefficients[unknown] = 0.0
     if not (coefficients[1] < 0 and 0 < coefficients[0] < 1):
-        return Fitted("humidity", False, "l'effetto del deumidificatore non si riconosce nei dati")
+        return Fitted("humidity", False, "the effect of the dehumidifier cannot be seen in the data")
     params = {
         "coefficients": [float(c) for c in coefficients],
         "terms": list(HUMIDITY_TERMS),
+        "terms_fixed_at_zero": [HUMIDITY_TERMS[k] for k in unknown],
         "on_kw": float(np.median(dehum[running])),
         "hours": int(rows.sum()),
     }
@@ -298,9 +329,9 @@ def fit_water_heater(power_kw, local_hour, tank_litres, max_kw=None, cop=None, d
     power = np.asarray(power_kw, dtype=float)
     days = np.isfinite(power).sum() * step_h / 24
     if days < MIN_DAYS:
-        return Fitted("tank", False, f"meno di {MIN_DAYS} giorni di potenza dello scaldabagno")
+        return Fitted("tank", False, f"fewer than {MIN_DAYS} days of water heater power")
     if not tank_litres:
-        return Fitted("tank", False, "capacità del serbatoio non dichiarata")
+        return Fitted("tank", False, "tank capacity not declared")
     kw = float(max_kw) if max_kw else run_power(power)
     if daily_heat_kwh is not None:
         steps_a_day = int(round(24 / step_h))
@@ -312,7 +343,7 @@ def fit_water_heater(power_kw, local_hour, tank_litres, max_kw=None, cop=None, d
         night = np.isfinite(power) & (np.asarray(local_hour) >= 2) & (np.asarray(local_hour) < 5)
         loss = float(np.mean(power[night])) * 24 * cop if night.any() else 0.0
     if not 0.8 <= cop <= 5.0 or loss < 0:
-        return Fitted("tank", False, "rendimento o dispersioni fuori dall'intervallo fisico")
+        return Fitted("tank", False, "efficiency or losses outside the physical range")
     heat_per_c = tank_litres * WATER_KWH_PER_L_C
     electricity_a_day = float(np.nanmean(power)) * 24
     params = {
@@ -353,7 +384,7 @@ def fit_cycle(power_kw, threshold_kw=0.02, gap_steps=1, min_kwh=0.02, step_h=0.2
         (a, b) for a, b in find_cycles(power, threshold_kw, gap_steps) if np.nansum(power[a:b]) * step_h > min_kwh
     ]
     if len(cycles) < MIN_CYCLES:
-        return Fitted("cycle", False, f"meno di {MIN_CYCLES} cicli nello storico")
+        return Fitted("cycle", False, f"fewer than {MIN_CYCLES} cycles in the history")
     length = int(np.quantile([b - a for a, b in cycles], 0.9))
     rows = [np.nan_to_num(power[a : a + length]) for a, _ in cycles if a + length <= len(power)]
     profile = np.mean(rows, axis=0)
@@ -376,16 +407,16 @@ def fit_tank_temperature(temp_c, power_kw, local_hour, tank_litres, max_kw=None,
     temp, power = np.asarray(temp_c, dtype=float), np.asarray(power_kw, dtype=float)
     known = np.isfinite(temp) & np.isfinite(power)
     if known.sum() * step_h / 24 < MIN_DAYS:
-        return Fitted("tank", False, f"meno di {MIN_DAYS} giorni di temperatura del serbatoio e di potenza")
+        return Fitted("tank", False, f"fewer than {MIN_DAYS} days of tank temperature and power")
     if not tank_litres:
-        return Fitted("tank", False, "capacità del serbatoio non dichiarata")
+        return Fitted("tank", False, "tank capacity not declared")
     heat_per_c = tank_litres * WATER_KWH_PER_L_C
     kw = float(max_kw) if max_kw else run_power(power)
     rise = np.append(temp[1:] - temp[:-1], np.nan) * heat_per_c  # kWh gained by the water in each step
     night = known & np.isfinite(rise) & (np.asarray(local_hour) >= 1) & (np.asarray(local_hour) < 5)
     idle, heating = night & (power < 0.05 * max(kw, 0.1)), night & (power > 0.5 * kw)
     if idle.sum() < 4 * MIN_DAYS:
-        return Fitted("tank", False, "troppe poche ore notturne con lo scaldabagno fermo")
+        return Fitted("tank", False, "too few night hours with the water heater off")
     loss_step = max(-float(np.mean(rise[idle])), 0.0)
     if heating.sum() >= 8:
         cop = float((rise[heating].sum() + loss_step * heating.sum()) / (power[heating].sum() * step_h))
@@ -393,7 +424,7 @@ def fit_tank_temperature(temp_c, power_kw, local_hour, tank_litres, max_kw=None,
         cop = 2.5 if kw < 2.0 else 1.0
     loss = loss_step / step_h * 24
     if not 0.8 <= cop <= 5.0:
-        return Fitted("tank", False, "rendimento fuori dall'intervallo fisico")
+        return Fitted("tank", False, "efficiency outside the physical range")
     setpoint = float(np.nanpercentile(temp[known], 95))
     electricity_a_day = float(np.nanmean(power)) * 24
     params = {
@@ -424,7 +455,7 @@ def fit_battery(soc_kwh, power_kw, capacity_kwh, step_h=0.25, hours=1):
     n = hours * int(round(1 / step_h))
     usable = len(soc) // n * n
     if np.isfinite(soc).sum() * step_h / 24 < MIN_DAYS:
-        return Fitted("battery", False, f"meno di {MIN_DAYS} giorni di carica e potenza della batteria")
+        return Fitted("battery", False, f"fewer than {MIN_DAYS} days of battery charge and power")
     soc, power = soc[:usable].reshape(-1, n), power[:usable].reshape(-1, n)
     change = soc[:, -1] - soc[:, 0]
     # energy of the steps between the first and the last reading of each block
@@ -432,14 +463,14 @@ def fit_battery(soc_kwh, power_kw, capacity_kwh, step_h=0.25, hours=1):
     discharge = np.nansum(np.maximum(-power[:, :-1], 0), axis=1) * step_h
     rows = np.isfinite(change) & np.isfinite(power).all(axis=1) & ((charge > 0.05) ^ (discharge > 0.05))
     if (rows & (charge > 0.05)).sum() < 10 or (rows & (discharge > 0.05)).sum() < 10:
-        return Fitted("battery", False, "la batteria ha caricato o scaricato troppo poco per misurarla")
+        return Fitted("battery", False, "the battery charged or discharged too little to measure it")
     x = np.column_stack([charge[rows], -discharge[rows]])
     (a, b), *_ = np.linalg.lstsq(x, change[rows], rcond=None)
     if a <= 0 or b <= 0:
-        return Fitted("battery", False, "carica e potenza non si accordano")
+        return Fitted("battery", False, "charge and power do not agree")
     efficiency, capacity = float(np.sqrt(a / b)), float(capacity_kwh / np.sqrt(a * b))
     if not 0.7 <= efficiency <= 1.0 or not 0.5 * capacity_kwh <= capacity <= 1.2 * capacity_kwh:
-        return Fitted("battery", False, "capacità o rendimento lontani da quelli dichiarati")
+        return Fitted("battery", False, "capacity or efficiency far from the declared ones")
     params = {
         "capacity_kwh": capacity,
         "declared_capacity_kwh": float(capacity_kwh),

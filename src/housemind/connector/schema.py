@@ -1,5 +1,7 @@
 """Database schema of the connector service, as numbered migrations (D-25, D-29)."""
 
+from housemind.common.store import HISTORY
+
 MIGRATIONS = [
     # Readings as received and the regular intervals built from them (data contract, D-27).
     # Times are ISO 8601 strings in UTC.
@@ -164,5 +166,36 @@ MIGRATIONS = [
         sent_at TEXT NOT NULL,
         status TEXT NOT NULL
     );
+    """,
+    # 1.0.0: which version of HouseMind applied each migration (HOUSE-125).
+    HISTORY,
+    # The interval of the readings of each imported file, found or chosen at import (HOUSE-126).
+    """
+    ALTER TABLE imports ADD COLUMN step_s INTEGER;
+    """,
+    # The night button of HouseMind (HOUSE-148): pressed, everyone is in bed until the next wake-up.
+    """
+    CREATE TABLE night_button (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        pressed_at TEXT NOT NULL,
+        until TEXT NOT NULL,
+        by TEXT
+    );
+    """,
+    # The home empty switch of HouseMind (HOUSE-156): pressed by hand, it holds until the sources of Home Assistant
+    # change their answer; with no source, until it is pressed again. The row stays once used: the home then has a
+    # source of home empty for the forecasts. "source" is the answer of the sources when it was pressed.
+    """
+    CREATE TABLE away_switch (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        away INTEGER,
+        pressed_at TEXT NOT NULL,
+        by TEXT,
+        source TEXT
+    );
+    """,
+    # Where each rebuild started, so the pages can show how much of an import is in (HOUSE-158).
+    """
+    ALTER TABLE rebuilds ADD COLUMN first TEXT;
     """,
 ]

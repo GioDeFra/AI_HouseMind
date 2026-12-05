@@ -81,7 +81,7 @@ def test_a_managed_heat_pump_keeps_the_house_in_its_comfort_band(house, thermal)
 def test_a_forecast_heat_pump_is_part_of_the_load_the_plan_cannot_move(house, thermal):
     k = known(home_with(None), {"heat_pump": thermal}, house)
     plan = plan_home(k)
-    assert "heat_pump" not in plan.devices and plan.left_alone["heat_pump"].startswith("prevista")
+    assert "heat_pump" not in plan.devices and plan.left_alone["heat_pump"].startswith("forecast")
     without, _ = build(k)
     k.forecasts[("heat_pump", "24h")] = forecast("heat_pump", [1.0] * 24)
     k.series["device:heat_pump"] = {
@@ -149,5 +149,5 @@ def test_a_season_the_thermal_model_has_not_seen_leaves_the_heat_pump_on_its_the
     k.series["indoor_temperature"] = {START - n * STEP: 23.0 for n in range(1, 8)}
     k.forecasts[("heat_pump", "24h")] = forecast("heat_pump", [1.0] * 24)
     problem, details = build(k)
-    assert problem.heat_pump is None and "stagione" in details["left_alone"]["heat_pump"]
+    assert problem.heat_pump is None and "season" in details["left_alone"]["heat_pump"]
     assert problem.known_load == pytest.approx(build(known(home_with(None), {}, house))[0].known_load + 1.0)

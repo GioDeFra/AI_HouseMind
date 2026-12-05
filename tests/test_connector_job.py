@@ -177,7 +177,7 @@ def test_a_run_reads_builds_announces_and_stores_the_weather(db, config, tmp_pat
     series = [p for topic, p in svc.bus.sent if topic == "housemind/series/updated"]
     # what the forecasts read: consumption, production and the indoor temperature the heat pump model reads, and
     # the own power of each device with a sensor, for the device models (HOUSE-101)
-    assert {p["quantity"] for p in series} == {"consumption", "pv", "indoor_temperature", "device"}
+    assert {p["quantity"] for p in series} == {"consumption", "non_controllable", "pv", "indoor_temperature", "device"}
     assert {p["device"] for p in series if p["quantity"] == "device"} == {"washing_machine", "dishwasher"}
     # no inverter readings in this fake home: the solar series is sent as missing, never as zero (Q1)
     assert all(pt["kw"] is None for p in series if p["quantity"] == "pv" for pt in p["points"])
@@ -220,3 +220,30 @@ def test_without_internet_the_readings_still_arrive(db, config, tmp_path):
 def test_add_on_settings_use_the_supervisor():
     settings = Settings.from_env({"SUPERVISOR_TOKEN": "abc"})
     assert (settings.ha_url, settings.ha_token) == ("http://supervisor/core", "abc")
+
+
+def test_each_part_tells_what_it_is_doing(db, config, tmp_path):
+    # HOUSE-149: in plain words, for the control page: a rebuild under way, the past weather to fetch, else the routine
+    from types import SimpleNamespace
+
+    from housemind.common.settings import Settings
+    from housemind.connector.job import Connector
+
+    from test_device_models import FakeBus
+
+    service = SimpleNamespace(name="connector", db=db, config=config, activity=None, bus=FakeBus())
+    connector = Connector(Settings.from_env({}))
+    with db:
+        db.execute(
+            "INSERT INTO rebuilds (start, end, reason, requested_at) VALUES (?, ?, 'import 1', ?)",
+            ("2018-03-01T00:00:00+00:00", "2019-01-01T00:00:00+00:00", "2026-03-01T00:00:00+00:00"),
+        )
+    connector.tell(service, datetime(2026, 3, 1, tzinfo=UTC))
+    assert service.activity == "Rebuilding the imported history: done up to 2018-03-01, it ends at 2019-01-01"
+    told = service.bus.sent[-1][1]  # and the PC is told how much is still to come (HOUSE-158)
+    assert told.days_left == 306 and told.percent == 0
+    with db:
+        db.execute("DELETE FROM rebuilds")
+    connector.tell(service, datetime(2026, 3, 1, tzinfo=UTC))
+    assert service.activity == "Reading Home Assistant every 5 minutes"
+    assert service.bus.sent[-1][1].percent == 100 and service.bus.sent[-1][2]  # all in, retained

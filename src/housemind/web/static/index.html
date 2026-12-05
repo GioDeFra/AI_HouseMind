@@ -1,63 +1,136 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>HouseMind</title>
+<script src="lastpage.js"></script>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="map.css">
+<link rel="preload" href="api/me" as="fetch" crossorigin="anonymous">
+<link rel="preload" href="api/setup" as="fetch" crossorigin="anonymous">
 </head>
-<body>
-<header>
-  <h1>HouseMind</h1>
-  <nav id="steps"></nav>
-  <a href="admin.html">Pagina di controllo</a>
-  <span id="user"></span>
+<body class="loading">
+<!-- shown once the data has arrived, or after two seconds whatever happens (HOUSE-152) -->
+<script>setTimeout(() => document.body.classList.remove('loading'), 2000);</script>
+<header class="top">
+  <h1 class="brand"><span class="mark"></span>HouseMind <small>setup</small></h1>
+  <nav class="pills">
+    <div class="tabs"><a class="tab" href="dashboard.html">The home today</a><a class="tab" href="admin.html">Control</a></div>
+    <span id="user" class="user"></span>
+  </nav>
 </header>
 <main>
+  <nav id="steps" class="pills"></nav>
+  <!-- one step opened from the control page (HOUSE-147) -->
+  <div id="single" class="actions" hidden>
+    <a class="pill" href="admin.html">← Back to the control page</a>
+    <button id="single-save" type="button" class="primary" hidden>Save the contract</button>
+  </div>
   <p id="message" hidden></p>
 
-  <section id="step-home" class="step" hidden>
-    <h2>Casa e contratto</h2>
-    <p class="hint">Posizione e fuso arrivano da Home Assistant; servono per il meteo e per le fasce orarie.</p>
+  <!-- first, so that the devices step can use it for brand and model (HOUSE-155) -->
+  <section id="step-assistant" class="step" hidden>
+    <h2>Assistant (optional)</h2>
+    <p class="hint">Set it first: in the devices step it proposes the limits of each device from its brand and model.
+      An LLM of your choice, with an API compatible with chat completions (a provider or a local
+      server). The key stays among the secrets of the add-on, not in the home file, and never shows in the logs; a
+      model on a machine of the home needs none, and then nothing leaves the home. Without an LLM HouseMind works all
+      the same and answers with plain texts.</p>
     <div class="grid">
-      <label>Nome <input id="home-name" required></label>
-      <label>Latitudine <input id="home-latitude" type="number" step="0.01" min="-90" max="90"></label>
-      <label>Longitudine <input id="home-longitude" type="number" step="0.01" min="-180" max="180"></label>
-      <label>Fuso orario <input id="home-timezone"></label>
-      <label>Festività (paese) <input id="home-holidays" maxlength="2"></label>
+      <label>API address <input id="llm-url" placeholder="https://…/v1"></label>
+      <label>Model <input id="llm-model"></label>
+      <label>Key <input id="llm-key" type="password" autocomplete="off"></label>
+      <label class="check-row"><input id="llm-no-key" type="checkbox"> No key: a model on a machine of the home (for example Ollama)</label>
+      <label><span>Price per 1000 tokens (<span class="cur">€</span>)</span> <input id="llm-price" type="number" step="0.0001" min="0"></label>
+      <label><span>Monthly spending limit (<span class="cur">€</span>)</span> <input id="llm-limit" type="number" step="0.5" min="0"></label>
     </div>
-    <h3>Contratto</h3>
+    <p id="llm-state" class="hint"></p>
+    <button id="llm-save" type="button">Save the assistant</button>
+  </section>
+
+  <section id="step-home" class="step" hidden>
+    <h2>Home and contract</h2>
+    <p class="hint">Location, time zone, currency and unit system come from Home Assistant; location and time zone are
+      used for the weather and the time bands, currency and units for what the pages and the messages show. Energy
+      stays in kW and kWh.</p>
     <div class="grid">
-      <label>Tariffa
-        <select id="tariff-type">
-          <option value="time_bands">A fasce (F1, F2, F3)</option>
-          <option value="single">Monoraria</option>
+      <label>Name <input id="home-name" required></label>
+      <label>Latitude <input id="home-latitude" type="number" step="0.01" min="-90" max="90" required></label>
+      <label>Longitude <input id="home-longitude" type="number" step="0.01" min="-180" max="180" required></label>
+      <label>Time zone <input id="home-timezone" required></label>
+      <label>Country
+        <select id="home-holidays">
+          <option value="">None</option>
+          <option value="AT">Austria</option>
+          <option value="BE">Belgium</option>
+          <option value="FR">France</option>
+          <option value="DE">Germany</option>
+          <option value="IT">Italy</option>
+          <option value="NL">Netherlands</option>
+          <option value="ES">Spain</option>
+          <option value="GB">United Kingdom</option>
+          <option value="US">United States</option>
         </select>
       </label>
-      <label class="bands">F1 €/kWh <input id="tariff-F1" type="number" step="0.001" min="0"></label>
-      <label class="bands">F2 €/kWh <input id="tariff-F2" type="number" step="0.001" min="0"></label>
-      <label class="bands">F3 €/kWh <input id="tariff-F3" type="number" step="0.001" min="0"></label>
-      <label class="single">Prezzo €/kWh <input id="tariff-single" type="number" step="0.001" min="0"></label>
-      <label>Vendita dell'energia immessa €/kWh <input id="tariff-sell" type="number" step="0.001" min="0"></label>
-      <label>Potenza impegnata kW <input id="tariff-contracted" type="number" step="0.5" min="0"></label>
+      <!-- what the family reads, proposed from Home Assistant (HOUSE-145) -->
+      <label>Currency
+        <select id="home-currency">
+          <option value="EUR">Euro (€)</option>
+          <option value="USD">US dollar ($)</option>
+          <option value="GBP">Pound sterling (£)</option>
+          <option value="CHF">Swiss franc (CHF)</option>
+          <option value="SEK">Swedish krona (SEK)</option>
+          <option value="NOK">Norwegian krone (NOK)</option>
+          <option value="DKK">Danish krone (DKK)</option>
+          <option value="PLN">Polish złoty (PLN)</option>
+          <option value="CZK">Czech koruna (CZK)</option>
+          <option value="AUD">Australian dollar (A$)</option>
+          <option value="CAD">Canadian dollar (C$)</option>
+          <option value="JPY">Japanese yen (¥)</option>
+          <option value="INR">Indian rupee (₹)</option>
+        </select>
+      </label>
+      <label>Unit system
+        <select id="home-units">
+          <option value="metric">Metric (°C)</option>
+          <option value="imperial">Imperial (°F)</option>
+        </select>
+      </label>
     </div>
-    <p class="hint">Prezzi finali, con oneri e imposte: i valori di partenza sono un esempio da sostituire con la bolletta.</p>
+    <h3>Contract</h3>
+    <div class="grid">
+      <label>Tariff
+        <select id="tariff-type">
+          <option value="time_bands">Time bands (F1, F2, F3)</option>
+          <option value="single">Single price</option>
+        </select>
+      </label>
+      <label class="bands"><span>F1 <span class="cur">€</span>/kWh</span> <input id="tariff-F1" type="number" step="0.001" min="0" required></label>
+      <label class="bands"><span>F2 <span class="cur">€</span>/kWh</span> <input id="tariff-F2" type="number" step="0.001" min="0" required></label>
+      <label class="bands"><span>F3 <span class="cur">€</span>/kWh</span> <input id="tariff-F3" type="number" step="0.001" min="0" required></label>
+      <label class="single"><span>Price <span class="cur">€</span>/kWh</span> <input id="tariff-single" type="number" step="0.001" min="0" required></label>
+      <label><span>Sale of exported energy <span class="cur">€</span>/kWh</span> <input id="tariff-sell" type="number" step="0.001" min="0" required></label>
+      <label>Contracted power kW <input id="tariff-contracted" type="number" step="0.5" min="0"></label>
+    </div>
+    <p class="hint">Final prices, with charges and taxes: the starting values are an example to replace with your bill.</p>
   </section>
 
   <section id="step-sensors" class="step" hidden>
-    <h2>Sensori</h2>
-    <p class="hint">Trascina i sensori nei riquadri. I riquadri partono dal pannello Energia di Home Assistant e dai
-      nomi dei sensori: correggi quello che non va. Un riquadro vuoto vuol dire che quella parte in casa non c'è.</p>
+    <h2>Sensors</h2>
+    <p class="hint">Drag the sensors into the boxes. The boxes start from the Energy dashboard of Home Assistant and
+      from the sensor names: fix what is wrong. An empty box means the home does not have that part.</p>
     <div class="sensors">
       <div>
-        <label>Tipo
+        <label>Kind
           <select id="sensor-filter">
-            <option value="">tutti</option>
-            <option value="power">potenza</option>
-            <option value="counter">contatore</option>
-            <option value="energy">energia</option>
-            <option value="temperature">temperatura</option>
-            <option value="humidity">umidità</option>
+            <option value="">all</option>
+            <option value="power">power</option>
+            <option value="counter">counter</option>
+            <option value="energy">energy</option>
+            <option value="temperature">temperature</option>
+            <option value="humidity">humidity</option>
           </select>
         </label>
         <div id="sensor-list"></div>
@@ -67,83 +140,105 @@
   </section>
 
   <section id="step-devices" class="step" hidden>
-    <h2>Dispositivi</h2>
-    <p class="hint">Per ogni dispositivo marca e modello: HouseMind chiede al modello di linguaggio i dati tecnici e li
-      propone; escono solo marca e modello, nessun dato della casa. Senza rete i valori si inseriscono a mano.</p>
+    <h2>Devices</h2>
+    <p class="hint">Brand and model of each device: HouseMind asks the language model for the technical data and
+      proposes them; only brand and model leave the home, no data of the home. Without a network the values are typed
+      by hand. Where each device is goes on the next step, the map.</p>
     <div id="device-list"></div>
     <datalist id="controls"></datalist>
     <div class="actions">
       <select id="new-device-kind"></select>
-      <button id="add-device" type="button">Aggiungi un dispositivo</button>
+      <button id="add-device" type="button">Add a device</button>
+    </div>
+  </section>
+
+  <section id="step-map" class="step" hidden>
+    <h2>Map of the home</h2>
+    <p class="hint">Draw the floors and the rooms, then drag each device where it is: its room and floor follow from
+      the map. The dashboard shows the same map with the devices that run this hour. Only shown, never planned.</p>
+    <div class="floor-tabs" id="map-floors" role="tablist" aria-label="Floors of the home"></div>
+    <div class="plan" id="map-plan"></div>
+    <div class="plan-tools">
+      <div class="plan-add">
+        <h3>Add to this floor</h3>
+        <p class="hint" id="map-missing"></p>
+        <div class="catalog" id="map-catalog"></div>
+        <div class="actions">
+          <button id="map-add-room" type="button">+ Room</button>
+          <button id="map-reset" type="button">Draw again from the devices</button>
+        </div>
+      </div>
+      <div class="plan-detail" id="map-detail"></div>
     </div>
   </section>
 
   <section id="step-rules" class="step" hidden>
-    <h2>Regole</h2>
-    <p class="hint">Solo le regole dei dispositivi presenti, con valori di base. Un profilo sposta tutti i valori insieme;
-      poi si può cambiare ogni valore. A ogni modifica salvata il piano si ricalcola.</p>
+    <h2>Rules</h2>
+    <p class="hint">Only the rules of the devices in the home, with base values. A profile moves all the values
+      together; then each value can be changed. Every saved change makes the plan again.</p>
+    <p class="hint" id="rules-units" hidden>The temperatures of the rules are in °C: 18 °C = 64 °F, 20 °C = 68 °F,
+      22 °C = 72 °F, 24 °C = 75 °F, 26 °C = 79 °F; a difference of 1 °C is 1.8 °F. Pages and messages show °F.</p>
     <div id="profiles" class="actions"></div>
     <div id="rule-list"></div>
-    <h3>Quanto costa ogni regola</h3>
-    <p class="hint">HouseMind rifà un piano al giorno delle ultime due settimane senza ciascuna regola: la differenza
-      della bolletta, su un mese, è quanto costa tenerla (negativa: quanto fa risparmiare).</p>
-    <button id="rule-costs-run" type="button">Stima</button>
-    <div id="rule-costs"></div>
-    <h3>Peso del comfort nel piano</h3>
-    <p class="hint">Quanto il piano rinuncia al risparmio per restare nelle fasce di temperatura e umidità e per non far
-      mancare l'acqua calda. Le fasce restano quelle delle regole.</p>
+    <h3>Weight of comfort in the plan</h3>
+    <p class="hint">How much saving the plan gives up to stay in the temperature and humidity bands and to keep hot
+      water available. The bands stay those of the rules.</p>
     <div id="comfort-levels" class="actions"></div>
-    <h2>Casa vuota e notte</h2>
-    <p class="hint">Le fonti trovate in Home Assistant: scegli quali usare e in che ordine; decide la prima attiva che
-      risponde. HouseMind legge solo lo stato, mai la posizione. Le fonti personali partono spente e si usano solo con il
-      consenso delle persone interessate.</p>
+    <h3>Home empty and night</h3>
+    <p class="hint">The sources found in Home Assistant: choose which to use and in what order; the first enabled one
+      that answers decides. HouseMind reads only the state, never the location. Personal sources start off and are used
+      only with the consent of the people concerned.</p>
     <div id="presence"></div>
     <div class="actions">
-      <button id="presence-preview-button" type="button">Cosa avrebbe deciso HouseMind la notte scorsa</button>
-      <button id="save-rules" type="button">Salva le regole</button>
+      <button id="presence-preview-button" type="button">What HouseMind would have decided last night</button>
     </div>
+    <!-- HOUSE-158: in the setup the rules are saved with the home file, from the summary: no button of their own -->
+    <p class="hint">The rules are saved with the home file, in the summary.</p>
     <div id="presence-preview"></div>
   </section>
 
   <section id="step-summary" class="step" hidden>
-    <h2>Riepilogo</h2>
+    <h2>Summary</h2>
     <div id="summary"></div>
-    <button id="save" type="button">Salva il file della casa</button>
-    <a id="download" hidden download="home.yaml">Scarica il file della casa</a>
-    <h3>Assistente (facoltativo)</h3>
-    <p class="hint">Un LLM a scelta, con un'API compatibile con le chat completions (un fornitore o un server locale).
-      La chiave resta tra i segreti dell'add-on, non nel file della casa. Senza LLM HouseMind funziona lo stesso e
-      risponde con testi semplici.</p>
-    <div class="grid">
-      <label>Indirizzo dell'API <input id="llm-url" placeholder="https://…/v1"></label>
-      <label>Modello <input id="llm-model"></label>
-      <label>Chiave <input id="llm-key" type="password" autocomplete="off"></label>
-      <label>Prezzo per 1000 token (€) <input id="llm-price" type="number" step="0.0001" min="0"></label>
-      <label>Limite di spesa al mese (€) <input id="llm-limit" type="number" step="0.5" min="0"></label>
+    <div class="save-row">
+      <button id="save" type="button" class="primary">Save the home file</button>
+      <a id="download" hidden download="home.yaml">Download the home file</a>
     </div>
-    <p id="llm-state" class="hint"></p>
-    <button id="llm-save" type="button">Salva l'assistente</button>
+    <div id="next-steps" class="card optional" hidden></div>
+    <div class="card optional">
+      <h3>Better forecasts with a PC of the home (optional)</h3>
+      <p class="hint">A PC of the home with Docker can study the forecasts on the data of this home now and then, at night
+        and at the lowest priority, and send back a better model; the data leave it once the study is done. After saving,
+        the <a href="admin.html">control page</a> guides the pairing step by step.</p>
+    </div>
   </section>
 
   <section id="step-history" class="step" hidden>
-    <h2>Storico CSV (facoltativo)</h2>
-    <p class="hint">Uno storico più vecchio di quello di Home Assistant, come la curva a 15 minuti del distributore o
-      l'export dell'inverter, fa arrivare prima le previsioni del modello. Si carica dopo aver salvato il file della
-      casa; dove CSV e Home Assistant coprono lo stesso periodo vale Home Assistant.</p>
+    <h2>CSV history (optional, after saving)</h2>
+    <p class="hint">A history older than that of Home Assistant, such as the 15-minute curve of the distributor or
+      the export of the inverter, brings the forecasts of the model sooner. Readings every 15 minutes or finer serve
+      both models; hourly readings serve only the 24-hour model. It is uploaded after the home file is saved; where the
+      CSV and Home Assistant cover the same period, Home Assistant wins.</p>
+    <!-- HOUSE-158: the file can be chosen once the home is saved and HouseMind has started with it -->
+    <p id="csv-wait" class="result working" role="status" hidden></p>
     <input id="csv-file" type="file" accept=".csv,text/csv">
     <div id="csv-mapping"></div>
-    <h3>File importati</h3>
+    <p id="csv-result" class="result" role="status" hidden></p>
+    <h3>Imported files</h3>
     <ul id="csv-imports"></ul>
+    <p class="finish"><a class="button-primary big" href="admin.html">Go to the control panel →</a></p>
   </section>
 
   <footer>
-    <button id="back" type="button">Indietro</button>
-    <button id="next" type="button">Avanti</button>
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button" class="primary">Next</button>
   </footer>
 </main>
 <script src="setup.js"></script>
 <script src="devices.js"></script>
 <script src="rules.js"></script>
+<script src="homemap.js"></script>
+<script src="map.js"></script>
 <script src="llm.js"></script>
 </body>
 </html>

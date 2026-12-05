@@ -16,7 +16,16 @@ import yaml
 
 from pydantic import ValidationError
 
-from housemind.common.config import FORMAT_VERSION, UNITS, ConfigError, Device, HouseConfig, Kind, load_config
+from housemind.common.config import (
+    FORMAT_VERSION,
+    UNITS,
+    ConfigError,
+    Device,
+    HomeMap,
+    HouseConfig,
+    Kind,
+    load_config,
+)
 from housemind.common.devices import BOXES, DEVICE_BOXES
 
 # Example contract the page starts from: Italian time bands, editable (D-32).
@@ -133,7 +142,7 @@ def home_file(draft):
         if role and role not in section:
             section[role] = sensor_entry(entity, sensors)
     tariff = {k: v for k, v in (draft.get("tariff") or EXAMPLE_TARIFF).items() if v not in (None, "")}
-    return {
+    found = {
         "version": FORMAT_VERSION,
         "home": {k: v for k, v in draft.get("home", {}).items() if v not in (None, "")},
         "tariff": tariff,
@@ -142,6 +151,29 @@ def home_file(draft):
             {k: v for k, v in d.items() if k in Device.model_fields and v not in (None, "", [])} for d in devices
         ],
     }
+    if draft.get("map"):
+        found["map"] = map_of(draft["map"], found["devices"])
+    return found
+
+
+def map_of(drawn, devices):
+    """The map of the page (HOUSE-141), without the devices removed since; room and floor of each device follow it."""
+    ids = {d["id"] for d in devices}
+    floors = [
+        {**f, "items": [i for i in f.get("items", []) if i.get("device") is None or i["device"] in ids]}
+        for f in drawn.get("floors", [])
+    ]
+    try:
+        placed = HomeMap.model_validate({"floors": floors})
+    except ValidationError:
+        return {"floors": floors}  # the check of the whole file says what is wrong
+    for device in devices:
+        device.pop("room", None)
+        device.pop("floor", None)
+        where = placed.place_of(device["id"])
+        if where:
+            device.update({k: v for k, v in zip(("room", "floor"), where, strict=True) if v})
+    return {"floors": floors}
 
 
 def box_problems(draft):
@@ -152,19 +184,19 @@ def box_problems(draft):
     for box, entities in draft.get("boxes", {}).items():
         rule = BOXES.get(box)
         if rule is None:
-            problems.append(f"riquadro sconosciuto: {box}")
+            problems.append(f"unknown box: {box}")
             continue
         if not rule["many"] and len(entities) > 1:
-            problems.append(f"{box}: un solo sensore, ce ne sono {len(entities)}")
+            problems.append(f"{box}: one sensor only, there are {len(entities)}")
         for entity in entities:
             info = sensors.get(entity, {})
             kind = info.get("kind")
             if kind not in {str(k) for k in rule["kinds"]}:
-                problems.append(f"{entity}: un sensore di tipo {kind} non va in {box}")
+                problems.append(f"{entity}: a sensor of kind {kind} does not go in {box}")
             elif info.get("unit") not in UNITS[Kind(kind)]:
-                problems.append(f"{entity}: unità {info.get('unit')!r} non accettata per {kind}")
+                problems.append(f"{entity}: unit {info.get('unit')!r} not accepted for {kind}")
             if entity in seen:
-                problems.append(f"{entity} è sia in {seen[entity]} sia in {box}: un riquadro per sensore")
+                problems.append(f"{entity} is both in {seen[entity]} and in {box}: one box per sensor")
             seen[entity] = box
     return problems
 
@@ -178,8 +210,8 @@ def warnings_of(draft, home):
     submeters = [s["source"] for s in home["sensors"].get("submeters", [])]
     if consumption.get("from") == "submeters":
         found.append(
-            "Manca il consumo totale: la somma dei sottocontatori lascia fuori i carichi non misurati,"
-            " che HouseMind non vedrà."
+            "The total consumption is missing: the sum of the submeters leaves out the loads not measured,"
+            " which HouseMind will not see."
         )
     total = means.get(consumption.get("source")) if "source" in consumption else None
     parts = [means.get(s) for s in submeters]
@@ -187,15 +219,15 @@ def warnings_of(draft, home):
         share = sum(parts) / total
         if share > DOUBLE_COUNT:
             found.append(
-                f"I sottocontatori sommano il {share:.0%} del consumo totale nelle ultime 24 ore:"
-                " qualche carico è contato due volte."
+                f"The submeters add up to {share:.0%} of the total consumption in the last 24 hours:"
+                " some load is counted twice."
             )
         else:
-            found.append(f"I sottocontatori coprono il {share:.0%} del consumo nelle ultime 24 ore.")
+            found.append(f"The submeters cover {share:.0%} of the consumption in the last 24 hours.")
     if boxes.get("pv") and not boxes.get("grid_export"):
-        found.append("C'è il fotovoltaico ma non l'immissione in rete: l'energia venduta sarà stimata dal bilancio.")
+        found.append("There are solar panels but no grid export: the energy sold will be estimated from the balance.")
     if not home["tariff"].get("contracted_kw"):
-        found.append("Senza potenza impegnata il piano non ha un limite sul prelievo dalla rete.")
+        found.append("Without contracted power the plan has no limit on the grid import.")
     return found
 
 
@@ -246,13 +278,13 @@ def touched(old, new):
         new_devices, old_devices = now["devices"] - was["devices"], was["devices"] - now["devices"]
         if not (added or removed or new_devices or old_devices):
             continue
-        reasons = [f"sensore nuovo {s}" for s in sorted(added)] + [f"sensore tolto {s}" for s in sorted(removed)]
-        reasons += [f"dispositivo nuovo {d}" for d, _ in sorted(new_devices)]
-        reasons += [f"dispositivo tolto {d}" for d, _ in sorted(old_devices)]
+        reasons = [f"new sensor {s}" for s in sorted(added)] + [f"sensor removed {s}" for s in sorted(removed)]
+        reasons += [f"new device {d}" for d, _ in sorted(new_devices)]
+        reasons += [f"device removed {d}" for d, _ in sorted(old_devices)]
         replaced = len(added) == len(removed) > 0 and not new_devices and not old_devices
         found.append({"quantity": quantity, "reasons": reasons, "replaced": replaced})
     for device, mode in sorted(switched.items()):  # a switch of the heat pump touches only the heat pump (D-67)
-        reason = f"{device} {'gestita da HouseMind' if mode == 'managed' else 'prevista, con il suo termostato'}"
+        reason = f"{device} {'run by HouseMind' if mode == 'managed' else 'forecast, with its own thermostat'}"
         change = next((c for c in found if c["quantity"] == "heat_pump"), None)
         if change is None:
             change = {"quantity": "heat_pump", "reasons": [], "replaced": False}
@@ -261,6 +293,17 @@ def touched(old, new):
         change["replaced"] = False
         change["mode"] = mode
     return found
+
+
+def plain(err):
+    """A mistake of the draft as the page tells it: in plain words where it can, else where it is (HOUSE-149)."""
+    loc = [str(x) for x in err["loc"]]
+    if loc[:1] == ["map"] and loc[-1] == "name":
+        what = "A room" if "rooms" in loc else "A floor" if "floors" in loc and len(loc) == 4 else "Something"
+        return f"{what} on the map has no name, or a name with < > &: give it one in the Map step."
+    if loc[:1] == ["map"]:
+        return f"The map: {err['msg'].removeprefix('Value error, ')}. Fix it in the Map step."
+    return f"{'.'.join(loc) or 'file'}: {err['msg']}"
 
 
 def check(draft, current=None):
@@ -272,19 +315,19 @@ def check(draft, current=None):
     errors = box_problems(draft)
     if home["sensors"]["consumption"].get("from") == "submeters" and not home["sensors"].get("submeters"):
         errors.append(
-            "Manca il consumo della casa: serve un sensore del consumo totale, il prelievo dalla rete"
-            " o almeno un sottocontatore."
+            "The consumption of the home is missing: a sensor of the total consumption, the grid import"
+            " or at least one submeter is needed."
         )
     if not home["devices"]:
-        errors.append("Serve almeno un dispositivo da pianificare.")
+        errors.append("At least one device to plan is needed.")
     for device in draft.get("devices", []):
         if device.get("unconfirmed"):  # limits proposed by the assistant wait for the user (D-35)
-            errors.append(f"{device.get('id')}: conferma i valori proposti da marca e modello, o correggili.")
+            errors.append(f"{device.get('id')}: confirm the values proposed from brand and model, or correct them.")
     if not errors:
         try:
             HouseConfig.model_validate(home)
         except ValidationError as e:
-            errors += [f"{'.'.join(map(str, err['loc'])) or 'file'}: {err['msg']}" for err in e.errors()]
+            errors += [plain(err) for err in e.errors()]
     return {
         "home": home,
         "errors": errors,

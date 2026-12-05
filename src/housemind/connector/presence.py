@@ -11,7 +11,15 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from housemind.common.events import PRESENCE_UPDATED, PresenceUpdated, Span
-from housemind.common.presence import check_presence, decide, usable
+from housemind.common.presence import (
+    AWAY_SWITCH_NAME,
+    DEFAULT_SCHEDULE,
+    NIGHT_BUTTON,
+    check_presence,
+    decide,
+    next_wake,
+    usable,
+)
 from housemind.connector.annotations import OPEN_END
 from housemind.connector.readings import utc_text
 from housemind.connector.setup import SetupReads
@@ -77,6 +85,81 @@ def empty_periods(db):
     return found
 
 
+def night_button(db, now):
+    """{"on", "until", "by"}: whether HouseMind's night button holds, and until when (HOUSE-148)."""
+    row = db.execute("SELECT until, by FROM night_button WHERE id = 1").fetchone()
+    if row is None or datetime.fromisoformat(row["until"]) <= now:
+        return {"on": False, "until": None, "by": None}
+    return {"on": True, "until": row["until"], "by": row["by"]}
+
+
+def press_night(db, on, now, tz, by=None):
+    """Press the night button (until the next wake-up of the sleep schedule) or release it."""
+    with db:
+        db.execute("DELETE FROM night_button")
+        if on:
+            choice = choice_of(db)
+            schedule = (choice or {}).get("night", {}).get("schedule") or DEFAULT_SCHEDULE
+            until = next_wake(schedule, now.astimezone(tz))
+            db.execute(
+                "INSERT INTO night_button (id, pressed_at, until, by) VALUES (1, ?, ?, ?)",
+                (utc_text(now), utc_text(until), by),
+            )
+    return night_button(db, now)
+
+
+NO_CHOICE = {"away": {"sources": [], "people": "all"}, "night": {"sources": [], "schedule": DEFAULT_SCHEDULE}}
+
+
+def away_switch(db):
+    """The home empty switch of HouseMind (HOUSE-156): None if never pressed; "away" None when it follows the sources."""
+    row = db.execute("SELECT away, pressed_at, by, source FROM away_switch WHERE id = 1").fetchone()
+    return dict(row) if row else None
+
+
+def press_away(db, away, now, by=None):
+    """Hold home empty (True) or home lived in (False) by hand; the next reading of the sources notes their answer."""
+    with db:
+        db.execute(
+            "INSERT OR REPLACE INTO away_switch (id, away, pressed_at, by, source) VALUES (1, ?, ?, ?, NULL)",
+            (int(bool(away)), utc_text(now), by),
+        )
+    return away_view(db)
+
+
+def sources_say(found):
+    """What the sources of Home Assistant answered: "away", "home", or "none" when no source answered."""
+    return "none" if found["away_by"] is None else ("away" if found["away"] else "home")
+
+
+def with_switch(db, found):
+    """The decision with the switch: it holds until the sources change their answer from the one at the press."""
+    switch = away_switch(db)
+    if switch is None or switch["away"] is None:
+        return found
+    said = sources_say(found)
+    if switch["source"] is None:  # the first reading after the press
+        with db:
+            db.execute("UPDATE away_switch SET source = ? WHERE id = 1", (said,))
+    elif switch["source"] != said:  # the alarm was set or unset, someone came home: the sources lead again
+        with db:
+            db.execute("UPDATE away_switch SET away = NULL WHERE id = 1")
+        return found
+    return {**found, "away": bool(switch["away"]), "away_by": AWAY_SWITCH_NAME}
+
+
+def away_view(db):
+    """{"away", "by", "manual", "has_source"} for the pages: the switch held by hand, else the last decision."""
+    choice = choice_of(db)
+    switch = away_switch(db)
+    has_source = bool(choice and declared(choice))
+    if switch is not None and switch["away"] is not None:
+        return {"away": bool(switch["away"]), "by": switch["by"], "manual": True, "has_source": has_source}
+    last = db.execute("SELECT away, away_by FROM presence_log ORDER BY at DESC LIMIT 1").fetchone()
+    away = bool(last and last["away"])
+    return {"away": away, "by": last["away_by"] if away else None, "manual": False, "has_source": has_source}
+
+
 class Presence:
     def __init__(self):
         self.sent = None  # (away, night) and the hour of the last message
@@ -84,8 +167,12 @@ class Presence:
     def __call__(self, service, now, ha):
         """Read the chosen sources, decide, and send when something changed or an hour has passed."""
         choice = choice_of(service.db)
+        switch = away_switch(service.db)
         if choice is None:
-            return None
+            if switch is None:
+                return None
+            choice = NO_CHOICE  # the switch alone, before any rules were saved
+        button = night_button(service.db, now)
         entities = watched(choice)
         states = {}
         if entities:
@@ -93,7 +180,9 @@ class Presence:
             states = {
                 s["entity_id"]: s.get("state") for s in SetupReads(ha).call("get_states") if s["entity_id"] in wanted
             }
-        found = decide(choice, states, now.astimezone(ZoneInfo(service.config.home.timezone)))
+        if button["on"]:
+            states[NIGHT_BUTTON] = "on"
+        found = with_switch(service.db, decide(choice, states, now.astimezone(ZoneInfo(service.config.home.timezone))))
         changed = record(service.db, now, found)
         key = (found["away"], found["night"])
         if not changed and self.sent is not None and self.sent[0] == key and now - self.sent[1] < EVERY:
@@ -101,7 +190,7 @@ class Presence:
         event = PresenceUpdated(
             source=service.name,
             at=now,
-            declared=declared(choice),
+            declared=declared(choice) or switch is not None,  # a switch once used is a source (HOUSE-156)
             away=found["away"],
             night=found["night"],
             away_by=found["away_by"],

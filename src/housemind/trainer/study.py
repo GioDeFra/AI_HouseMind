@@ -29,6 +29,7 @@ import numpy as np
 
 import housemind
 from housemind.common.times import floor
+from housemind.forecaster import features as feature_lists
 from housemind.forecaster.data import KIND, Home, build_inputs, weather_arrays
 from housemind.forecaster.features import (
     DRIFT_FEATURES,
@@ -38,6 +39,7 @@ from housemind.forecaster.features import (
     LEVEL_FEATURE,
     table,
 )
+from housemind.trainer.station import processors
 from housemind.forecaster.metrics import reference, scores
 from housemind.forecaster.model import (
     PARAMS,
@@ -62,7 +64,21 @@ WINDOWS = {"180 days": 180, "365 days": 365, "all": None}
 MAX_TREES, EARLY_STOPPING = 3000, 50
 TRIALS = 30
 ISSUE_EVERY = {"24h": 2 * HOUR, "2h": HOUR}  # a forecast every two hours keeps a year of rows small enough
-RECENT = timedelta(days=28)  # the "current" data of the drift report
+# the drift report (HOUSE-159): the last two weeks against the same two weeks a year before, or the two weeks before
+# when there is no year yet; the calendar is left out (it changes by itself), and the data have changed only when
+# at least DRIFT_SHARE of the other features did
+RECENT = timedelta(days=14)
+YEAR_AGO = timedelta(days=364)  # 52 weeks: the same weekdays
+DRIFT_SHARE = 0.3
+MIN_DRIFT_ROWS = 50
+# the features that only read the clock and the holidays: never compared, they change by themselves
+CALENDAR = {
+    f.name
+    for value in vars(feature_lists).values()
+    if isinstance(value, list)
+    for f in value
+    if isinstance(f, feature_lists.Feature) and f.needs <= {"calendar", "holidays"}
+}
 
 
 def search_space(trial):
@@ -104,13 +120,14 @@ def unpack(payload):
         payload.get("longitude"),
         payload.get("holidays"),
         presence=presence is not None,
+        weather=payload.get("use_weather", True),
     )
     now = datetime.fromisoformat(payload["now"])
     obs = {datetime.fromisoformat(t): kw for t, kw in payload["observations"]}
     extra = {
         name: {datetime.fromisoformat(t): v for t, v in values} for name, values in (payload.get("extra") or {}).items()
     }
-    weather = weather_arrays([(row[1], row[0], row[2], row[3]) for row in payload["weather"]])
+    weather = weather_arrays([(row[1], row[0], row[2], row[3]) for row in payload["weather"]]) if home.weather else None
     known = [t for t, v in obs.items() if v is not None]
     if not known:
         return None
@@ -200,6 +217,8 @@ def choose_window(rows, spec, folds, inputs, now, since_change, params):
         result = scored(rows, q, fold_of >= 0)
         if result is not None:
             results[name] = result["pinball"]
+    if not results:  # no fold has a day to score: the history ends long before now (HOUSE-155)
+        return None
     best = min(results, key=results.get)
     return best, windows[best], results
 
@@ -215,7 +234,7 @@ def tune(rows, spec, folds, inputs, window, since_change, storage, name, trials,
     check = subset(rows, (rows["issue"] >= validation) & (rows["target"] + length_of(spec) <= evaluation))
 
     def objective(trial):
-        params = {**PARAMS, **search_space(trial), "nthread": os.cpu_count() or 2, "seed": seed}
+        params = {**PARAMS, **search_space(trial), "nthread": processors(), "seed": seed}
         parts = fit_parts(fit_on, spec, params, MAX_TREES, inputs.step, valid=check, early_stopping=EARLY_STOPPING)
         trial.set_user_attr("trees", [part["trees"] for part in parts])
         q = predict_parts({"spec": spec, "parts": parts}, check)
@@ -256,7 +275,7 @@ def compare_on_last_fold(rows, spec, inputs, tuning, window, since_change, seed)
     test = rows["issue"] >= evaluation
     found = {}
     for name in ("fixed", "best"):
-        params = {**PARAMS, **tuning[name]["params"], "nthread": os.cpu_count() or 2, "seed": seed}
+        params = {**PARAMS, **tuning[name]["params"], "nthread": processors(), "seed": seed}
         trees = [{k: v or ROUNDS for k, v in t.items()} for t in tuning[name]["trees"]]
         model = {"spec": spec, "parts": fit_parts(known, spec, params, ROUNDS, inputs.step, trees=trees)}
         tested = subset(rows, test)
@@ -353,23 +372,52 @@ def frame(rows, names):
     return pd.DataFrame({name: rows[name] for name in names if name in rows})
 
 
+def drift_periods(rows, inputs, now):
+    """(recent, reference, against): masks of the rows of the last two weeks and of the weeks they are compared
+    with, the same ones a year before if the history has them, else the two weeks before."""
+    end = floor(now, HOUR)
+    issue = rows["issue"]
+    recent = issue >= inputs.position(end - RECENT)
+    year = (issue >= inputs.position(end - YEAR_AGO - RECENT)) & (issue < inputs.position(end - YEAR_AGO))
+    if year.sum() >= MIN_DRIFT_ROWS:
+        return recent, year, "the same two weeks a year ago"
+    before = (issue >= inputs.position(end - 2 * RECENT)) & ~recent
+    return recent, before, "the two weeks before"
+
+
 def drift_report(rows, spec, inputs, now, path):
-    """Evidently's data drift report of every feature, the last 4 weeks against the rest (D-56)."""
+    """Evidently's data drift report (D-56, HOUSE-159): (path, verdict) or (None, None). The verdict says, in plain
+    words for the page of the PC, whether the data of the home have changed."""
     os.environ.setdefault("DO_NOT_TRACK", "1")  # no usage statistics leave the PC
     try:
         from evidently import Dataset, DataDefinition, Report
         from evidently.presets import DataDriftPreset
     except ImportError:
-        return None
-    recent = rows["issue"] >= inputs.position(floor(now, HOUR) - RECENT)
-    if recent.sum() < 50 or (~recent).sum() < 50:
-        return None
-    names = [n for n in spec.features if n in rows and np.isfinite(rows[n]).any()]
+        return None, None
+    recent, base, against = drift_periods(rows, inputs, now)
+    if recent.sum() < MIN_DRIFT_ROWS or base.sum() < MIN_DRIFT_ROWS:
+        return None, None
+    # the calendar changes by itself; a feature empty in either period cannot be compared
+    names = [
+        n
+        for n in spec.features
+        if n in rows and n not in CALENDAR and all(np.isfinite(rows[n][part]).any() for part in (recent, base))
+    ]
+    if not names:
+        return None, None
     definition = DataDefinition(numerical_columns=names)
     current = Dataset.from_pandas(frame(subset(rows, recent), names), data_definition=definition)
-    past = Dataset.from_pandas(frame(subset(rows, ~recent), names), data_definition=definition)
-    Report([DataDriftPreset()]).run(current, past).save_html(str(path))
-    return path
+    past = Dataset.from_pandas(frame(subset(rows, base), names), data_definition=definition)
+    try:
+        snapshot = Report([DataDriftPreset(drift_share=DRIFT_SHARE)]).run(current, past)
+        snapshot.save_html(str(path))
+        counted = next(m["value"] for m in snapshot.dict()["metrics"] if "DriftedColumnsCount" in m["metric_name"])
+    except (ValueError, TypeError, ZeroDivisionError, KeyError, StopIteration) as e:  # an extra: never in the way
+        log.warning("drift report not made: %s", e)
+        return None, None
+    share = float(counted["share"])
+    verdict = {"share": round(share, 3), "columns": len(names), "changed": share >= DRIFT_SHARE, "against": against}
+    return path, verdict
 
 
 def log_to_mlflow(report, files):
@@ -429,9 +477,12 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
     if not folds:
         return None
     digest = data_hash(payload)
-    fixed = {**PARAMS, "nthread": os.cpu_count() or 2, "seed": seed}
+    fixed = {**PARAMS, "nthread": processors(), "seed": seed}
 
-    window_name, window, windows = choose_window(rows, spec, folds, inputs, now, since_change, fixed)
+    chosen_window = choose_window(rows, spec, folds, inputs, now, since_change, fixed)
+    if chosen_window is None:
+        return None
+    window_name, window, windows = chosen_window
     log.info("%s %s: window %s (%s)", quantity, horizon, window_name, {k: round(v, 4) for k, v in windows.items()})
     kept, extras = choose_extras(rows, spec, folds, inputs, window, since_change, fixed, quantity, seed)
     if extras is not None:  # from here on the model reads only the extra sensors that help (HOUSE-109)
@@ -524,8 +575,9 @@ def run_study(payload, state_dir, minutes=120, trials=TRIALS, seed=0, clock=time
     }
     files = []
     report_file = state_dir / f"report-{quantity}-{horizon}.json"
-    drift = drift_report(rows, spec, inputs, now, state_dir / f"drift-{quantity}-{horizon}.html")
+    drift, verdict = drift_report(rows, spec, inputs, now, state_dir / f"drift-{quantity}-{horizon}.html")
     report["drift_report"] = drift.name if drift else "Evidently not installed or too few rows"
+    report["drift"] = verdict
     report_file.write_text(json.dumps(report, indent=2))
     files.append(report_file)
     if drift:

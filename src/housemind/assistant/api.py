@@ -2,17 +2,20 @@
 user chooses (D-71), the answers to the family's questions and the text of the notifications (D-72)."""
 
 import sqlite3
+from zoneinfo import ZoneInfo
 
+from housemind.common.store import BUSY_S
 from housemind.assistant.explain import answer, context_of, write
 from housemind.assistant.limits import Limits, LlmUnavailable
 from housemind.assistant.llm import Llm, month_spend, save_settings
 from housemind.common.api import Api, ApiError, Client
+from housemind.common.config import ConfigError, load_config
 
 
 class AssistantApi:
-    def __init__(self, settings, limits=None, llm=None, clients=None):
+    def __init__(self, settings, limits=None, llm=None, clients=None, redact=None):
         self.settings = settings
-        self.llm = llm or Llm(settings.data_dir)
+        self.llm = llm or Llm(settings.data_dir, redact=redact)
         self.limits = limits or Limits(llm=self.llm)
         key = settings.api_key()
         self.clients = clients or {name: Client(url, key) for name, url in settings.api_urls.items()}
@@ -28,7 +31,7 @@ class AssistantApi:
         return api
 
     def db(self):
-        db = sqlite3.connect(self.settings.database("assistant"))
+        db = sqlite3.connect(self.settings.database("assistant"), timeout=BUSY_S)
         db.row_factory = sqlite3.Row
         return db
 
@@ -38,7 +41,7 @@ class AssistantApi:
         try:
             return self.limits.propose(db, body.get("kind"), body.get("brand"), body.get("model"))
         except LlmUnavailable as e:
-            raise ApiError(503, f"{e}: inserisci i valori a mano") from None
+            raise ApiError(503, f"{e}: enter the values by hand") from None
         finally:
             db.close()
 
@@ -67,10 +70,20 @@ class AssistantApi:
         except (KeyError, ApiError):
             return None
 
+    def timezone(self):
+        """The home's time zone, for the hours of the answers; None before the setup."""
+        try:
+            return ZoneInfo(load_config(self.settings.house_config).home.timezone)
+        except (AttributeError, ConfigError, OSError, ValueError):
+            return None
+
     def chat(self, request):
-        """An answer to the family's question, from the plan of now."""
+        """An answer to the family's question, from the plan of now. Only the question is read from the body."""
         context = context_of(
-            self.part("planner", "/dashboard"), self.part("planner", "/rules"), self.part("forecaster", "/forecasts")
+            self.part("planner", "/dashboard"),
+            self.part("planner", "/rules"),
+            self.part("forecaster", "/forecasts"),
+            self.timezone(),
         )
         db = self.db()
         try:

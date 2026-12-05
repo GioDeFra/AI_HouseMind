@@ -1,19 +1,22 @@
 """Setup of home, contract and sensors from a page (HOUSE-86, D-32, D-33, D-34)."""
 
 import json
+import re
 from datetime import timedelta
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import pytest
-from conftest import EXAMPLE
+from conftest import EXAMPLE, ROOT
 from test_probe import NOW, FakeHomeAssistant, ms
 
 from housemind.common.api import Api, ApiError, Client
-from housemind.common.config import load_config
+from housemind.common.config import Kind, load_config
+from housemind.common.holidays import FIXED
 from housemind.common.service import Service
 from housemind.common.settings import Settings
-from housemind.connector.setup import SetupReads, home_assistant_view, users
+from housemind.connector.probe import Candidate
+from housemind.connector.setup import SetupReads, home_assistant_view, propose, users
 from housemind.web import setup
 from housemind.web.schema import MIGRATIONS
 from housemind.web.server import Web
@@ -68,6 +71,8 @@ def test_the_boxes_start_from_the_energy_panel_and_the_names():
         "longitude": 9.18,
         "timezone": "Europe/Berlin",
         "holidays": "DE",
+        "currency": "EUR",  # proposed from Home Assistant (HOUSE-145)
+        "units": "metric",
     }
     # sensors with problems are never proposed
     assert not any("old_meter" in e or "broken" in e for entities in boxes.values() for e in entities)
@@ -105,6 +110,79 @@ def draft(**changes):
     return base
 
 
+def drawn_map(*items):
+    rooms = [{"id": "r1", "name": "Laundry", "x": 40, "y": 40, "w": 300, "h": 200}]
+    return {"floors": [{"id": "f1", "name": "Ground floor", "rooms": rooms, "items": list(items)}]}
+
+
+def test_the_map_gives_the_room_and_floor_of_each_device(tmp_path):
+    # HOUSE-141: the map drawn in the setup goes into the home file; room and floor follow where the device is
+    washer = {"id": "i1", "device": "washer", "x": 100, "y": 100}
+    fridge = {"id": "i2", "thing": "fridge", "name": "Old fridge", "x": 600, "y": 400}
+    result = setup.check(draft(map=drawn_map(washer, fridge)))
+    assert result["errors"] == []
+    (device,) = result["home"]["devices"]
+    assert (device["room"], device["floor"]) == ("Laundry", "Ground floor")
+    assert result["home"]["map"]["floors"][0]["items"] == [washer, fridge]
+    path = tmp_path / "home.yaml"
+    setup.write_home(path, result["home"])
+    assert load_config(path).map.place_of("washer") == ("Laundry", "Ground floor")
+    assert setup.current(path)["map"] == result["home"]["map"]  # the setup opens again on the same map
+    # out of every room, the device keeps only its floor
+    outside = setup.check(draft(map=drawn_map({**washer, "x": 600, "y": 400})))["home"]["devices"][0]
+    assert "room" not in outside and outside["floor"] == "Ground floor"
+    # a device removed from the home leaves the map with it
+    gone = setup.check(draft(map=drawn_map({**washer, "device": "dryer"}, fridge)))
+    assert gone["errors"] == [] and gone["home"]["map"]["floors"][0]["items"] == [fridge]
+
+
+def test_a_wrong_map_is_never_written():
+    washer = {"id": "i1", "device": "washer", "x": 100, "y": 100}
+    for wrong in (
+        drawn_map(washer, {**washer, "id": "i2"}),  # the same device twice
+        drawn_map({**washer, "thing": "tv"}),  # a device and a thing at once
+        drawn_map({"id": "i3", "thing": "sofa", "x": 10, "y": 10}),  # not a thing of the map
+        {
+            "floors": [
+                {
+                    **drawn_map()["floors"][0],
+                    "rooms": [{"id": "r1", "name": "Big", "x": 900, "y": 0, "w": 300, "h": 100}],
+                }
+            ]
+        },
+        {
+            "floors": [
+                {**drawn_map()["floors"][0], "rooms": [{"id": "r1", "name": "<b>", "x": 0, "y": 0, "w": 100, "h": 100}]}
+            ]
+        },
+        {"floors": []},
+        # HOUSE-146: a room beyond the outline of its floor
+        {"floors": [{**drawn_map()["floors"][0], "outline": {"x": 100, "y": 100, "w": 300, "h": 300}}]},
+    ):
+        assert setup.check(draft(map=wrong))["errors"], wrong
+    # HOUSE-149: said in plain words
+    unnamed = {
+        "floors": [
+            {**drawn_map()["floors"][0], "rooms": [{"id": "r1", "name": "", "x": 0, "y": 0, "w": 100, "h": 100}]}
+        ]
+    }
+    assert setup.check(draft(map=unnamed))["errors"] == [
+        "A room on the map has no name, or a name with < > &: give it one in the Map step."
+    ]
+    inside = {"floors": [{**drawn_map()["floors"][0], "outline": {"x": 20, "y": 20, "w": 1060, "h": 640}}]}
+    assert setup.check(draft(map=inside))["errors"] == []
+
+
+def test_without_a_map_the_room_typed_before_stays():
+    # home files written before HOUSE-141 keep the room and floor typed for each device
+    devices = [{**d, "room": "Laundry", "floor": "Ground floor"} for d in setup.check(draft())["home"]["devices"]]
+    result = setup.check(draft(devices=devices))
+    assert result["errors"] == [] and "map" not in result["home"]
+    assert {(d["room"], d["floor"]) for d in result["home"]["devices"]} == {("Laundry", "Ground floor")}
+    wrong = setup.check(draft(devices=[{**devices[0], "room": "<script>"}]))
+    assert any("room" in e for e in wrong["errors"])
+
+
 @pytest.mark.requirement("RF-04")
 def test_a_draft_becomes_a_valid_home_file(tmp_path):
     result = setup.check(draft())
@@ -114,7 +192,7 @@ def test_a_draft_becomes_a_valid_home_file(tmp_path):
     assert home["sensors"]["submeters"] == [{"source": "sensor.washer_power", "kind": "power", "unit": "W"}]
     assert home["sensors"]["indoor_temperature"]["source"] == "sensor.living_temperature"
     assert home["devices"] == [{"id": "washer", "kind": "shiftable_cycle", "power": "sensor.washer_power"}]
-    assert any("coprono il 30%" in w for w in result["warnings"])
+    assert any("cover 30%" in w for w in result["warnings"])
 
     path = tmp_path / "home.yaml"
     setup.write_home(path, home)
@@ -131,21 +209,21 @@ def test_without_a_meter_consumption_comes_from_the_balance_or_the_submeters():
     assert setup.check(draft(boxes=boxes))["home"]["sensors"]["consumption"] == {"from": "balance"}
     result = setup.check(draft(boxes={"shiftable_cycle": ["sensor.washer_power"]}))
     assert result["home"]["sensors"]["consumption"] == {"from": "submeters"}
-    assert any("carichi non misurati" in w for w in result["warnings"])
+    assert any("loads not measured" in w for w in result["warnings"])
 
 
 @pytest.mark.requirement("RF-04")
 def test_the_setup_does_not_close_without_the_minimum():
     no_consumption = setup.check(draft(boxes={"environment": ["sensor.living_temperature"]}))
-    assert any("consumo della casa" in e for e in no_consumption["errors"])
-    assert any("almeno un dispositivo" in e for e in no_consumption["errors"])
+    assert any("consumption of the home" in e for e in no_consumption["errors"])
+    assert any("At least one device" in e for e in no_consumption["errors"])
     wrong_box = setup.check(draft(boxes={"consumption": ["sensor.living_temperature"]}))
-    assert any("non va in consumption" in e for e in wrong_box["errors"])
+    assert any("does not go in consumption" in e for e in wrong_box["errors"])
     twice = draft(boxes={"consumption": ["sensor.home_power"], "shiftable_cycle": ["sensor.home_power"]})
-    assert any("un riquadro per sensore" in e for e in setup.check(twice)["errors"])
+    assert any("one box per sensor" in e for e in setup.check(twice)["errors"])
     bad_unit = draft()
     bad_unit["sensors"]["sensor.home_power"] = {"kind": "power", "unit": "MJ"}
-    assert any("unità" in e for e in setup.check(bad_unit)["errors"])
+    assert any("unit" in e for e in setup.check(bad_unit)["errors"])
 
 
 def test_double_counting_and_missing_export_are_warned():
@@ -154,8 +232,8 @@ def test_double_counting_and_missing_export_are_warned():
     )
     d["boxes"]["pv"] = ["sensor.grid_import"]
     result = setup.check(d)
-    assert any("contato due volte" in w for w in result["warnings"])
-    assert any("immissione" in w for w in result["warnings"])
+    assert any("counted twice" in w for w in result["warnings"])
+    assert any("grid export" in w for w in result["warnings"])
     assert [x["id"] for x in result["home"]["devices"]] == ["boiler", "washer"]
 
 
@@ -180,6 +258,24 @@ class FakeConnector:
             return {"users": [{"id": "u1", "name": "Gio", "is_admin": True}, {"id": "u2", "is_admin": False}]}
         if path == "/setup/home-assistant":
             return home_assistant_view(SetupHomeAssistant(), NOW)
+        if path == "/night":
+            return {"on": False, "until": None, "by": None}
+        if path == "/away":  # HOUSE-156
+            return {"away": False, "by": None, "manual": False, "has_source": False}
+        if path == "/live":  # HOUSE-150
+            return {"consumption": 1.2, "pv": None, "devices": {}, "at": None}
+        raise ApiError(404, path)
+
+    def post(self, path, body):
+        self.calls.append(path)
+        if path == "/night":  # HOUSE-148
+            return {
+                "on": body["on"],
+                "until": "2026-03-12T06:00:00+00:00" if body["on"] else None,
+                "by": body.get("by"),
+            }
+        if path == "/away":  # HOUSE-156
+            return {"away": body["on"], "by": body.get("by"), "manual": True, "has_source": False}
         raise ApiError(404, path)
 
 
@@ -225,13 +321,61 @@ def test_only_administrators_through_ingress_reach_the_setup(web, tmp_path):
     assert ask(url, "/api/setup/check", user="u1", body=draft(), content_type="text/plain")[0] == 415
 
 
+def test_anyone_of_the_family_presses_the_night_button(web):
+    # HOUSE-148: on the dashboard, for every user of Home Assistant, not only the administrators
+    url, connector = web
+    assert ask(url, "/api/night", user="u2") == (200, {"on": False, "until": None, "by": None})
+    status, pressed = ask(url, "/api/night", user="u2", body={"on": True}, method="POST")
+    assert status == 200 and pressed["on"] is True and "/night" in connector.calls
+    assert ask(url, "/api/live", user="u2")[1]["consumption"] == 1.2  # the power now, for the scene (HOUSE-150)
+    assert ask(url, "/api/setup", user="u2")[0] == 403  # the rest stays for the administrators
+    status, away = ask(url, "/api/away", user="u2", body={"on": True}, method="POST")  # HOUSE-156
+    assert status == 200 and away["away"] is True and away["manual"] is True and "/away" in connector.calls
+
+
+def first_page(url, path, user):
+    """Where the server sends a user who opens ``path``, without following it."""
+    import http.client
+    from urllib.parse import urlparse
+
+    at = urlparse(url)
+    connection = http.client.HTTPConnection(at.hostname, at.port, timeout=10)
+    connection.request("GET", path, headers={"X-Remote-User-Id": user})
+    response = connection.getresponse()
+    return response.status, response.getheader("Location")
+
+
+def test_the_server_sends_each_user_to_the_right_first_page(web, tmp_path):
+    # HOUSE-149: no page shows for an instant before another; once saved, the setup opens from the control page only
+    url, _ = web
+    assert first_page(url, "/", "u2") == (302, "dashboard.html?entry=1")  # the family
+    assert first_page(url, "/", "u1") == (200, None)  # an administrator, before the home is saved: the setup
+    setup.write_home(tmp_path / "home.yaml", setup.check(draft())["home"])
+    assert first_page(url, "/", "u1") == (
+        302,
+        "dashboard.html?entry=1",
+    )  # the home today first, for everyone (HOUSE-153)
+    assert first_page(url, "/?setup", "u1") == (200, None)  # opened from the control page
+    assert first_page(url, "/?step=rules", "u1") == (200, None)
+
+
+def test_once_saved_the_administrator_starts_from_the_control_page(web, tmp_path):
+    # HOUSE-147: the setup page asks whether a home file is saved, and then opens the control page instead
+    url, _ = web
+    assert ask(url, "/api/setup/saved", user="u1") == (200, {"saved": False})
+    setup.write_home(tmp_path / "home.yaml", setup.check(draft())["home"])
+    assert ask(url, "/api/setup/saved", user="u1") == (200, {"saved": True})
+    assert ask(url, "/api/setup/saved", user="u2")[0] == 403  # administrators only, as the rest of the setup
+    assert ask(url, "/api/rules/costs", user="u1")[0] == 404  # the estimate of each rule's cost is gone
+
+
 @pytest.mark.requirement("RF-04")
 def test_the_page_checks_and_writes_the_home_file(web, tmp_path):
     url, _ = web
     status, result = ask(url, "/api/setup/check", user="u1", body=draft(devices=[]), method="POST")
     assert status == 200 and result["errors"] == []
     status, refused = ask(url, "/api/setup/save", user="u1", body=draft(boxes={}), method="POST")
-    assert status == 422 and "consumo della casa" in refused["error"]
+    assert status == 422 and "consumption of the home" in refused["error"]
     status, saved = ask(url, "/api/setup/save", user="u1", body=draft(), method="POST")
     assert status == 200 and saved["saved"] is True
     assert load_config(tmp_path / "home.yaml").home.name == "Casa"
@@ -278,3 +422,22 @@ def test_before_the_setup_the_services_wait_and_after_it_they_restart(tmp_path):
     (tmp_path / "home.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
     assert service.config_changed()  # the loop then stops, and the add-on starts the service again
     assert Service("connector", [], settings).config.home.name == "My home"
+
+
+def test_country_list_and_service_not_running():
+    page = (ROOT / "src/housemind/web/static/index.html").read_text()
+    shown = set(re.findall(r'<option value="([A-Z]{2})">', page.split('id="home-holidays"')[1].split("</select>")[0]))
+    assert shown == set(FIXED)  # the setup offers exactly the countries whose holidays are known
+    with pytest.raises(ApiError) as refused:
+        Client("http://127.0.0.1:9", "k" * 32, timeout_s=2).get("/rules/costs")
+    assert refused.value.status == 503 and "not running yet" in str(refused.value)
+
+
+def test_an_outdoor_sensor_is_not_proposed_as_the_indoors():
+    def sensor(entity, name):
+        return Candidate(entity, name, Kind.TEMPERATURE, "°C", "12", "measurement")
+
+    outdoor = sensor("sensor.pecan_outdoor_temperature", "Pecan outdoor temperature")
+    assert propose(None, [outdoor], {})["environment"] == []  # HOUSE-155
+    living = sensor("sensor.living_temperature", "Living temperature")
+    assert propose(None, [outdoor, living], {})["environment"] == ["sensor.living_temperature"]

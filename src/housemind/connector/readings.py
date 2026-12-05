@@ -46,6 +46,7 @@ RANGES = {
     (Kind.STATE_OF_CHARGE, "%"): (0.0, 100.0),
     (Kind.STATE_OF_CHARGE, "kWh"): (0.0, 1000.0),
     (Kind.TEMPERATURE, "°C"): (-40.0, 100.0),
+    (Kind.TEMPERATURE, "°F"): (-40.0, 212.0),
 }
 
 

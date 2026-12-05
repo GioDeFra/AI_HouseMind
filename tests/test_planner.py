@@ -158,7 +158,7 @@ def test_planner_plans_when_both_forecasts_arrive(config, tmp_path):
     assert not plan_event.fallback and plan_event.estimated_saving_eur > 0
     steps = db.execute("SELECT COUNT(*) FROM plan_steps WHERE device = 'battery'").fetchone()[0]
     assert steps == 96  # every 15 minutes of the next 24 hours
-    assert "batteria" in db.execute("SELECT text FROM advice").fetchone()["text"]
+    assert "battery" in db.execute("SELECT text FROM advice").fetchone()["text"]
     assert plan_event.estimated_saving_eur >= NOTIFY_FROM_EUR
     assert len(topics) == 1  # midnight is in the quiet hours: the advice waits on the pages (D-72)
 
@@ -174,3 +174,31 @@ def test_small_savings_stay_silent(config, tmp_path):
     assert [topic for topic, _ in service.bus.sent] == ["housemind/plan/updated"]
     # the advice is kept for the pages, but nobody is notified
     assert db.execute("SELECT COUNT(*) FROM advice WHERE notified_to IS NOT NULL").fetchone()[0] == 0
+
+
+@pytest.mark.requirement("RF-11")
+def test_the_plan_starts_from_the_consumption_without_the_measured_devices(config, tmp_path):
+    """D-42: with the forecast of the consumption without the devices, each measured device is added back with its
+    own usual power, and the forecast of the whole consumption is not read."""
+    from housemind.common.devices import plans_measured_devices
+    from housemind.common.events import SeriesPoint, SeriesUpdated
+    from housemind.forecaster.job import Forecaster
+
+    assert plans_measured_devices(config) and Forecaster(tmp_path).quantities(config)[0] == "non_controllable"
+    db = open_store(tmp_path / "planner.sqlite", MIGRATIONS)
+    service = SimpleNamespace(name="planner", db=db, config=config, bus=FakeBus())
+    issued = datetime(2026, 3, 4, 23, tzinfo=UTC)
+    planner = Planner(clock=lambda: issued)
+    week = [issued - timedelta(days=7) + k * timedelta(minutes=15) for k in range(7 * 96)]
+    points = [SeriesPoint(start=t, kw=0.3) for t in week]  # the washing machine uses 0.3 kW on average
+    planner.on_series(
+        service, SeriesUpdated(source="connector", quantity="device", resolution="15min", points=points,
+                               device="washing_machine")
+    )  # fmt: skip
+    _, pv = day_profile()
+    planner.on_forecast(service, forecast_event("consumption", issued, [9.0] * 24))  # never read
+    planner.on_forecast(service, forecast_event("non_controllable", issued, [0.5] * 24))
+    planner.on_forecast(service, forecast_event("pv", issued, pv))
+    plan = planner.last_plan
+    assert not plan.fallback
+    assert plan.without_kw[0] == pytest.approx(0.5 + 0.3 - pv[0])

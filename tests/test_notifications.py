@@ -40,18 +40,20 @@ def plan_at(start, saving=0.5, devices=None, fallback=False):
 def test_a_solar_surplus_coming_is_worth_a_message():
     k = known_at(MORNING, [0.5] * 24, [0.0, 2.5, 3.0, 3.0] + [0.0] * 20)
     (found,) = [t for t in notify.triggers(k, plan_at(MORNING, 0.0), [], ROME) if t.kind == "surplus"]
-    assert found.template.startswith("Tra le 11:00 e le 14:00 avanzerà energia dal fotovoltaico (fino a 2.5 kW)")
+    assert found.template.startswith(
+        "Between 11:00 and 14:00 the solar panels will make more than the home uses (up to 2.5 kW)"
+    )
     flat = known_at(MORNING, [0.5] * 24, [0.8] * 24)
     assert [t for t in notify.triggers(flat, plan_at(MORNING, 0.0), [], ROME) if t.kind == "surplus"] == []
 
 
 def test_an_action_only_when_the_saving_is_above_the_threshold():
     k = known_at(MORNING, [0.5] * 24, [0.0] * 24)
-    advice = [Advice("washing_machine", "Avvia washing machine tra le 10:00 e le 10:30.", MORNING, now=True)]
+    advice = [Advice("washing_machine", "Start the washing machine between 10:00 and 10:30.", MORNING, now=True)]
     (found,) = notify.triggers(k, plan_at(MORNING, 0.25), advice, ROME)
-    assert found.kind == "action" and found.template.endswith("Risparmio stimato 0.25 €.")
+    assert found.kind == "action" and found.template.endswith("Estimated saving €0.25.")
     assert notify.triggers(k, plan_at(MORNING, 0.15), advice, ROME) == []  # below 0.20 €: silence
-    later = [Advice("washing_machine", "Avvia washing machine alle 18:00.", MORNING + timedelta(hours=8))]
+    later = [Advice("washing_machine", "Start the washing machine at 18:00.", MORNING + timedelta(hours=8))]
     assert notify.triggers(k, plan_at(MORNING, 0.25), later, ROME) == []  # not something to do now
     assert notify.triggers(k, plan_at(MORNING, 0.25, fallback=True), advice, ROME) == []
 
@@ -71,14 +73,14 @@ def db(tmp_path):
     return open_store(tmp_path / "planner.sqlite", PLANNER)
 
 
-def test_a_pause_quiet_hours_and_three_a_day(db):
-    trigger = notify.Trigger("surplus:2026-06-15", "surplus", "Arriva il sole.")
+def test_a_pause_and_quiet_hours_but_no_daily_limit(db):
+    trigger = notify.Trigger("surplus:2026-06-15", "surplus", "The sun is coming.")
     assert notify.to_send(db, [trigger], MORNING, False) == [trigger]
     assert notify.to_send(db, [trigger], MORNING + timedelta(hours=1), False) == []  # the same one, too soon
     assert notify.to_send(db, [trigger], MORNING + timedelta(hours=5), False) == [trigger]  # after the pause
     assert notify.to_send(db, [notify.Trigger("x", "action", "y")], MORNING, True) == []  # quiet hours
     many = [notify.Trigger(f"k{i}", "action", "t") for i in range(5)]
-    assert len(notify.to_send(db, many, MORNING + timedelta(hours=6), False)) == 1  # two already sent today
+    assert len(notify.to_send(db, many, MORNING + timedelta(hours=6), False)) == 5  # no cap on a busy day
     k = known_at(MORNING, [0.5] * 24, [0.0] * 24)
     assert notify.quiet(k, datetime(2026, 6, 15, 22, tzinfo=UTC), ROME)  # midnight in Rome
     assert not notify.quiet(k, MORNING, ROME)
@@ -104,22 +106,22 @@ class Assistant:
         self.calls.append((path, body))
         if self.fail:
             raise ApiError(503, "assistant down")
-        return {"text": "Il sole arriva alle 11: avvia la lavatrice.", "source": "llm"}
+        return {"text": "The sun comes at 11: start the washing machine.", "source": "llm"}
 
 
 def test_the_assistant_only_rewords_and_the_template_goes_out_without_it():
     m, ha = monitor()
     m.assistant = Assistant()
     event = Notification(
-        source="planner", title="HouseMind", message="Arriva il sole.", kind="surplus", facts={"kw": 2}
+        source="planner", title="HouseMind", message="The sun is coming.", kind="surplus", facts={"kw": 2}
     )
     m.on_notification(None, event)
-    assert ha.calls[-1][2]["message"] == "Il sole arriva alle 11: avvia la lavatrice."
-    assert m.assistant.calls[0] == ("/write", {"template": "Arriva il sole.", "facts": {"kw": 2}})
+    assert ha.calls[-1][2]["message"] == "The sun comes at 11: start the washing machine."
+    assert m.assistant.calls[0] == ("/write", {"template": "The sun is coming.", "facts": {"kw": 2}})
     m.assistant = Assistant(fail=True)
     m.on_notification(None, event)
-    assert ha.calls[-1][2]["message"] == "Arriva il sole."  # the rules' own text
+    assert ha.calls[-1][2]["message"] == "The sun is coming."  # the rules' own text
     assert ha.calls[-1][0].endswith("/services/notify/notify")  # delivered by Home Assistant's notify
-    plain = Notification(source="connector", title="HouseMind: problema", message="Planner non risponde.")
+    plain = Notification(source="connector", title="HouseMind: problem", message="Planner does not answer.")
     m.on_notification(None, plain)  # not a rule's message: never reworded
-    assert ha.calls[-1][2]["message"] == "Planner non risponde." and len(m.assistant.calls) == 1
+    assert ha.calls[-1][2]["message"] == "Planner does not answer." and len(m.assistant.calls) == 1

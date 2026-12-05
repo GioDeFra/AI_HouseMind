@@ -103,9 +103,9 @@ def fit_devices(db, config, now):
     for device in config.devices:
         if device.kind == DeviceKind.HEAT_PUMP:
             if not device.power:
-                found[device.id] = Fitted("thermal", False, "la pompa di calore non ha un sensore di potenza proprio")
+                found[device.id] = Fitted("thermal", False, "the heat pump has no power sensor of its own")
             elif config.sensors.indoor_temperature is None:
-                found[device.id] = Fitted("thermal", False, "manca il sensore di temperatura interna")
+                found[device.id] = Fitted("thermal", False, "the indoor temperature sensor is missing")
             else:
                 found[device.id] = fit_thermal(
                     indoor_t,
@@ -120,7 +120,9 @@ def fit_devices(db, config, now):
                 )
         elif device.kind == DeviceKind.DEHUMIDIFIER:
             if not device.power or config.sensors.indoor_humidity is None:
-                found[device.id] = Fitted("humidity", False, "servono la potenza del deumidificatore e l'umidità")
+                found[device.id] = Fitted(
+                    "humidity", False, "the power of the dehumidifier and the humidity are needed"
+                )
             else:
                 found[device.id] = fit_humidity(
                     indoor_t,
@@ -138,7 +140,7 @@ def fit_devices(db, config, now):
                 found[device.id] = Fitted(
                     "tank" if device.kind == DeviceKind.WATER_HEATER else "cycle",
                     False,
-                    "il dispositivo non ha un sensore di potenza proprio",
+                    "the device has no power sensor of its own",
                 )
                 continue
             power = on_grid(observations(db, device_quantity(device.id), QUARTER), quarters)

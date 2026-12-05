@@ -23,6 +23,7 @@ WEATHER_UPDATED = f"{PREFIX}/weather/updated"
 TRAINING_DECISION = f"{PREFIX}/training/decision"
 PERIODS_CHANGED = f"{PREFIX}/periods/changed"
 PRESENCE_UPDATED = f"{PREFIX}/presence/updated"
+HISTORY_PROGRESS = f"{PREFIX}/history/progress"
 CYCLE_REQUESTED = f"{PREFIX}/requests/cycle"
 STATE_UPDATED = f"{PREFIX}/devices/state"
 DEVICES_UPDATED = f"{PREFIX}/devices/models"
@@ -54,6 +55,8 @@ class Health(Event):
     status: Literal["starting", "ok", "error", "stopping"]
     last_work_at: datetime | None = None
     error: str | None = None
+    # what the service is doing now, in plain words, for the control page (HOUSE-149)
+    activity: str | None = None
 
 
 class ReadingsReady(Event):
@@ -280,3 +283,12 @@ class RulesChanged(Event):
     comfort_level: Literal["saving", "balanced", "comfort"] = "balanced"
     presence: dict | None = None
     changed_by: str | None = None
+
+
+class HistoryProgress(Event):
+    """How much of an imported history the connector has still to rebuild and send (HOUSE-158): told to the PC,
+    whose page shows a bar and says to study once it is all in. Published retained, every run of the connector."""
+
+    days_left: int = Field(ge=0)
+    minutes_left: int = Field(ge=0)
+    percent: int = Field(ge=0, le=100)

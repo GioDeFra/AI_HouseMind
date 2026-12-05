@@ -35,7 +35,14 @@ class Redact(logging.Filter):
 
     def __init__(self, secrets):
         super().__init__()
-        self.secrets = [s for s in secrets if s and len(s) >= 8]
+        self.secrets = []
+        for secret in secrets:
+            self.add(secret)
+
+    def add(self, secret):
+        """Hide one more secret from now on, such as the LLM key saved from the setup."""
+        if secret and len(secret) >= 8 and secret not in self.secrets:
+            self.secrets.append(secret)
 
     def hide(self, text):
         for secret in self.secrets:
@@ -73,6 +80,7 @@ class Service:
         self.db = open_store(self.settings.database(name), migrations)
         self.bus = Bus(name, self.settings.mqtt_host, self.settings.mqtt_port, password)
         self.last_work_at = None
+        self.activity = None  # what it is doing now, told to the control page with its health (HOUSE-149)
         # messages arrive on the MQTT thread; they are queued and handled on the service's own thread, the
         # only one that touches the database
         self.inbox = queue.Queue()
@@ -102,7 +110,7 @@ class Service:
         """Offer ``api`` to the web service if a port is set (D-47); return the server or None."""
         if not self.settings.api_port:
             return None
-        return api.serve(self.settings.api_port)
+        return api.serve(self.settings.api_port, self.settings.api_host)
 
     def on(self, topic, event_type, handler):
         """Call ``handler(service, event)`` for every ``event_type`` published on ``topic``."""
@@ -124,14 +132,16 @@ class Service:
 
     def health(self, status, error=None):
         error = self.redact.hide(error) if error else error
-        event = Health(source=self.name, status=status, last_work_at=self.last_work_at, error=error)
+        event = Health(
+            source=self.name, status=status, last_work_at=self.last_work_at, error=error, activity=self.activity
+        )
         self.bus.publish(health_topic(self.name), event, retain=True)
 
     def run(self, job=None, every_s=None):
         """Run ``job(service)`` every ``every_s`` seconds until SIGTERM or SIGINT."""
         signal.signal(signal.SIGTERM, lambda *_: self.stopping.set())
         signal.signal(signal.SIGINT, lambda *_: self.stopping.set())
-        metrics.serve(self.settings.metrics_port)
+        metrics.serve(self.settings.metrics_port, self.settings.api_host)
         metrics.UP.labels(self.name).set(1)
         self.bus.start()
         self.health("starting")

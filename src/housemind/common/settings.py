@@ -33,10 +33,14 @@ class Settings:
     trainer_port: int = 0
     history_days: int = 365
     api_port: int = 0
+    api_host: str = "0.0.0.0"  # noqa: S104 - one container per service in compose; 127.0.0.1 in the add-on
     api_urls: dict = field(default_factory=dict)
+    # where the forecaster reads the /metrics of each service, to pass them to a paired PC (HOUSE-142)
+    metrics_urls: dict = field(default_factory=dict)
     web_port: int = 0
     ingress_proxy: str = "172.30.32.2"
     web_dev_admin: bool = False
+    addon_slug: str = ""  # in the add-on: for a link to its configuration page in Home Assistant
     override_pause_h: float = 4.0  # a change made by hand pauses automatic mode on that device this long (HOUSE-119)
 
     @classmethod
@@ -61,13 +65,16 @@ class Settings:
             trainer_port=int(env.get("TRAINER_PORT", "0")),
             # internal API for the pages (D-47); 0: off. <SERVICE>_API is where the web service finds each one
             api_port=int(env.get("API_PORT", "0")),
+            api_host=env.get("API_HOST", "0.0.0.0"),  # noqa: S104
             api_urls={s: env[f"{s.upper()}_API"] for s in SERVICES if env.get(f"{s.upper()}_API")},
+            metrics_urls={s: env[f"{s.upper()}_METRICS"] for s in SERVICES if env.get(f"{s.upper()}_METRICS")},
             # the pages, through Ingress: only the Supervisor's proxy may call them (HOUSE-86)
             web_port=int(env.get("WEB_PORT", "0")),
             ingress_proxy=env.get("INGRESS_PROXY", "172.30.32.2"),
             # development only: a browser on the PC counts as an administrator, without Ingress
             web_dev_admin=env.get("WEB_DEV_ADMIN", "") == "1",
             override_pause_h=float(env.get("OVERRIDE_PAUSE_H", "4")),
+            addon_slug=env.get("ADDON_SLUG", ""),
         )
 
     def mqtt_password(self, service):

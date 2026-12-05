@@ -9,7 +9,7 @@ position. Presence is never deduced from consumption here: that would feed the m
 """
 
 import re
-from datetime import time
+from datetime import datetime, time, timedelta
 
 UNKNOWN = {None, "", "unknown", "unavailable"}
 AWAY_ALARM = {"armed_away", "armed_vacation"}
@@ -19,6 +19,15 @@ AWAY_WORDS = ("away", "via", "vacanz", "assenz", "fuori")
 NIGHT_WORDS = ("goodnight", "good_night", "buonanotte", "notte", "sleep", "dormi")
 PHONE = re.compile(r"^(binary_sensor|sensor)\.\w+_(focus|do_not_disturb(_sensor)?|dnd)$")
 DEFAULT_SCHEDULE = {"weekday": {"sleep": "23:00", "wake": "07:00"}, "weekend": {"sleep": "23:30", "wake": "08:30"}}
+# HouseMind's own night button (HOUSE-148), pressed on its pages: the first source of the night, before those of
+# Home Assistant; "on" until the next wake-up of the sleep schedule, else it does not answer
+NIGHT_BUTTON = "housemind.night_button"
+NIGHT_BUTTON_NAME = "Night button of HouseMind"
+# HouseMind's own home empty switch (HOUSE-156), pressed on its pages: it wins over the sources of Home Assistant
+# until they change their answer
+AWAY_SWITCH_NAME = "Home empty switch of HouseMind"
+# what can be chosen as a night (or away) button of Home Assistant: something that is on or off
+BUTTON_DOMAINS = {"input_boolean", "switch", "binary_sensor"}
 TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -52,10 +61,13 @@ def discover(states):
         elif PHONE.match(entity):
             night.append(source("phone", [entity], name, personal=True))
     if people:
-        away.append(source("people", people, "Persone di Home Assistant", personal=True))
+        away.append(source("people", people, "People of Home Assistant", personal=True))
+    # anything on or off can be chosen as a button, not only what the names suggest (HOUSE-148)
+    buttons = [{"entity": e, "name": n} for e, n in sorted(names.items()) if e.split(".", 1)[0] in BUTTON_DOMAINS]
     return {
         "away": {"sources": away, "people": "all"},
         "night": {"sources": night, "schedule": DEFAULT_SCHEDULE},
+        "buttons": buttons,
     }
 
 
@@ -79,6 +91,17 @@ def answer(s, states, question, people="all"):
     return known[0] == "on"  # a button
 
 
+def next_wake(schedule, local):
+    """The next wake-up of the sleep schedule after ``local``: when a night button pressed now goes off."""
+    for days in range(0, 3):
+        day = local + timedelta(days=days)
+        times = schedule["weekend" if day.weekday() >= 5 else "weekday"]
+        wake = datetime.combine(day.date(), time.fromisoformat(times["wake"]), local.tzinfo)
+        if wake > local + timedelta(minutes=30):  # pressed at 06:50, it lasts to the next morning, not ten minutes
+            return wake
+    return local + timedelta(hours=8)
+
+
 def asleep(schedule, local):
     """Whether ``local`` falls between the sleep and wake times of its day (weekday or weekend)."""
     day = schedule["weekend" if local.weekday() >= 5 else "weekday"]
@@ -96,14 +119,16 @@ def decide(choice, states, local):
             if found is not None:
                 result["away"], result["away_by"] = found, s["name"]
                 break
-    for s in choice["night"]["sources"]:
+    if states.get(NIGHT_BUTTON) == "on":  # pressed on the pages of HouseMind: it comes first (HOUSE-148)
+        result["night"], result["night_by"] = True, NIGHT_BUTTON_NAME
+    for s in [] if result["night"] else choice["night"]["sources"]:
         if usable(s):
             found = answer(s, states, "night")
             if found is not None:
                 result["night"], result["night_by"] = found, s["name"]
                 break
     if result["night"] is None:  # the schedule always answers
-        result["night"], result["night_by"] = asleep(choice["night"]["schedule"], local), "Orario di sonno"
+        result["night"], result["night_by"] = asleep(choice["night"]["schedule"], local), "Sleep schedule"
     return result
 
 
@@ -113,6 +138,8 @@ def check_presence(choice):
         for s in choice[question]["sources"]:
             if s["kind"] not in {"alarm", "people", "button", "phone"} or not s.get("entities"):
                 raise ValueError(f"unknown {question} source")
+            if s["kind"] == "button" and any(e.split(".", 1)[0] not in BUTTON_DOMAINS for e in s["entities"]):
+                raise ValueError(f"{s['name']}: a button is something on or off of Home Assistant")
             if s["kind"] in {"people", "phone"} and not s.get("personal"):
                 raise ValueError(f"{s['name']}: a personal source stays personal")
             if s.get("enabled") and s.get("personal") and not s.get("consent"):

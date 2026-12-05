@@ -97,6 +97,25 @@ def test_the_broker_allows_what_the_code_does():
             assert allowed(rules[service]["read"], topic), f"{service} cannot read {topic}"
 
 
+def test_the_broker_allows_every_topic_the_code_names():
+    # HOUSE-158: the lists above are kept by hand, and a new topic was missed (the import progress never reached
+    # the PC, the rules never reached the replay): here every publish and subscription is read from the code
+    import re
+
+    calls = re.compile(r"(?:publish|\.on)\(\s*([A-Z_]+)\s*,")
+    for service in ("connector", "forecaster", "planner", "assistant", "web"):
+        for path in (ROOT / "src" / "housemind" / service).glob("*.py"):
+            text = path.read_text()
+            for name in calls.findall(text):
+                topic = getattr(events, name, None)
+                if not isinstance(topic, str):
+                    continue
+                if re.search(rf"\.on\(\s*{name}\s*,", text):
+                    assert allowed(acl()[service]["read"], topic), f"{service} cannot read {topic} ({path.name})"
+                if re.search(rf"publish\(\s*{name}\s*,", text):
+                    assert allowed(acl()[service]["write"], topic), f"{service} cannot publish {topic} ({path.name})"
+
+
 def test_only_the_planner_asks_for_commands_and_only_the_connector_speaks_for_home_assistant():
     rules = acl()
     writers = {
@@ -255,6 +274,22 @@ def test_raw_data_are_kept_only_ninety_days(connector_db):
     assert apply_retention(connector_db, NOW) == 2
     kept = connector_db.execute("SELECT resolution, start FROM intervals ORDER BY start").fetchall()
     assert [r["resolution"] for r in kept] == ["1h", "15min"]  # hourly kept forever
+
+
+def test_readings_still_to_be_rebuilt_survive_the_retention(connector_db):
+    # HOUSE-158: a year of CSV is rebuilt two weeks at a time; removed before, months of history were lost
+    config = load_config(EXAMPLE)
+    old = NOW - timedelta(days=200)
+    ingest(connector_db, [Reading("sensor.home_power", old, 1, "W")], config, "ha_state")
+    with connector_db:
+        connector_db.execute(
+            "INSERT INTO rebuilds (start, end, reason, requested_at) VALUES (?, ?, 'import 1', ?)",
+            (old.isoformat(), NOW.isoformat(), NOW.isoformat()),
+        )
+    assert apply_retention(connector_db, NOW) == 0
+    with connector_db:
+        connector_db.execute("DELETE FROM rebuilds")
+    assert apply_retention(connector_db, NOW) == 1  # once rebuilt, the raw readings go as usual
 
 
 def test_huge_or_strange_files_are_refused(connector_db, tmp_path):

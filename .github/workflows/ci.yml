@@ -5,6 +5,7 @@ on:
     branches: [dev, main]
   push:
     branches: [dev, main]
+    tags: ["v*"]  # a release also publishes the add-on's images
 
 permissions:
   contents: read
@@ -42,6 +43,20 @@ jobs:
           python-version: "3.14"
       - run: pip install -e ".[dev]"
       - run: pytest -q --cov
+
+  browser:
+    name: Pages in a browser (Playwright)
+    # Playwright 1.56 has no Chromium build for ubuntu-latest (26.04) yet
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -e ".[dev]" playwright==1.56.0
+      - run: playwright install --with-deps chromium
+      # the same tests are skipped in the job above, which has no browser
+      - run: pytest -q tests/test_browser.py
 
   dependencies:
     name: Known vulnerabilities (pip-audit)
@@ -90,3 +105,61 @@ jobs:
           "import importlib, importlib.util, pkgutil, housemind;
           [importlib.import_module(f'housemind.{m.name}.__main__') for m in pkgutil.iter_modules(housemind.__path__)
           if m.ispkg and importlib.util.find_spec(f'housemind.{m.name}.__main__')]"
+
+  addon:
+    name: Add-on image ${{ matrix.arch }} (Docker, Trivy)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, aarch64]
+    permissions:
+      contents: read
+      packages: write  # used only when a release tag publishes the image
+    env:
+      IMAGE: ghcr.io/giodefra/housemind-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        run: >-
+          docker buildx build --load --file deploy/addon/Dockerfile
+          --platform linux/${{ matrix.arch == 'aarch64' && 'arm64' || 'amd64' }}
+          --build-arg BUILD_ARCH=${{ matrix.arch }}
+          --build-arg BUILD_VERSION=$(grep '^version:' addon/config.yaml | cut -d'"' -f2)
+          --tag "$IMAGE:ci" .
+      - name: Image vulnerabilities (Trivy)
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --quiet
+          --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE:ci"
+      - name: The launcher and every service import, the broker is there
+        run: >-
+          docker run --rm "$IMAGE:ci" sh -c "test -x /usr/sbin/mosquitto && test -r /etc/housemind/acl && python -c
+          'import housemind.addon.__main__, housemind.connector.__main__, housemind.forecaster.__main__,
+          housemind.planner.__main__, housemind.assistant.__main__, housemind.web.__main__'"
+      - name: Publish (release tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker tag "$IMAGE:ci" "$IMAGE:${GITHUB_REF_NAME#v}"
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}"
+
+  trainer:
+    name: Trainer image for a PC of the home (release tags)
+    # the PC runs it with one docker run, the command the control page shows (HOUSE-140); x86 and ARM PCs, Macs too
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/giodefra/housemind-trainer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and publish
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker buildx build --file deploy/trainer/Dockerfile --platform linux/amd64,linux/arm64 \
+            --tag "$IMAGE:${GITHUB_REF_NAME#v}" --push .

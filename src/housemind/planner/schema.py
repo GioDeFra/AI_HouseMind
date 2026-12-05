@@ -1,5 +1,7 @@
 """Database schema of the planner service, as numbered migrations (D-25, D-29)."""
 
+from housemind.common.store import HISTORY
+
 MIGRATIONS = [
     """
     CREATE TABLE plans (
@@ -170,4 +172,6 @@ MIGRATIONS = [
     ALTER TABLE commands_new RENAME TO commands;
     ALTER TABLE device_modes ADD COLUMN resume_mode TEXT;
     """,
+    # 1.0.0: which version of HouseMind applied each migration (HOUSE-125).
+    HISTORY,
 ]

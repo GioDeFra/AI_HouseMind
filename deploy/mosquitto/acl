@@ -11,6 +11,7 @@ topic write housemind/requests/cycle
 topic write housemind/devices/state
 topic write housemind/commands/result
 topic write housemind/health/connector
+topic write housemind/history/progress
 topic read housemind/commands/request
 topic read housemind/notifications/send
 topic read housemind/health/+
@@ -25,6 +26,8 @@ topic read housemind/readings/ready
 topic read housemind/training/decision
 topic read housemind/periods/changed
 topic read housemind/presence/updated
+topic read housemind/rules/changed
+topic read housemind/history/progress
 topic write housemind/forecasts/updated
 topic write housemind/devices/models
 topic write housemind/notifications/send

@@ -9,7 +9,7 @@ The plan is made again every hour, and at once when something changes: the rules
 start when convenient (from Home Assistant), the home left empty or the night beginning (HOUSE-105).
 
 The plan is kept with its steps and turned into advice, one sentence per device (``advice.py``). The family is
-notified only when the plan saves something worth a message, at most three times a day (O4, RF-16); otherwise
+notified only when the plan saves something worth a message, never twice the same before a pause (O4, RF-16); otherwise
 HouseMind stays silent. Nothing is commanded yet: every device
 starts in advice mode, and automatic mode comes after the first trained model and a trial (D-36, D-43).
 """
@@ -30,10 +30,10 @@ from housemind.common.events import (
     PlanUpdated,
 )
 from housemind.common.presence import check_presence
-from housemind.common.rules import base_rules, check_rules, complete
+from housemind.common.rules import added_base, base_rules, check_rules, complete
 from housemind.common.times import floor, utc_text
 from housemind.planner.advice import advise
-from housemind.planner.commands import REPEAT_AFTER, command_for, problems
+from housemind.planner.commands import REPEAT_AFTER, command_for, in_home_units, problems
 from housemind.planner.dashboard import comfort_of, devices_of, keep_saving, savings
 from housemind.planner.home import STEP, Known, plan_home
 from housemind.planner.modes import modes, pause, set_mode
@@ -110,7 +110,7 @@ class Planner:
         devices = service.config.devices
         known = {r["id"] for r in base_rules(devices)}
         # rules of devices that are no longer in the home file are dropped, the others must all be valid
-        rules = [r for r in event.rules if r.get("id") in known]
+        rules = [r for r in event.rules if r.get("id") in known or (r.get("added") and added_base(r, devices))]
         try:
             check_rules(rules, devices)
             if event.presence is not None:
@@ -136,9 +136,11 @@ class Planner:
     def on_forecast(self, service, event):
         """Keep every forecast; plan when the 24-hour ones of the same hour are all here."""
         self.forecasts[(event.quantity, event.horizon)] = event
-        if event.horizon != "24h" or event.quantity not in ("consumption", "pv"):
+        if event.horizon != "24h" or event.quantity not in ("consumption", "non_controllable", "pv"):
             return  # the 2-hour and heat pump forecasts are read by the next plan
-        needed = ["consumption", "pv"] if service.config.sensors.pv else ["consumption"]
+        # the consumption without the measured devices, when the forecaster sends it, comes first (D-42)
+        base = "non_controllable" if ("non_controllable", "24h") in self.forecasts else "consumption"
+        needed = [base, "pv"] if service.config.sensors.pv else [base]
         issues = {self.forecasts[(q, "24h")].issued_at for q in needed if (q, "24h") in self.forecasts}
         if len(issues) == 1 and all((q, "24h") in self.forecasts for q in needed):
             self.issued_at = issues.pop()
@@ -301,6 +303,13 @@ class Planner:
         if reason == "hourly":  # a plan made again for the same hour does not move the state
             self.advance(service.db, known, plan)
         self.last_plan = plan
+        # what the planner does, in plain words, for the control page (HOUSE-149)
+        made = self.clock().astimezone(tz)
+        service.activity = (
+            f"Safe plan at {made:%H:%M}: {plan.reason}"
+            if plan.fallback
+            else f"Plan made at {made:%H:%M} for the next 24 hours; a new one every hour and when something changes"
+        )
         plan_id = self.store(service.db, plan, reason)
         buy = [buy_price(config.tariff, t.astimezone(tz)) for t in plan.times]
         sell = [config.tariff.sell_eur_kwh] * len(plan.times)
@@ -335,7 +344,7 @@ class Planner:
             )
         self.send_commands(service, plan, plan_id, known)
         now = self.clock()
-        found = triggers(known, plan, advice, tz, NOTIFY_FROM_EUR)
+        found = triggers(known, plan, advice, tz, NOTIFY_FROM_EUR, service.config.home)
         for trigger in to_send(service.db, found, now, quiet(known, now, tz)):  # D-72
             if trigger.kind == "action":
                 with service.db:
@@ -364,7 +373,9 @@ class Planner:
             if command is None or self.repeated(service.db, device_id, command, now):
                 continue
             refused = problems(device, command, plan, known.rules, model)
-            call = {k: command[k] for k in ("domain", "service", "data", "expect")}
+            call = in_home_units(
+                {k: command[k] for k in ("domain", "service", "data", "expect")}, service.config.home.units
+            )
             with service.db:
                 command_id = service.db.execute(
                     "INSERT INTO commands (sent_at, device, value, reason, origin, result, plan_id, entity, call, detail)"
@@ -430,11 +441,11 @@ class Planner:
             )
         ]
         if len(last) == BREAKER_AFTER and all(r in ("failed", "not_followed") for r in last):
-            set_mode(service.db, service.config, event.device, "advice", "interruttore di sicurezza", False, now)
+            set_mode(service.db, service.config, event.device, "advice", "safety breaker", False, now)
             message = (
-                f"{event.device} non ha seguito gli ultimi {BREAKER_AFTER} comandi ({event.detail or event.result}): "
-                "torna in consigli. Controlla il dispositivo e la sua entità in Home Assistant, poi riprova dalla "
-                "pagina di controllo."
+                f"{event.device} did not follow the last {BREAKER_AFTER} commands ({event.detail or event.result}): "
+                "it goes back to advice. Check the device and its entity in Home Assistant, then try again from the "
+                "control page."
             )
             service.bus.publish(
                 NOTIFICATIONS_SEND,

@@ -4,12 +4,14 @@ and does not depend on the LLM chosen. The LLM, when there is one, only rewords 
 A message goes out only when there is something to do or to know:
 
 - solar surplus coming: in the next hours the production exceeds the forecast consumption by more than a kW;
-- a concrete action, now or within the hour, while the plan saves at least the threshold (0.20 € by default);
+- a concrete action, now or within the hour, while the plan saves at least the threshold (0.20 by default, in the
+  currency of the tariff);
 - a risk for comfort or hot water: the plan keeps the house out of its band, or the tank near empty;
 - a forecast far off: the 2-hour forecast and the 24-hour one the plan used disagree a lot for the next hours.
 
-The same message is not sent again before a pause, nothing is sent in the quiet hours (the family's sleep
-schedule, else 22:30-07:00), and at most three messages go out a day.
+The same message is not sent again before a pause and nothing is sent in the quiet hours (the family's sleep
+schedule, else 22:30-07:00). There is no daily limit: each message is worth sending by the rules above, and a cap
+would drop the later ones of a busy day, a risk for comfort included.
 """
 
 from dataclasses import dataclass, field
@@ -19,11 +21,11 @@ import numpy as np
 
 from housemind.common.presence import asleep
 from housemind.common.times import floor, utc_text
+from housemind.common.units import degrees, money
 from housemind.planner.home import STEP, per_step
 
 THRESHOLD_EUR = 0.20
 COOLDOWN = timedelta(hours=4)
-PER_DAY = 3
 SURPLUS_KW = 1.0
 SURPLUS_AHEAD = 6  # hours
 COMFORT_OUT_C = 0.5
@@ -55,13 +57,13 @@ def surplus(known, tz):
     first, last = known.start + over[0] * STEP, known.start + (over[-1] + 1) * STEP
     peak = round(float(max(extra)), 1)
     text = (
-        f"Tra le {clock(first, tz)} e le {clock(last, tz)} avanzerà energia dal fotovoltaico (fino a {peak} kW): "
-        "è il momento per lavatrice, lavastoviglie o acqua calda."
+        f"Between {clock(first, tz)} and {clock(last, tz)} the solar panels will make more than the home uses (up to "
+        f"{peak} kW): a good time for the washing machine, the dishwasher or hot water."
     )
     return Trigger(f"surplus:{first.astimezone(tz):%Y-%m-%d}", "surplus", text, {"kw": peak})
 
 
-def actions(plan, advice, threshold):
+def actions(plan, advice, threshold, currency="EUR"):
     """The advice to act on now or within the hour, when the plan is worth it."""
     if plan.fallback or plan.saving_eur < threshold:
         return []
@@ -69,14 +71,14 @@ def actions(plan, advice, threshold):
     found = []
     for a in advice:
         if a.now or a.at < soon:
-            text = f"{a.text} Risparmio stimato {plan.saving_eur:.2f} €."
+            text = f"{a.text} Estimated saving {money(plan.saving_eur, currency)}."
             # the same device's advice, even reworded by a later plan, waits for the pause
             facts = {"saving_eur": round(float(plan.saving_eur), 2), "device": a.device}
             found.append(Trigger(f"action:{a.device}", "action", text, facts))
     return found
 
 
-def risks(plan):
+def risks(plan, units="metric"):
     """Comfort or hot water at risk in the next hours, as the plan itself sees it."""
     found = []
     for device_id, planned in plan.devices.items():
@@ -85,12 +87,13 @@ def risks(plan):
             out = np.maximum(low - temp, 0) + np.maximum(temp - high, 0)
             if out.max(initial=0) > COMFORT_OUT_C:
                 text = (
-                    f"Nelle prossime ore la temperatura può uscire dalla fascia di comfort di {out.max():.1f} °C "
-                    "anche con la pompa di calore: controlla porte, finestre e termostato."
+                    f"In the next hours the temperature may leave the comfort band by {degrees(out.max(), units)} even "
+                    "with the "
+                    "heat pump: check doors, windows and thermostat."
                 )
                 found.append(Trigger(f"comfort:{device_id}", "comfort", text, {"out_c": round(float(out.max()), 1)}))
         if planned["kind"] == "tank" and min(planned["heat"][: SURPLUS_AHEAD * 4]) <= 0.05:
-            text = "L'acqua calda potrebbe finire nelle prossime ore: meglio non fare docce lunghe di seguito."
+            text = "Hot water may run out in the next hours: better not to take long showers one after another."
             found.append(Trigger(f"hot_water:{device_id}", "hot_water", text))
     return found
 
@@ -109,18 +112,20 @@ def forecast_off(known):
             continue
         fresh, used = (float(np.mean(v)) for v in zip(*pairs, strict=True))
         if abs(fresh - used) > max(FORECAST_OFF * max(used, 0.1), FORECAST_OFF_KW):
-            name = "il consumo" if quantity == "consumption" else "la produzione solare"
+            name = "the consumption" if quantity == "consumption" else "the solar production"
             text = (
-                f"Nelle prossime due ore {name} sarà diverso dal previsto ({fresh:.1f} kW invece di {used:.1f}): "
-                "il piano si aggiorna."
+                f"In the next two hours {name} will differ from the forecast ({fresh:.1f} kW instead of {used:.1f}): "
+                "the plan is updated."
             )
             found.append(Trigger(f"forecast:{quantity}", "forecast", text, {"fresh_kw": round(fresh, 2)}))
     return found
 
 
-def triggers(known, plan, advice, tz, threshold=THRESHOLD_EUR):
+def triggers(known, plan, advice, tz, threshold=THRESHOLD_EUR, home=None):
+    """What is worth a message; ``home`` gives the currency and the unit system of the texts (HOUSE-145)."""
+    currency, units = (home.currency, home.units) if home is not None else ("EUR", "metric")
     found = [t for t in [surplus(known, tz)] if t is not None]
-    return found + actions(plan, advice, threshold) + risks(plan) + forecast_off(known)
+    return found + actions(plan, advice, threshold, currency) + risks(plan, units) + forecast_off(known)
 
 
 def quiet(known, now, tz):
@@ -129,16 +134,11 @@ def quiet(known, now, tz):
 
 
 def to_send(db, found, now, in_quiet):
-    """The triggers that go out now: none in the quiet hours, none repeated before the pause, at most PER_DAY."""
+    """The triggers that go out now: none in the quiet hours, none repeated before the pause."""
     if in_quiet:
         return []
-    sent_today = db.execute(
-        "SELECT COUNT(*) FROM notified WHERE sent_at >= ?", (utc_text(floor(now, timedelta(days=1))),)
-    ).fetchone()[0]
     chosen = []
     for trigger in found:
-        if sent_today + len(chosen) >= PER_DAY:
-            break
         last = db.execute("SELECT MAX(sent_at) FROM notified WHERE key = ?", (trigger.key,)).fetchone()[0]
         if last is not None and now - datetime.fromisoformat(last) < COOLDOWN:
             continue

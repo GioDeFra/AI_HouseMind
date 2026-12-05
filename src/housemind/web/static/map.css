@@ -1,0 +1,115 @@
+/* The map of the home (HOUSE-126, HOUSE-141): shared by the dashboard, which shows it, and the setup, which draws it.
+   The colours of the plan follow the light or dark theme of the page. */
+:root {
+  --plan-bg: #e9e7e1;
+  --plan-dot: #cfccc4;
+  --floor: #faf7f1;
+  --floor-hover: #f5efe4;
+  --floor-line: #ece6da;
+  --wall: #3a3936;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --plan-bg: #121211;
+    --plan-dot: #2b2b29;
+    --floor: #22211f;
+    --floor-hover: #292825;
+    --floor-line: #2a2926;
+    --wall: #b9b7ad;
+  }
+}
+:root[data-theme="dark"] {
+  --plan-bg: #121211;
+  --plan-dot: #2b2b29;
+  --floor: #22211f;
+  --floor-hover: #292825;
+  --floor-line: #2a2926;
+  --wall: #b9b7ad;
+}
+.plan-tools { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; margin-top: 14px; align-items: start; }
+.plan-add h3 { margin: 2px 0 8px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.legend-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--s-battery); vertical-align: 1px; }
+.plan-live { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 12px; font-size: 13.5px; color: var(--ink-2); min-height: 30px; }
+.live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--s-battery); box-shadow: 0 0 0 4px color-mix(in srgb, var(--s-battery) 22%, transparent); }
+.live-dot.off { background: var(--muted-bar); box-shadow: none; }
+.live-chip { padding: 3px 10px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); color: var(--ink); }
+.live-chip b { font-weight: 600; color: var(--ink-2); margin-left: 4px; }
+.plan { border-radius: 14px; overflow: hidden; background: var(--plan-bg); border: 1px solid var(--line); }
+.plan svg { display: block; width: 100%; height: auto; user-select: none; }
+.plan-grid { fill: var(--plan-dot); }
+.plan-tile { stroke: var(--floor-line); stroke-width: 1; }
+.room { cursor: pointer; outline: none; }
+.room .floor { fill: var(--floor); }
+.room .walls { fill: none; stroke: var(--wall); stroke-width: 7; stroke-linejoin: miter; }
+.outline-area { fill: color-mix(in srgb, var(--floor) 35%, transparent); stroke: var(--wall); stroke-width: 3; stroke-dasharray: 14 8; }  /* the floor, HOUSE-146 */
+.outline[data-kind] { cursor: pointer; }
+.outline.selected .outline-area { stroke: var(--accent); }
+.room:hover .floor { fill: var(--floor-hover); }
+.room.selected { cursor: move; touch-action: none; }
+.room.selected .walls { stroke: var(--accent); }
+.room:focus-visible .walls { stroke: var(--accent); stroke-width: 9; }
+.room-name { font-size: 16px; font-weight: 700; letter-spacing: 0.06em; fill: var(--ink-3); pointer-events: none; }
+.room-load { font-size: 16px; font-weight: 700; fill: var(--accent); pointer-events: none; }
+.handle { cursor: nwse-resize; touch-action: none; }
+.handle path { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; fill: none; }
+.device-mark { cursor: grab; touch-action: none; outline: none; }
+.device-mark:active { cursor: grabbing; }
+.hit { fill: transparent; }
+.disc { fill: var(--surface); stroke: var(--line); stroke-width: 2; filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.18)); transition: fill 0.25s, stroke 0.25s; }
+.glyph { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.device-mark .glyph { transform: scale(1.45); }
+.dot { fill: var(--muted-bar); stroke: var(--surface); stroke-width: 3; }
+.label-bg { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+.device-name { font-size: 14px; font-weight: 650; fill: var(--ink); text-anchor: middle; pointer-events: none; }
+.device-state { font-size: 12px; fill: var(--ink-2); text-anchor: middle; pointer-events: none; }
+.pulse { fill: var(--accent); opacity: 0; }
+.device-mark.running .disc { fill: var(--accent); stroke: var(--accent); }
+.device-mark.running .glyph { stroke: #fff; }
+.device-mark.running .dot { fill: var(--s-battery); }
+.device-mark.running .label-bg { stroke: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.device-mark.running .device-state { fill: var(--accent); font-weight: 600; }
+.device-mark.running .pulse { animation: pulse 1.6s ease-out infinite; }
+.device-mark.unmanaged .disc { stroke-dasharray: 5 4; }
+.device-mark.unmanaged .dot { display: none; }
+@keyframes pulse { 0% { opacity: 0.4; r: 32px; } 100% { opacity: 0; r: 52px; } }
+.device-mark.selected .disc { stroke: var(--accent); stroke-width: 4; }
+.device-mark:focus-visible .disc { stroke: var(--accent); stroke-width: 5; }
+.plan-detail { min-height: 120px; padding: 14px; border-radius: 14px; background: var(--page); border: 1px solid var(--line); }
+.detail-head { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.detail-head h3 { margin: 0; font-size: 16px; color: var(--ink); text-transform: none; letter-spacing: 0; }
+.detail-icon { width: 44px; height: 44px; flex: none; padding: 6px; border-radius: 13px; background: var(--surface); border: 1px solid var(--line); }
+.detail-icon.on { background: var(--accent); border-color: var(--accent); }
+.detail-icon.on .glyph { stroke: #fff; }
+.room-icon { background: var(--floor); border: 3px solid var(--wall); }
+.tag { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 99px; font-size: 11.5px; color: var(--ink-2); border: 1px solid var(--line); }
+.tag.managed { color: var(--s-battery); border-color: color-mix(in srgb, var(--s-battery) 45%, var(--line)); }
+.detail-live { margin: 6px 0; font-size: 13.5px; color: var(--ink-2); }
+.detail-live.on { color: var(--accent); font-weight: 600; }
+.detail-empty { display: flex; gap: 12px; align-items: center; color: var(--ink-2); font-size: 13.5px; }
+.detail-empty svg { width: 46px; height: 46px; flex: none; fill: none; stroke: var(--ink-3); stroke-width: 2.4; stroke-linejoin: round; }
+.detail-empty p { margin: 0; }
+.plan-detail .hint { margin-bottom: 4px; }
+.plan-detail label { display: block; margin-top: 8px; font-size: 12.5px; color: var(--ink-2); }
+.plan-detail input { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; }
+.plan-detail .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.plan-detail .danger { margin-top: 12px; }
+.catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.add-device { position: relative; display: grid; justify-items: center; gap: 4px; padding: 10px 4px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer; font-size: 12px; text-align: center; transition: transform 0.12s, border-color 0.12s; }
+.add-device:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.add-device:disabled { opacity: 0.5; cursor: default; }
+.add-device svg { width: 26px; height: 26px; }
+.add-device.managed::after { content: ""; position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--s-battery); }
+.add-device em { font-style: normal; font-size: 10.5px; color: var(--ink-3); }
+.plan-note { margin-top: 10px; font-size: 12.5px; }
+@media (max-width: 820px) { .plan-tools { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .device-mark.running .pulse { animation: none; opacity: 0.2; } }
+.floor-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.floor-tab { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.floor-tab span { min-width: 18px; padding: 0 5px; border-radius: 99px; background: var(--page); font-size: 11.5px; color: var(--ink-3); }
+.floor-tab span:empty { display: none; }
+.floor-tab.on { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.floor-tab.on span { background: color-mix(in srgb, var(--surface) 20%, transparent); color: var(--surface); }
+.floor-tab.add { border-style: dashed; color: var(--accent); }
+.plan-detail .ghost { padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: transparent; cursor: pointer; font-size: 13.5px; }
+.plan-detail .ghost:disabled { opacity: 0.5; cursor: default; }
+.device-mark[role="img"] { cursor: default; }

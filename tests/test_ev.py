@@ -68,7 +68,7 @@ def test_the_forecaster_asks_with_a_notification(db, tmp_path):
     service = SimpleNamespace(name="forecaster", db=db, config=load_config(EXAMPLE), bus=FakeBus())
     Forecaster(tmp_path / "models", clock=lambda: NOW).ask_about_car(service, NOW, SimpleNamespace(tz=ROME))
     (topic, event, _) = service.bus.sent[0]
-    assert topic == "housemind/notifications/send" and "auto elettrica" in event.message
+    assert topic == "housemind/notifications/send" and "electric car" in event.message
 
 
 class Forecasts(FakeConnector):

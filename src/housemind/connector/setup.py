@@ -5,6 +5,7 @@ The boxes of the page start filled in: the main meters from the Energy panel, th
 rooms. The user corrects them; the system only proposes (D-10).
 """
 
+import ipaddress
 from datetime import timedelta
 
 from housemind.common.config import Kind
@@ -19,6 +20,7 @@ SETUP_READS = READ_ONLY | {
     "config/device_registry/list",
     "config/auth/list",
     "history/history_during_period",
+    "network",  # the addresses of the home server, for the file of a PC (HOUSE-157)
 }
 DAY = timedelta(days=1)
 
@@ -100,6 +102,14 @@ def hinted_box(candidate, room):
     return next((box for box, words in HINTS.items() if any(w in text for w in words)), None)
 
 
+OUTDOOR_WORDS = ("outdoor", "outside", "external", "esterno", "esterna", "exterior", "weather", "meteo")
+
+
+def outdoor(c):
+    text = f"{c.entity} {c.name}".lower()
+    return any(w in text for w in OUTDOOR_WORDS)
+
+
 def propose(prefs, found, room_of):
     """{box: [entities]}: the Energy panel first, then names and rooms; only sensors without problems."""
     usable = {c.entity: c for c in found if not c.problems}
@@ -134,7 +144,8 @@ def propose(prefs, found, room_of):
     for e in devices:  # devices of the Energy panel without a hint are loads HouseMind does not plan
         put("non_controllable", e)
     for kind in (Kind.TEMPERATURE, Kind.HUMIDITY):
-        same = [c for c in usable.values() if c.kind == kind]
+        # a sensor named outdoor is not the indoors of the home (HOUSE-155)
+        same = [c for c in usable.values() if c.kind == kind and not outdoor(c)]
         living = [c for c in same if any(w in (room_of.get(c.entity) or "").lower() for w in ("soggiorno", "living"))]
         for c in (living or same)[:1]:
             put("environment", c.entity)
@@ -190,11 +201,14 @@ def home_assistant_view(ha, now):
     ]
     return {
         "home": {
-            "name": config.get("location_name") or "Casa",
+            "name": config.get("location_name") or "Home",
             "latitude": round(config.get("latitude", 0.0), 2),  # two decimals are enough for the weather
             "longitude": round(config.get("longitude", 0.0), 2),
             "timezone": config.get("time_zone", "UTC"),
             "holidays": config.get("country"),
+            # proposed from Home Assistant, changed in the setup (HOUSE-145)
+            "currency": config.get("currency") or "EUR",
+            "units": "imperial" if (config.get("unit_system") or {}).get("temperature") == "°F" else "metric",
         },
         "energy_panel": prefs is not None,
         "sensors": sensors,
@@ -240,3 +254,26 @@ def state_history(ha, entities, start, end):
         entity: [[statistic_time(row["lu"] * 1000).isoformat(), row.get("s")] for row in rows if "lu" in row]
         for entity, rows in (result or {}).items()
     }
+
+
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+INSIDE = [ipaddress.ip_network(n) for n in ("172.30.32.0/23", "172.17.0.0/16")]  # the add-ons' and Docker's own
+
+
+def addresses(reads):
+    """The IPv4 addresses a PC can reach this home server at, Tailscale first (HOUSE-157): a name such as
+    "homeassistant" is often not found inside Docker. Empty when Home Assistant does not tell them."""
+    try:
+        adapters = reads.call("network").get("adapters", [])
+    except Exception:  # an older Home Assistant, or no right to ask: the page keeps the address of the browser
+        return []
+    found = set()
+    for adapter in adapters:
+        for entry in adapter.get("ipv4") or []:
+            try:
+                ip = ipaddress.ip_address(entry["address"])
+            except (KeyError, ValueError):
+                continue
+            if not ip.is_loopback and not ip.is_link_local and not any(ip in n for n in INSIDE):
+                found.add(ip)
+    return [str(ip) for ip in sorted(found, key=lambda ip: (ip not in TAILSCALE, not ip.is_private, ip))]

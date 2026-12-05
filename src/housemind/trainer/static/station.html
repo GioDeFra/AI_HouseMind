@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>HouseMind · this PC</title>
+<link rel="stylesheet" href="station.css">
+</head>
+<body class="loading">
+<header class="top">
+  <h1 class="brand"><span class="mark" aria-hidden="true"></span>HouseMind <small>this PC</small></h1>
+  <nav class="pills">
+    <span class="state" id="link">…</span>
+    <button class="primary" id="studyNow" type="button">Study now</button>
+  </nav>
+</header>
+
+<main>
+  <p class="problem" id="problem" hidden></p>
+
+  <!-- what the PC is working on, while it works (HOUSE-162) -->
+  <section class="working-banner" id="working" aria-live="polite" hidden></section>
+
+  <!-- what the trainer is doing, in plain words (HOUSE-151) -->
+  <section class="hero" id="now" aria-label="Now">
+    <div>
+      <p class="label">Now</p>
+      <p class="big" id="doing">–</p>
+      <p class="sub" id="since"></p>
+    </div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <!-- an imported history on its way to the home server: a bar, and when to press Study now (HOUSE-158) -->
+  <section class="card history-card" id="history" aria-label="History on its way" hidden></section>
+
+  <div class="grid">
+    <section class="card wide" aria-label="The last year with HouseMind">
+      <div class="card-head">
+        <div>
+          <h2>The last year with HouseMind</h2>
+          <p class="hint" id="replayHint">The last year of the home played again with HouseMind, made once with the first studies.</p>
+        </div>
+        <span class="state" id="replayState"></span>
+      </div>
+      <div id="replay"></div>
+    </section>
+
+    <section class="card" aria-label="Forecasts on the home server">
+      <h2>Forecasts on the home server</h2>
+      <p class="hint">The model each forecast uses, when the home server trained it and when it trains it again (every week). A model of a study of this PC is first on trial: it is used only if it beats the one in use.</p>
+      <div id="forecasts"></div>
+    </section>
+
+    <section class="card" aria-label="Studies">
+      <h2>Studies</h2>
+      <p class="hint">What the home server asked this PC, and what it did. A study runs at night, at the lowest priority.</p>
+      <div id="studies"></div>
+    </section>
+
+    <section class="card wide" aria-label="Studies made on this PC">
+      <h2>Studies made on this PC</h2>
+      <p class="hint">How much better than the base rule each model forecast, on the same days; the drift report shows how the data changed.</p>
+      <div id="reports"></div>
+    </section>
+
+    <section class="card" aria-label="Reports and history">
+      <h2>Reports and history</h2>
+      <p class="hint">Open on this PC only.</p>
+      <div class="links" id="links"></div>
+    </section>
+
+    <section class="card" aria-label="This PC">
+      <h2>This PC</h2>
+      <p class="hint" id="limits">What the trainer takes: the cores chosen here and at most 4 GB, so the PC stays usable.</p>
+      <div class="cores" id="cores"></div>
+      <div id="resources"></div>
+    </section>
+
+    <section class="card wide" aria-label="Log">
+      <details>
+        <summary><h2>What the trainer wrote</h2></summary>
+        <ol class="log" id="log"></ol>
+      </details>
+    </section>
+  </div>
+
+  <!-- the words of the tables, for everyone (HOUSE-151) -->
+  <footer class="notes" aria-label="What the tables mean">
+    <p><b>*</b> <b>Against the base rule</b>: how much smaller the error of the forecast is than that of a simple rule,
+      “the same hour of the last days”. 20 % better means the model is wrong a fifth less than the rule. The model is
+      used only while it stays better.</p>
+    <p><b>**</b> <b>Band 10–90 % covers</b>: besides its forecast, the model gives a range, from a low to a high value,
+      where the real consumption (or production) should fall 8 times out of 10. “Covers 71 %” means that on the days
+      checked the real value fell inside the range 71 times out of 100. Close to 80 % the range is honest; much lower,
+      the model is too sure of itself and the range is too narrow; much higher, the range is wider than it needs.</p>
+    <p><b>Drift</b>: the inputs of the last two weeks against the same two weeks a year ago (or the two weeks before,
+      in the first year), leaving out the clock and the holidays, which change by themselves. "Data changed" when at
+      least a third of the inputs did: a new device, a sensor that broke, a different way of living.</p>
+  </footer>
+</main>
+<script src="station.js"></script>
+</body>
+</html>

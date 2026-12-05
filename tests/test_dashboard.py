@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from urllib.request import Request, urlopen
 
 import pytest
 import yaml
@@ -57,6 +58,11 @@ def test_the_plan_carries_what_the_dashboards_show(planned, tmp_path):
     shown = PlannerApi(settings, service.config, planner, clock=lambda: now).dashboard(None)
     assert shown["plan"]["devices"] == last.devices and len(shown["plan"]["hours"]) == 24
     assert [a["text"] for a in shown["advice"]] == last.advice
+    # HOUSE-126: every device of the home file for the map, with its room and floor when the setup has them
+    assert [(d["id"], d["room"], d["floor"]) for d in shown["home_devices"]] == [
+        (d.id, d.room, d.floor) for d in service.config.devices
+    ]
+    assert shown["map"] is None  # no map drawn in this home: the page lays the rooms out by itself (HOUSE-141)
 
 
 def plan_event(planned):
@@ -115,6 +121,9 @@ class Parts(FakeConnector):
             raise ApiError(503, "forecaster down")
         if path == "/today":
             return {"consumption": [], "pv": []}
+        if path == "/rules":
+            rules = [{"type": "battery_reserve", "device": "battery", "params": {"percent": 10}}]
+            return {"profile": "balanced", "profiles": {}, "rules": rules, "presence": {"away": ["person.anna"]}}
         return super().get(path)
 
 
@@ -128,8 +137,12 @@ def test_every_user_sees_the_dashboard_and_only_administrators_the_rest(tmp_path
         status, shown = ask(url, "/api/dashboard", user="u2")  # not an administrator
         assert status == 200 and shown["plan"]["saving_today_eur"] == 0.3
         assert "error" in shown["forecasts"] and shown["today"] == {"consumption": [], "pv": []}
+        assert shown["rules"]["rules"][0]["type"] == "battery_reserve" and "presence" not in shown["rules"]  # no people
         assert ask(url, "/api/control", user="u2")[0] == 403
         status, page = ask(url, "/dashboard.html", user="u2")
-        assert status == 200 and b"dashboard.js" in page
+        assert status == 200 and b"dashboard.js" in page and b"home.css" in page
+        assert ask(url, "/home.css", user="u2")[0] == 200  # the look of the page (HOUSE-126)
+        with urlopen(Request(url + "/home.css", headers={"X-Remote-User-Id": "u2"}), timeout=10) as response:
+            assert response.headers["Cache-Control"] == "no-cache"  # no old look after an update
     finally:
         server.shutdown()

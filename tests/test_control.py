@@ -1,10 +1,13 @@
 """Control page for the administrator (HOUSE-89, D-36, D-38, D-40, D-51)."""
 
 import json
+import shutil
+import subprocess
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from conftest import EXAMPLE
 from test_rules import RetainBus
 from test_setup import FakeConnector, ask, web_settings
@@ -22,6 +25,7 @@ from housemind.forecaster.status_api import StatusApi
 from housemind.planner.api import PlannerApi
 from housemind.planner.modes import all_to_advice, missing_for_automatic, modes, set_mode, would_have_sent
 from housemind.planner.schema import MIGRATIONS as PLANNER
+from housemind import __version__
 from housemind.web.server import Web
 
 NOW = datetime(2026, 11, 26, 8, 0, tzinfo=UTC)
@@ -66,11 +70,11 @@ def test_automatic_comes_only_after_the_conditions_and_a_trial(planner_db, confi
     battery = config.device("battery")
     missing = missing_for_automatic(planner_db, battery, False, NOW)
     assert missing == [
-        "nessuna entità di comando",
-        "meno di 7 giorni di piani sulla casa",
-        "nessun modello addestrato in uso",
+        "no control entity",
+        "fewer than 7 days of plans for the home",
+        "no trained model in use",
     ]
-    with pytest.raises(ValueError, match="resta in consigli"):
+    with pytest.raises(ValueError, match="stays in advice"):
         set_mode(planner_db, config, "battery", "trial", "Gio", True, NOW)
 
     commanded = config.model_copy(
@@ -79,10 +83,10 @@ def test_automatic_comes_only_after_the_conditions_and_a_trial(planner_db, confi
     plans(planner_db, 8)
     washer = commanded.device("washing_machine")
     assert missing_for_automatic(planner_db, commanded.device("heat_pump"), True, NOW) == [
-        "nessun sensore di potenza proprio",  # without its own meter it stays in advice (D-42)
-        "il modello del dispositivo non è ancora pronto",  # nor without its model (HOUSE-118, D-69)
+        "no power sensor of its own",  # without its own meter it stays in advice (D-42)
+        "the model of the device is not ready yet",  # nor without its model (HOUSE-118, D-69)
     ]
-    assert missing_for_automatic(planner_db, washer, True, NOW) == ["il modello del dispositivo non è ancora pronto"]
+    assert missing_for_automatic(planner_db, washer, True, NOW) == ["the model of the device is not ready yet"]
     with planner_db:
         planner_db.execute(
             """INSERT INTO device_models (device, model) VALUES ('washing_machine', '{"ready": true}')"""
@@ -90,13 +94,13 @@ def test_automatic_comes_only_after_the_conditions_and_a_trial(planner_db, confi
     assert missing_for_automatic(planner_db, washer, True, NOW) == []
     row = set_mode(planner_db, commanded, "battery", "trial", "Gio", True, NOW)
     assert row["mode"] == "trial" and row["trial_started_at"] == utc_text(NOW) and row["changed_by"] == "Gio"
-    with pytest.raises(ValueError, match="24 ore di prova"):
+    with pytest.raises(ValueError, match="24-hour trial"):
         set_mode(planner_db, commanded, "battery", "automatic", "Gio", True, NOW + timedelta(hours=23))
     assert (
         set_mode(planner_db, commanded, "battery", "automatic", "Gio", True, NOW + timedelta(hours=24))["mode"]
         == "automatic"
     )
-    with pytest.raises(ValueError, match="24 ore di prova"):
+    with pytest.raises(ValueError, match="24-hour trial"):
         set_mode(planner_db, commanded, "washing_machine", "automatic", "Gio", True, NOW)  # never without a trial
 
     paused = set_mode(planner_db, commanded, "dishwasher", "paused", "Gio", False, NOW)
@@ -133,7 +137,7 @@ def test_the_planner_api_changes_modes(tmp_path, planner_db, config):
         assert client.put("/modes/battery", {"mode": "paused", "user": "Gio"})["mode"] == "paused"
         with pytest.raises(ApiError) as refused:
             client.put("/modes/battery", {"mode": "trial", "user": "Gio"})
-        assert refused.value.status == 400 and "consigli" in str(refused.value)
+        assert refused.value.status == 400 and "advice" in str(refused.value)
         assert {d["mode"] for d in client.post("/modes/advice", {"user": "Gio"})["devices"].values()} == {"advice"}
     finally:
         server.shutdown()
@@ -231,9 +235,9 @@ def test_the_user_takes_the_data_away_and_deletes_them(connector):
     export = client.get("/export")
     text = export.data.decode()
     assert text.startswith("table,sensor,time") and "'=cmd|calc" in text  # a formula is never run by a spreadsheet
-    with pytest.raises(ApiError, match="CANCELLA"):
+    with pytest.raises(ApiError, match="DELETE"):
         client.post("/delete-everything", {"confirm": "yes"})
-    assert client.post("/delete-everything", {"confirm": "CANCELLA"})["removed"] > 168
+    assert client.post("/delete-everything", {"confirm": "DELETE"})["removed"] > 168
     assert db.execute("SELECT COUNT(*) FROM readings").fetchone()[0] == 0
 
 
@@ -286,12 +290,12 @@ def test_only_administrators_see_the_control_page(page):
     url, web, services, bus = page
     assert ask(url, "/api/control", user="u2")[0] == 403
     status, html = ask(url, "/admin.html", user="u2")
-    assert status == 200 and b"controllo" in html
+    assert status == 200 and b"control" in html
     web.on_health(None, Health(source="planner", status="ok", sent_at=NOW - timedelta(seconds=30)))
     web.on_health(None, Health(source="forecaster", status="error", error="no data", sent_at=NOW))
     status, control = ask(url, "/api/control", user="u1")
     assert status == 200
-    assert control["services"]["planner"] == {"status": "ok", "seconds_ago": 30, "error": None}
+    assert control["services"]["planner"] == {"status": "ok", "seconds_ago": 30, "error": None, "activity": None}
     assert control["services"]["forecaster"]["error"] == "no data"
     assert control["services"]["connector"]["status"] == "unknown"
     assert control["llm"] == {"error": "assistant down"}  # one service down leaves only its part empty
@@ -308,8 +312,8 @@ def test_the_administrator_acts_from_the_page(page):
     topic, event, retain = bus.sent[-1]
     assert topic == "housemind/training/decision" and event.approve and event.quantity == "consumption"
     assert ask(url, "/api/training/weather", user="u1", body={"approve": True}, method="POST")[0] == 400
-    ask(url, "/api/delete-everything", user="u1", body={"confirm": "CANCELLA"}, method="POST")
-    assert services.sent[-1] == ("POST", "/delete-everything", {"confirm": "CANCELLA"})
+    ask(url, "/api/delete-everything", user="u1", body={"confirm": "DELETE"}, method="POST")
+    assert services.sent[-1] == ("POST", "/delete-everything", {"confirm": "DELETE"})
     ask(url, "/api/annotations/3", user="u1", method="DELETE")
     assert services.sent[-1] == ("DELETE", "/annotations/3", None)
 
@@ -318,3 +322,142 @@ def test_health_events_are_read_as_events():
     event = Health.from_json(json.dumps({"source": "planner", "status": "ok", "sent_at": NOW.isoformat()}))
     assert event.source == "planner"
     assert ForecastsUpdated  # the control page shows the same forecasts the planner receives
+
+
+def test_the_page_guides_the_pairing_of_a_pc_and_the_dashboard_suggests_one(tmp_path):
+    class Forecaster:
+        def __init__(self, studies):
+            self.studies = studies
+
+        def get(self, path):
+            return {"studies": self.studies}
+
+    old = {"pcs": [], "due": [{"quantity": "consumption", "requested_at": (NOW - timedelta(days=30)).isoformat()}]}
+    web = Web(web_settings(tmp_path), clients={"forecaster": Forecaster(old)}, now=lambda: NOW)
+    shown = web.trainer_view()
+    assert shown == {
+        "enabled": False,
+        "port": 8765,
+        "set_up": False,
+        "image": f"ghcr.io/giodefra/housemind-trainer:{__version__}",
+        "addon_config": None,
+    }
+    assert web.no_pc_for_long()  # a month waiting (more than a week, HOUSE-147) and no PC
+    web.clients["forecaster"] = Forecaster({**old, "pcs": [{"name": "studio"}]})
+    assert not web.no_pc_for_long()
+    recent = {"pcs": [], "due": [{"quantity": "consumption", "requested_at": NOW.isoformat()}]}
+    web.clients["forecaster"] = Forecaster(recent)
+    assert not web.no_pc_for_long()
+
+
+def test_the_pc_gets_one_file_and_one_command(tmp_path):
+    # HOUSE-142: the control page writes the compose file of the PC, with or without the history of the home
+    web = Web(web_settings(tmp_path), clients={})
+    body = {"server": "http://192.168.1.20:8765", "code": "123456", "zone": "Europe/Rome"}
+    plain = yaml.safe_load(web.pc_file(SimpleNamespace(body=body))["yaml"])
+    assert list(plain["services"]) == ["trainer"] and "configs" not in plain
+    trainer = plain["services"]["trainer"]
+    assert trainer["image"] == f"ghcr.io/giodefra/housemind-trainer:{__version__}" and "build" not in trainer
+    assert trainer["environment"]["HOUSEMIND_CODE"] == "123456" and trainer["environment"]["TZ"] == "Europe/Rome"
+    assert "HOUSEMIND_METRICS_PORT" not in trainer["environment"] and trainer["read_only"] is True
+    text = web.pc_file(SimpleNamespace(body={**body, "history": True}))["yaml"]
+    found = yaml.safe_load(text)
+    assert list(found["services"]) == ["trainer", "prometheus", "grafana"]
+    assert all(not v.startswith("./") for s in found["services"].values() for v in s.get("volumes", []))
+    assert all(
+        p.startswith("127.0.0.1:") for name in ("prometheus", "grafana") for p in found["services"][name]["ports"]
+    )
+    # the settings are inside the file, and the $ of the alerts survive compose's variables
+    assert "/metrics/forecaster" in found["configs"]["prometheus-pc_yml"]["content"]
+    # the only variable left to compose is the processors, set by the starter (HOUSE-160)
+    left = text.replace("$${", "").replace("${HOUSEMIND_CPUS:-2}", "")
+    assert "$$labels.job" in found["configs"]["alerts_yml"]["content"] and "${" not in left
+    for wrong in ({"server": "http://x:8765; rm -rf /"}, {"code": "12"}, {"zone": "Europe/Rome\nevil: 1"}):
+        with pytest.raises(ApiError) as refused:
+            web.pc_file(SimpleNamespace(body={**body, **wrong}))
+        assert refused.value.status == 400
+
+
+@pytest.mark.skipif(not shutil.which("docker"), reason="docker compose checks the file")
+def test_docker_compose_accepts_the_file_of_the_pc(tmp_path):
+    web = Web(web_settings(tmp_path), clients={})
+    body = {"server": "http://192.168.1.20:8765", "code": "123456", "zone": "Europe/Rome", "history": True}
+    path = tmp_path / "housemind-pc.yaml"
+    path.write_text(web.pc_file(SimpleNamespace(body=body))["yaml"])
+    command = [shutil.which("docker"), "compose", "-f", str(path), "config", "-q"]
+    checked = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 - our own file
+    assert checked.returncode == 0, checked.stderr
+
+
+def test_the_control_page_shows_the_contract_and_the_rules(tmp_path):
+    # HOUSE-147: both are changed from the control page, which shows them as they are
+    class Planner:
+        def get(self, path):
+            return {"profile": "balanced", "comfort_level": "balanced", "rules": [{"type": "battery_reserve"}]}
+
+    setup_home = tmp_path / "home.yaml"
+    from test_setup import draft
+
+    from housemind.web import setup
+
+    setup.write_home(setup_home, setup.check(draft())["home"])
+    web = Web(web_settings(tmp_path), clients={"planner": Planner()}, now=lambda: NOW)
+    shown = web.control(None)
+    assert shown["contract"]["type"] == "time_bands" and shown["currency"] == "EUR"
+    assert shown["rules"]["profile"] == "balanced"
+
+
+def test_the_control_page_says_what_each_part_is_doing(tmp_path):
+    # HOUSE-149: the health of each service carries its activity, in plain words
+    web = Web(web_settings(tmp_path), clients={}, now=lambda: NOW)
+    web.on_health(
+        None, Health(source="forecaster", status="ok", activity="Forecasting every hour with the model of pv")
+    )
+    shown = web.control(None)["services"]["forecaster"]
+    assert shown["activity"] == "Forecasting every hour with the model of pv"
+
+
+def test_the_control_page_lists_the_people_and_what_each_one_sees(tmp_path):
+    # HOUSE-152: the people of Home Assistant with the role Home Assistant gives them, administrators first
+    web = Web(web_settings(tmp_path), clients={"connector": FakeConnector()}, now=lambda: NOW)
+    assert web.people() == {"people": [{"name": "Gio", "is_admin": True}, {"name": "–", "is_admin": False}]}
+    assert "error" in Web(web_settings(tmp_path), clients={}, now=lambda: NOW).people()  # the connector is off
+
+
+def test_the_weather_can_be_left_out_of_the_forecasts(tmp_path):
+    # HOUSE-157: for a history whose weather is of another year; the PC is told and its study reads none either
+    from test_setup import draft
+
+    from housemind.forecaster.data import Home
+    from housemind.forecaster.trainer_api import data_payload
+    from housemind.web import setup
+
+    setup_home = tmp_path / "home.yaml"
+    setup.write_home(setup_home, setup.check(draft())["home"])
+    web = Web(web_settings(tmp_path), clients={}, now=lambda: NOW)
+    assert web.control(None)["use_weather"] is True
+    user = {"name": "Gio", "is_admin": True}
+    assert web.change_weather(SimpleNamespace(body={"on": False}, user=user)) == {"use_weather": False}
+    home = Home.of(load_config(setup_home))
+    assert not home.weather and "weather" not in home.sources() and "irradiance" not in home.sources()
+    db = open_store(tmp_path / "forecaster.sqlite", FORECASTER)
+    payload = data_payload(db, home, "consumption", "24h", NOW)
+    assert payload["weather"] == [] and payload["use_weather"] is False
+
+
+def test_the_file_of_a_pc_gets_an_address_of_the_home_server_tailscale_first():
+    # HOUSE-157: "homeassistant" is often not found inside Docker; Home Assistant tells the addresses
+    from housemind.connector.setup import addresses
+
+    class Network:
+        def call(self, kind, **payload):
+            assert kind == "network"
+            ipv4 = ["127.0.0.1", "172.30.32.1", "192.168.11.197", "100.113.252.35", "169.254.1.1"]
+            return {"adapters": [{"name": f"if{i}", "ipv4": [{"address": a}]} for i, a in enumerate(ipv4)]}
+
+    class Refused:
+        def call(self, kind, **payload):
+            raise PermissionError(kind)
+
+    assert addresses(Network()) == ["100.113.252.35", "192.168.11.197"]
+    assert addresses(Refused()) == []

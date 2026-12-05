@@ -74,7 +74,7 @@ def test_without_enough_data_a_device_stays_out_of_the_plan(house):
         short["temp"], short["t_out"], short["sun"], short["heat_pump"], short["dehumidifier"], short["occupied"],
         short["local_hour"],
     )  # fmt: skip
-    assert not found.ready and "14 giorni" in found.reason
+    assert not found.ready and "14 days" in found.reason
     flat = fit_thermal(
         house["temp"], house["t_out"], house["sun"], np.zeros(len(house["temp"])), house["dehumidifier"],
         house["occupied"], house["local_hour"],
@@ -82,7 +82,35 @@ def test_without_enough_data_a_device_stays_out_of_the_plan(house):
     assert not flat.ready  # a heat pump that never ran says nothing about the house
     assert not fit_cycle(np.zeros(96 * 30)).ready
     assert not fit_water_heater(house["water_heater"][: 96 * 5], house["quarter_hour"][: 96 * 5], 150).ready
-    assert fit_water_heater(house["water_heater"], house["quarter_hour"], None).reason.startswith("capacità")
+    assert fit_water_heater(house["water_heater"], house["quarter_hour"], None).reason.startswith("tank capacity")
+
+
+@pytest.mark.requirement("RNF-07")
+def test_a_dehumidifier_only_on_standby_has_no_effect_on_the_temperature(house):
+    standby = np.where(np.arange(len(house["temp"])) % 2, 0.0040, 0.0045)  # as NIST until June: two values
+    found = fit_thermal(
+        house["temp"], house["t_out"], house["sun"], house["heat_pump"], standby, house["occupied"],
+        house["local_hour"],
+    )  # fmt: skip
+    assert found.ready, found.reason
+    coef = np.array(found.params["coefficients"])
+    assert coef[4] == 0.0 and found.params["terms_fixed_at_zero"] == ["dehumidifier kW"]
+    assert coef[0] == pytest.approx(synthetic.THERMAL[0], abs=0.01)
+    assert coef[3] == pytest.approx(synthetic.THERMAL[3], abs=0.03)
+
+
+@pytest.mark.requirement("RNF-07")
+def test_a_heat_pump_that_warms_while_cooling_keeps_the_model_out_of_the_plan():
+    rng = np.random.default_rng(5)
+    hours = 30 * 24
+    t_out = 26 + 4 * np.sin(2 * np.pi * np.arange(hours) / 24)
+    hp = np.where(rng.random(hours) < 0.4, 1.2, 0.02)
+    temp = np.empty(hours)
+    temp[0] = 24.0
+    for h in range(hours - 1):  # the "cooling" pushes the house up: a meter on the wrong device, say
+        temp[h + 1] = temp[h] + 0.05 * (t_out[h] - temp[h]) + 0.1 * hp[h] + rng.normal(0, 0.05)
+    found = fit_thermal(temp, t_out, np.zeros(hours), hp, np.zeros(hours), np.ones(hours), np.arange(hours) % 24)
+    assert not found.ready and "wrong sign" in found.reason
 
 
 def test_the_humidity_model_finds_the_dehumidifier_back(house):

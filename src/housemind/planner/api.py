@@ -12,6 +12,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from housemind.common.store import BUSY_S
 from housemind.common.api import Api
 from housemind.common.rules import COMFORT_LABELS, PROFILE_LABELS
 from housemind.planner.dashboard import view
@@ -37,7 +38,7 @@ class PlannerApi:
         return any(f.method != "baseline" for f in forecasts)
 
     def db(self):
-        db = sqlite3.connect(self.settings.database("planner"))
+        db = sqlite3.connect(self.settings.database("planner"), timeout=BUSY_S)
         db.row_factory = sqlite3.Row
         return db
 
@@ -111,7 +112,18 @@ class PlannerApi:
         try:
             plan = getattr(self.planner, "last_plan", None)
             comfort = getattr(self.planner, "last_comfort", None)
-            return view(db, plan, comfort, self.clock(), ZoneInfo(self.config.home.timezone))
+            found = view(db, plan, comfort, self.clock(), ZoneInfo(self.config.home.timezone))
+            # the devices of the home where the family put them, for the map (HOUSE-126), and why the plan leaves one
+            left = plan.left_alone if plan else {}
+            found["home_devices"] = [
+                {"id": d.id, "kind": str(d.kind), "room": d.room, "floor": d.floor, "left_alone": left.get(d.id)}
+                for d in self.config.devices
+            ]
+            # the map drawn in the setup (HOUSE-141); without one the page lays the rooms out by itself
+            found["map"] = self.config.map.model_dump(mode="json", exclude_none=True) if self.config.map else None
+            # what the family reads: the currency of the tariff and the unit system (HOUSE-145)
+            found["currency"], found["units"] = self.config.home.currency, self.config.home.units
+            return found
         finally:
             db.close()
 

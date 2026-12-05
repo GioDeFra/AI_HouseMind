@@ -1,5 +1,7 @@
 """Database schema of the forecaster service, as numbered migrations (D-25, D-29)."""
 
+from housemind.common.store import HISTORY
+
 MIGRATIONS = [
     # Every forecast is kept with issue time, target time, horizon and source, so the nightly comparison
     # and drift checks can look back (D-13).
@@ -205,6 +207,33 @@ MIGRATIONS = [
         created_at TEXT NOT NULL,
         answered_at TEXT,
         details TEXT NOT NULL
+    );
+    """,
+    # 1.0.0: which version of HouseMind applied each migration (HOUSE-125).
+    HISTORY,
+    # When a paired PC took the data of a study due: the control page shows it at work (HOUSE-147).
+    """
+    ALTER TABLE studies ADD COLUMN started_at TEXT;
+    """,
+    # When the PC found too little recent data for a study due: the control page says so, not "studying" (HOUSE-150).
+    """
+    ALTER TABLE studies ADD COLUMN skipped_at TEXT;
+    """,
+    # The one-year replay a PC makes with the first study: only its figures, for the control page (HOUSE-151).
+    """
+    CREATE TABLE replays (
+        id INTEGER PRIMARY KEY,
+        received_at TEXT NOT NULL,
+        report TEXT NOT NULL
+    );
+    """,
+    # A battery to try in the replay only, from the control page: never planned, never commanded (HOUSE-151).
+    """
+    CREATE TABLE replay_battery (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        capacity_kwh REAL NOT NULL,
+        power_kw REAL NOT NULL,
+        changed_at TEXT NOT NULL
     );
     """,
 ]

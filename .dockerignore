@@ -3,4 +3,7 @@
 !pyproject.toml
 !src/
 !houses/
+!deploy/mosquitto/acl
+!deploy/trainer.compose.yaml
+!deploy/monitoring/
 **/__pycache__

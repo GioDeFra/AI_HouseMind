@@ -61,18 +61,18 @@ def missing_for_automatic(db, device, model_in_use, now):
     """What keeps a device from leaving advice; empty when the trial may start."""
     missing = []
     if not device.control:
-        missing.append("nessuna entità di comando")
+        missing.append("no control entity")
     if not device.power and device.kind != DeviceKind.BATTERY:
-        missing.append("nessun sensore di potenza proprio")
+        missing.append("no power sensor of its own")
     first = db.execute("SELECT MIN(computed_at) FROM plans").fetchone()[0]
     if first is None or now - datetime.fromisoformat(first) < PLANS_FOR:
-        missing.append("meno di 7 giorni di piani sulla casa")
+        missing.append("fewer than 7 days of plans for the home")
     if not model_in_use:
-        missing.append("nessun modello addestrato in uso")
+        missing.append("no trained model in use")
     if device.kind != DeviceKind.BATTERY:
         row = db.execute("SELECT model FROM device_models WHERE device = ?", (device.id,)).fetchone()
         if row is None or not json.loads(row["model"]).get("ready"):
-            missing.append("il modello del dispositivo non è ancora pronto")
+            missing.append("the model of the device is not ready yet")
     return missing
 
 
@@ -89,11 +89,11 @@ def set_mode(db, config, device_id, mode, user, model_in_use, now):
     if mode == "trial":
         missing = missing_for_automatic(db, device, model_in_use, now)
         if missing:
-            raise ValueError(f"{device_id} resta in consigli: " + "; ".join(missing))
+            raise ValueError(f"{device_id} stays in advice: " + "; ".join(missing))
         trial_started = utc_text(now)
     elif mode == "automatic":
         if current["mode"] != "trial" or now - datetime.fromisoformat(trial_started) < TRIAL_FOR:
-            raise ValueError(f"{device_id}: l'automatico si conferma dopo 24 ore di prova")
+            raise ValueError(f"{device_id}: automatic is confirmed after a 24-hour trial")
     else:
         trial_started = None
         if mode == "paused":

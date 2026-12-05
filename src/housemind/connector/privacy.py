@@ -8,7 +8,7 @@
 """
 
 import csv
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from housemind.common.times import utc_text
 
@@ -56,8 +56,13 @@ def delete_everything(db):
 
 
 def apply_retention(db, now):
-    """Remove raw readings and 15-minute intervals older than the retention period."""
+    """Remove raw readings and 15-minute intervals older than the retention period. Readings of a period still to
+    be rebuilt (an imported CSV, two weeks at a time) stay until they are: removed earlier, that part of the history
+    would be lost (HOUSE-158)."""
     limit = utc_text(now - RETENTION)
+    pending = db.execute("SELECT MIN(start) FROM rebuilds").fetchone()[0]
+    if pending is not None:
+        limit = min(limit, utc_text(datetime.fromisoformat(pending)))
     with db:
         readings = db.execute("DELETE FROM readings WHERE ts < ?", (limit,)).rowcount
         quarters = db.execute("DELETE FROM intervals WHERE resolution = '15min' AND start < ?", (limit,)).rowcount

@@ -14,12 +14,14 @@ from statistics import median
 from housemind.common import metrics
 from housemind.common.config import Kind
 from housemind.common.times import floor, utc_text
+from housemind.common.units import to_celsius
 from housemind.connector.rules import broken_rule
 
 RESOLUTIONS = {"15min": timedelta(minutes=15), "1h": timedelta(hours=1)}
 MIN_COVERAGE = 0.8  # A2
 
-# Time a reading stands for, by source. States and files have no fixed step: it is read from the data.
+# Time a reading stands for, by source. States have no fixed step: it is read from the data. A file's step is the
+# one found (or chosen) when it was imported (HOUSE-126), so its readings never mix with the states around them.
 STEP = {"ha_statistics_5min": timedelta(minutes=5), "ha_statistics_hour": timedelta(hours=1)}
 DEFAULT_STEP = timedelta(minutes=1)
 
@@ -42,15 +44,27 @@ def normalise(kind, value, unit):
         return value * TO_W[unit]
     if kind in (Kind.COUNTER, Kind.ENERGY):
         return value * TO_KWH[unit]
+    if kind == Kind.TEMPERATURE and unit == "°F":  # a home on the imperial system (HOUSE-145)
+        return to_celsius(value)
     return value
 
 
 def load(db, sensor, since, until):
     rows = db.execute(
-        "SELECT ts, value, unit, source FROM readings WHERE sensor = ? AND ts >= ? AND ts < ? ORDER BY ts",
+        "SELECT r.ts, r.value, r.unit, r.source, i.step_s FROM readings r LEFT JOIN imports i ON i.id = r.import_id"
+        " WHERE r.sensor = ? AND r.ts >= ? AND r.ts < ? ORDER BY r.ts",
         (sensor, utc_text(since), utc_text(until)),
     ).fetchall()
-    return [(datetime.fromisoformat(r["ts"]), r["value"], r["unit"], r["source"]) for r in rows]
+    return [
+        (
+            datetime.fromisoformat(r["ts"]),
+            r["value"],
+            r["unit"],
+            r["source"],
+            r["step_s"] and timedelta(seconds=r["step_s"]),
+        )
+        for r in rows
+    ]
 
 
 def typical_step(times):
@@ -59,12 +73,13 @@ def typical_step(times):
 
 
 def spans(readings, resolution):
-    """(start, end, value, rule) of each reading; readings coarser than the resolution are left out."""
-    free = [ts for ts, _, _, source, _ in readings if source not in STEP]
+    """(start, end, value, rule) of each reading; readings coarser than the resolution are left out, so an hourly
+    file never fills the 15-minute intervals."""
+    free = [ts for ts, _, _, source, _, known in readings if source not in STEP and known is None]
     step_free = typical_step(free)
     out = []
-    for ts, value, _, source, rule in readings:
-        step = STEP.get(source, step_free)
+    for ts, value, _, source, rule, known in readings:
+        step = STEP.get(source) or known or step_free
         if step <= resolution:
             out.append((ts, ts + step, value, rule))
     return out
@@ -117,13 +132,13 @@ def build_sensor(db, role, sensor, resolution, since, until, report):
     margin = max(step, STEP["ha_statistics_hour"])
     checked = []
     # readings just after the end close the last counter step of the period
-    for ts, value, unit, source in load(db, sensor.source, since - margin, until + margin):
+    for ts, value, unit, source, known in load(db, sensor.source, since - margin, until + margin):
         value = normalise(sensor.kind, value, unit)
         rule = broken_rule(sensor.kind, role, value)
         if rule:
             report.invalid_readings[sensor.source][rule] += 1
             value = None
-        checked.append((ts, value, unit, source, rule))
+        checked.append((ts, value, unit, source, rule, known))
     items = spans(checked, step)
     if sensor.kind == Kind.COUNTER:
         points = [(a, value) for a, _, value, _ in items]

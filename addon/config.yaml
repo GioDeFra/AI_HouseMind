@@ -1,0 +1,40 @@
+# The HouseMind add-on (HOUSE-124). The image is built by CI from deploy/addon/Dockerfile, one per architecture,
+# and published with the version below when a release is tagged.
+name: HouseMind
+version: "1.0.0"
+slug: housemind
+description: Plans when the home uses energy, from forecasts of consumption and solar production
+url: https://github.com/GioDeFra/AI_HouseMind
+arch:
+  - amd64
+  - aarch64
+image: ghcr.io/giodefra/housemind-{arch}
+startup: application
+boot: auto
+# the pages open from the sidebar of Home Assistant; every user sees the dashboard, only administrators the rest
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:home-lightning-bolt
+panel_title: HouseMind
+panel_admin: false
+# the Supervisor's token reaches Home Assistant's API: no long-lived token to create
+homeassistant_api: true
+# a backup stops the add-on for a moment, so the SQLite files are copied whole; the copies kept by an upgrade
+# (*.bak, the previous version of each database) stay out of it
+backup: cold
+backup_exclude:
+  - "*.bak"
+ports:
+  8765/tcp: null
+ports_description:
+  8765/tcp: Pairing with a PC of the home that trains the models (only with "trainer" on)
+options:
+  log_level: info
+  notify_service: notify.notify
+  trainer: false
+  history_days: 365
+schema:
+  log_level: list(debug|info|warning|error)
+  notify_service: str
+  trainer: bool
+  history_days: int(30,730)

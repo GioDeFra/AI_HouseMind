@@ -33,6 +33,7 @@ from housemind.common.events import (
     ForecastsUpdated,
     Notification,
 )
+from housemind.common.devices import plans_measured_devices
 from housemind.common.times import floor
 from housemind.forecaster.baseline import baseline_forecast
 from housemind.forecaster.data import (
@@ -118,8 +119,11 @@ class Forecaster:
         self.last_devices = None
 
     def quantities(self, config):
-        """Consumption always, PV with solar panels, the heat pump with a power sensor of its own (D-60)."""
+        """Consumption always, PV with solar panels, the heat pump with a power sensor of its own (D-60); first the
+        consumption without the devices the plan moves, when they are measured, which the plan starts from (D-42)."""
         found = ["consumption", "pv"] if config.sensors.pv else ["consumption"]
+        if plans_measured_devices(config):
+            found.insert(0, "non_controllable")
         if any(d.kind == "heat_pump" and d.power for d in config.devices):
             found.append("heat_pump")
         return found
@@ -143,6 +147,7 @@ class Forecaster:
             quarter = floor(now, QUARTER)
             if self.last_quarter.get(quantity) != quarter and self.forecast_2h(service, quantity, home, quarter):
                 self.last_quarter[quantity] = quarter
+        service.activity = self.what_now(service)
         plans_devices = any(d.kind != "battery" for d in service.config.devices)
         if self.last_devices != today and plans_devices and has_data(service.db, "consumption"):
             # a device model that fails to fit must not stop the forecasts: its device keeps its own controller
@@ -151,6 +156,25 @@ class Forecaster:
             except Exception:
                 log.exception("device models not fitted")
             self.last_devices = today
+
+    def what_now(self, service):
+        """What the forecaster does, in plain words, for the control page (HOUSE-149)."""
+        with_model, waiting = [], []
+        for quantity in self.quantities(service.config):
+            row = champion(service.db, quantity)
+            if row is not None:
+                with_model.append(quantity)
+                continue
+            change = since_change(service.db, quantity)
+            waiting.append(f"{quantity} (since {change:%Y-%m-%d})" if change else quantity)
+        parts = []
+        if with_model:
+            parts.append(f"Forecasting every hour with the model of {', '.join(with_model)}")
+        if waiting:
+            parts.append(
+                f"Base rule for {', '.join(waiting)}: a model needs four weeks of data of the home, ending today"
+            )
+        return "; ".join(parts) or "Waiting for the first readings"
 
     def sources_of(self, service, quantity, home, horizon="24h"):
         """The sources a model of ``quantity`` reads here: the home's, with the extra sensors its study kept."""
@@ -186,9 +210,9 @@ class Forecaster:
             reason = ask_before_training(service.db, quantity, f"level changed by a factor {ratio:.1f}", now)
             if reason:
                 message = (
-                    f"Negli ultimi giorni il livello di {quantity} è {ratio:.1f} volte quello abituale. "
-                    "Se in casa è cambiato qualcosa (un'auto elettrica, una casa vuota) conferma dalla pagina "
-                    "di controllo: fino ad allora il modello non viene riaddestrato."
+                    f"In the last days the level of {quantity} is {ratio:.1f} times the usual one. "
+                    "If something changed in the home (an electric car, an empty home) confirm it on the control "
+                    "page: until then the model is not retrained."
                 )
                 service.bus.publish(
                     NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message)
@@ -220,8 +244,8 @@ class Forecaster:
             return
         log.info("the consumption shows a car charging: the administrator is asked (%s)", found)
         message = (
-            f"Negli ultimi 30 giorni il consumo è salito di circa {found['kw']} kW per ore di fila, in "
-            f"{found['days']} giorni: c'è un'auto elettrica che si carica in casa? Rispondi dalla pagina di controllo."
+            f"In the last 30 days the consumption rose by about {found['kw']} kW for hours at a time, on "
+            f"{found['days']} days: is an electric car charging at home? Answer on the control page."
         )
         service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message))
         metrics.NOTIFICATIONS.labels(service.name).inc()
@@ -309,8 +333,8 @@ class Forecaster:
         if not reason:
             return
         message = (
-            f"Le previsioni di {quantity} sbagliano più del solito da qualche giorno. È cambiato qualcosa in casa "
-            f"dal {day} (un elettrodomestico nuovo, una persona in più)? Rispondi dalla pagina di controllo."
+            f"The forecasts of {quantity} have missed more than usual for a few days. Has something changed in the home "
+            f"since {day} (a new appliance, one more person)? Answer on the control page."
         )
         service.bus.publish(NOTIFICATIONS_SEND, Notification(source=service.name, title="HouseMind", message=message))
         metrics.NOTIFICATIONS.labels(service.name).inc()

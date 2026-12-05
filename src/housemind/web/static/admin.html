@@ -1,97 +1,180 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HouseMind · controllo</title>
+<meta name="color-scheme" content="light dark">
+<title>HouseMind · control</title>
+<script src="lastpage.js"></script>
 <link rel="stylesheet" href="style.css">
+<link rel="preload" href="api/control" as="fetch" crossorigin="anonymous">
 </head>
-<body>
-<header>
-  <h1>HouseMind · controllo</h1>
-  <nav><a href="./">Configurazione</a><a href="dashboard.html">La casa oggi</a><button id="refresh" type="button">Aggiorna</button></nav>
-  <span id="user"></span>
+<body class="loading">
+<!-- shown once the data has arrived, or after two seconds whatever happens (HOUSE-150) -->
+<script>setTimeout(() => document.body.classList.remove('loading'), 2000);</script>
+<header class="top">
+  <h1 class="brand"><span class="mark"></span>HouseMind <small>control</small></h1>
+  <nav class="pills">
+    <div class="tabs"><a class="tab" href="dashboard.html">The home today</a><a class="tab on" href="admin.html" aria-current="page">Control</a></div>
+    <button class="icon-button" id="refresh" type="button" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></button>
+    <span id="user" class="user"></span>
+  </nav>
 </header>
 <main>
   <p id="message" hidden></p>
 
+  <!-- what the home server is doing now, in plain words (HOUSE-149) -->
+  <!-- an imported history still on its way to the forecasts, said plainly (HOUSE-158) -->
+  <p class="note progress-note" id="taking-in" role="status" hidden></p>
+
+  <section class="card now-card">
+    <h2>Now on the home server</h2>
+    <ul id="now" class="now-list"></ul>
+  </section>
+
+  <!-- first: the training on a PC, with its state (HOUSE-147) -->
+  <section class="card pc-card">
+    <div class="card-head"><h2>Training on a PC of the home</h2><span id="pc-state" class="state"></span></div>
+    <p class="hint">A PC of the home with Docker studies the forecasts of this home now and then, at night and at the
+      lowest priority, and sends back a model that is used only if it forecasts better. Without a PC HouseMind still
+      retrains every week on the home server, with fixed settings.</p>
+    <p id="pc-gain"></p>
+    <div id="tried"></div>
+    <div id="studies"></div>
+  </section>
+
+  <!-- the rules, changed here: the setup stays in the background once the home is saved (HOUSE-149) -->
   <section class="card">
-    <h2>Servizi</h2>
+    <h2>Rules of the home</h2>
+    <p class="hint">A profile moves all the values together; then each value can be changed, and rules can be added
+      to a device or removed. Every saved change makes the plan again.</p>
+    <p class="hint" id="rules-units" hidden>The temperatures of the rules are in °C: 18 °C = 64 °F, 20 °C = 68 °F,
+      22 °C = 72 °F, 24 °C = 75 °F, 26 °C = 79 °F; a difference of 1 °C is 1.8 °F.</p>
+    <div id="profiles" class="actions"></div>
+    <div id="rule-list"></div>
+    <h3>Weight of comfort in the plan</h3>
+    <p class="hint">How much saving the plan gives up to stay in the temperature and humidity bands and to keep hot
+      water available.</p>
+    <div id="comfort-levels" class="actions"></div>
+    <h3>Home empty and night</h3>
+    <p class="hint">The first enabled source that answers decides. HouseMind reads only the state, never the
+      location; personal sources are used only with the consent of the people concerned.</p>
+    <div id="presence"></div>
+    <div class="actions">
+      <button id="presence-preview-button" type="button">What HouseMind would have decided last night</button>
+      <button id="save-rules" type="button" class="primary">Save the rules</button>
+    </div>
+    <div id="presence-preview"></div>
+  </section>
+
+  <!-- the contract, changed here too (HOUSE-149) -->
+  <section class="card">
+    <h2>Contract</h2>
+    <div id="contract"></div>
+  </section>
+
+  <!-- who sees what: the roles are those of Home Assistant (HOUSE-152) -->
+  <section class="card people-card">
+    <h2>People of the home</h2>
+    <p class="hint">Everyone with an account in Home Assistant opens HouseMind. Administrators see the control page and the
+      setup; the others see the home today and press the night button. Who is an administrator is decided in Home
+      Assistant.</p>
+    <div id="people"></div>
+  </section>
+
+  <section class="card setup-card">
+    <h2>Setup of the home</h2>
+    <p class="hint">Sensors, devices and the map of the home: change them in the setup. Saving it starts the services
+      again with the new home file.</p>
+    <a class="button-primary big" href="./?setup">Change the setup</a>
+  </section>
+
+  <section class="card">
+    <h2>Services</h2>
     <div id="services"></div>
   </section>
 
   <div id="questions"></div>
 
   <section class="card">
-    <h2>Dispositivi</h2>
-    <p class="hint">Ogni dispositivo parte in consigli. L'automatico passa da una prova di 24 ore, in cui HouseMind mostra
-      i comandi che avrebbe mandato senza mandarli; poi si conferma.</p>
+    <h2>Devices</h2>
+    <p class="hint">Every device starts in advice. Automatic goes through a 24-hour trial, in which HouseMind shows the
+      commands it would have sent without sending them; then it is confirmed.</p>
     <p id="plan-solve" class="hint"></p>
     <div id="devices"></div>
-    <button id="all-advice" type="button">Riporta subito tutti i dispositivi in consigli</button>
-    <h3>Registro dei comandi</h3>
-    <p class="hint">Gli ultimi 100 comandi dei dispositivi in automatico, con il piano da cui vengono e cosa si è letto
-      dopo in Home Assistant. Il registro tiene tre mesi.</p>
+    <button id="all-advice" type="button">Put every device back in advice now</button>
+    <h3>Command log</h3>
+    <p class="hint">The last 100 commands of the devices in automatic, with the plan they come from and what was read
+      afterwards in Home Assistant. The log keeps three months.</p>
     <div id="commands"></div>
   </section>
 
   <section class="card">
-    <h2>Previsioni</h2>
+    <h2>Forecasts</h2>
+    <!-- HOUSE-157: off for a history whose weather is of another year, as a dataset moved to today -->
+    <label class="check-row"><input id="use-weather" type="checkbox"> Use the weather in the forecasts</label>
+    <p class="hint">Turn it off only when the history comes from another year than its weather, as a dataset whose
+      dates were moved to today: the forecasts then read the calendar and the past days only, and the savings they
+      show are a lower bound. The services start again with the change.</p>
+    <div id="weather"></div>
     <div id="forecasts"></div>
   </section>
 
   <section class="card">
-    <h2>Qualità dei dati (ultimi 7 giorni)</h2>
+    <h2>Data quality (last 7 days)</h2>
     <div id="quality"></div>
   </section>
 
   <section class="card">
-    <h2>Annotazioni</h2>
-    <p class="hint">Le misure non si modificano mai: un'annotazione si aggiunge accanto e si può togliere. I periodi
-      annotati escono dall'addestramento e dal confronto notturno.</p>
+    <h2>Annotations</h2>
+    <p class="hint">Readings are never changed: an annotation is added beside them and can be removed. Annotated
+      periods stay out of training and of the nightly comparison.</p>
     <div class="grid">
-      <label>Tipo
+      <label>Kind
         <select id="annotation-kind">
-          <option value="fault">Guasto di un sensore</option>
-          <option value="away">Casa vuota</option>
-          <option value="exceptional">Evento eccezionale</option>
+          <option value="fault">Sensor fault</option>
+          <option value="away">Home empty</option>
+          <option value="exceptional">Exceptional event</option>
         </select>
       </label>
-      <label>Sensore (per un guasto) <select id="annotation-sensor"><option value="">—</option></select></label>
-      <label>Dal <input id="annotation-start" type="datetime-local"></label>
-      <label>Al <input id="annotation-end" type="datetime-local"></label>
-      <label>Nota <input id="annotation-note" maxlength="200"></label>
+      <label>Sensor (for a fault) <select id="annotation-sensor"><option value="">—</option></select></label>
+      <label>From <input id="annotation-start" type="datetime-local"></label>
+      <label>To <input id="annotation-end" type="datetime-local"></label>
+      <label>Note <input id="annotation-note" maxlength="200"></label>
     </div>
     <div class="actions">
-      <button id="annotation-effect" type="button">Vedi l'effetto</button>
-      <button id="annotation-add" type="button" class="primary">Aggiungi</button>
+      <button id="annotation-effect" type="button">See the effect</button>
+      <button id="annotation-add" type="button" class="primary">Add</button>
     </div>
     <p id="effect" class="hint"></p>
     <div id="annotations"></div>
   </section>
 
   <section class="card">
-    <h2>Storico importato</h2>
+    <h2>Imported history</h2>
     <ul id="imports"></ul>
   </section>
 
   <section class="card">
-    <h2>Spesa del modello di linguaggio</h2>
+    <h2>Language model spending</h2>
     <div id="llm"></div>
   </section>
 
   <section class="card">
-    <h2>I dati della casa</h2>
-    <p><a href="api/export" download>Esporta tutti i dati (CSV)</a></p>
-    <p class="hint">Cancellare tutto toglie misure, intervalli, import e annotazioni da HouseMind; non si può annullare.
-      Le misure che Home Assistant conserva restano in Home Assistant, e alla lettura successiva HouseMind riprende il
-      suo storico.</p>
+    <h2>The data of the home</h2>
+    <p><a href="api/export" download>Export all the data (CSV)</a></p>
+    <p class="hint">Deleting everything removes readings, intervals, imports and annotations from HouseMind; it cannot
+      be undone. The readings Home Assistant keeps stay in Home Assistant, and at the next read HouseMind takes up its
+      history again.</p>
     <div class="actions">
-      <input id="delete-word" placeholder="scrivi CANCELLA">
-      <button id="delete-everything" type="button">Cancella tutti i dati</button>
+      <input id="delete-word" placeholder="type DELETE">
+      <button id="delete-everything" type="button">Delete all the data</button>
     </div>
+    <p id="delete-result" class="result" role="status" hidden></p>
   </section>
 </main>
 <script src="admin.js"></script>
+<script src="control-rules.js"></script>
+<script src="rules.js"></script>
 </body>
 </html>

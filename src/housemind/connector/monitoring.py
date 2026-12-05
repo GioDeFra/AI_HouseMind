@@ -14,12 +14,14 @@ import logging
 from datetime import datetime, timedelta
 from urllib.request import Request, urlopen
 
+from housemind.common.units import to_fahrenheit
 from housemind.common.api import ApiError, Client
 
 log = logging.getLogger(__name__)
 SERVICES = ("connector", "forecaster", "planner", "assistant", "web")
 SILENT_AFTER = timedelta(minutes=3)  # services report every minute
 STALE_AFTER = timedelta(minutes=30)  # readings arrive every 5 minutes
+WEATHER_STALE_AFTER = timedelta(hours=3)  # a forecast is fetched every hour
 
 
 def api_url(base_url, path):
@@ -59,6 +61,9 @@ class Monitor:
         self.methods = {}
         self.plan = None
         self.problems = set()
+        self.newest_weather = None  # the newest live weather forecast, set by the job before each check
+        self.home = None  # the home's currency and unit system (HOUSE-145), set by the job too
+        self.started = None
         self.forecasts = {}
         url = settings.api_urls.get("assistant")
         self.assistant = Client(url, settings.api_key(), timeout_s=10) if url else None
@@ -92,26 +97,34 @@ class Monitor:
         for name in SERVICES:
             event = self.health.get(name)
             if event is None or now - event.sent_at > SILENT_AFTER:
-                found.add(f"{name} non risponde")
+                found.add(f"{name} does not answer")
             elif event.status == "error":
-                found.add(f"{name} in errore")
+                found.add(f"{name} in error")
         if newest_reading is None or now - newest_reading > STALE_AFTER:
-            found.add("nessuna misura recente da Home Assistant")
+            found.add("no recent reading from Home Assistant")
+        # no new weather forecast for three hours: no internet, or Open-Meteo does not answer (HOUSE-144)
+        self.started = self.started or now
+        weather = self.newest_weather or self.started
+        if now - weather > WEATHER_STALE_AFTER:
+            found.add("no new weather forecast for 3 hours (no internet?)")
         return found
 
     def check(self, now, newest_reading):
         """Notify each new problem once, and each problem that is over."""
         found = self.current_problems(now, newest_reading)
         for problem in sorted(found - self.problems):
-            self.notify("HouseMind: problema", problem.capitalize() + ".")
+            self.notify("HouseMind: problem", problem.capitalize() + ".")
         for problem in sorted(self.problems - found):
-            self.notify("HouseMind: risolto", problem.capitalize() + ": di nuovo a posto.")
+            self.notify("HouseMind: solved", problem.capitalize() + ": fine again.")
         self.problems = found
         return found
 
     # Home Assistant --------------------------------------------------------------------------------------
     def configured(self):
         return bool(self.settings.ha_url and self.settings.ha_token)
+
+    def currency(self):
+        return self.home.currency if self.home is not None else "EUR"
 
     def notify(self, title, message):
         if not self.configured():
@@ -140,19 +153,19 @@ class Monitor:
             (
                 "sensor.housemind_data_age",
                 age if age is not None else "unknown",
-                {"friendly_name": "HouseMind ultima misura", "unit_of_measurement": "min"},
+                {"friendly_name": "HouseMind latest reading", "unit_of_measurement": "min"},
             ),
             (
                 "sensor.housemind_forecast",
                 self.methods.get("consumption", "none"),
-                {"friendly_name": "HouseMind previsione in uso", **{f"{q}_method": m for q, m in self.methods.items()}},
+                {"friendly_name": "HouseMind forecast in use", **{f"{q}_method": m for q, m in self.methods.items()}},
             ),
             (
                 "sensor.housemind_saving",
                 round(self.plan.estimated_saving_eur, 2) if self.plan else "unknown",
                 {
-                    "friendly_name": "HouseMind risparmio previsto (24 h)",
-                    "unit_of_measurement": "EUR",
+                    "friendly_name": "HouseMind expected saving (24 h)",
+                    "unit_of_measurement": self.currency(),
                     "safe_plan": self.plan.fallback if self.plan else None,
                 },
             ),
@@ -164,15 +177,17 @@ class Monitor:
         plan = self.plan
         if plan is not None and plan.saving_today_eur is not None:
             for key, value, name in (
-                ("saving_today", plan.saving_today_eur, "HouseMind risparmio di oggi"),
-                ("saving_month", plan.saving_month_eur, "HouseMind risparmio del mese"),
+                ("saving_today", plan.saving_today_eur, "HouseMind saving today"),
+                ("saving_month", plan.saving_month_eur, "HouseMind saving this month"),
             ):
-                found.append((f"sensor.housemind_{key}", value, {"friendly_name": name, "unit_of_measurement": "EUR"}))
+                found.append(
+                    (f"sensor.housemind_{key}", value, {"friendly_name": name, "unit_of_measurement": self.currency()})
+                )
             found.append(
                 (
                     "sensor.housemind_advice",
                     len(plan.advice),
-                    {"friendly_name": "HouseMind consigli", "advice": plan.advice},
+                    {"friendly_name": "HouseMind advice", "advice": plan.advice},
                 )
             )
             hours = [
@@ -184,7 +199,7 @@ class Monitor:
                         f"sensor.housemind_plan_{device}",
                         kw[0] if kw else 0.0,
                         {
-                            "friendly_name": f"HouseMind piano {device}",
+                            "friendly_name": f"HouseMind plan {device}",
                             "unit_of_measurement": "kW",
                             "hours": hours,
                             "kw": kw,
@@ -192,11 +207,17 @@ class Monitor:
                     )
                 )
             if plan.comfort and plan.comfort.get("temperature") is not None:
+                imperial = self.home is not None and self.home.units == "imperial"
+                value = plan.comfort["temperature"]
                 found.append(
                     (
                         "sensor.housemind_comfort",
-                        round(plan.comfort["temperature"], 1),
-                        {"friendly_name": "HouseMind comfort", "unit_of_measurement": "°C", **plan.comfort},
+                        round(to_fahrenheit(value) if imperial else value, 1),
+                        {
+                            "friendly_name": "HouseMind comfort",
+                            "unit_of_measurement": "°F" if imperial else "°C",
+                            **plan.comfort,
+                        },
                     )
                 )
         for quantity, event in self.forecasts.items():
@@ -206,7 +227,7 @@ class Monitor:
                     f"sensor.housemind_forecast_{quantity}",
                     round(steps[0].p50, 3) if steps else "unknown",
                     {
-                        "friendly_name": f"HouseMind previsione {quantity}",
+                        "friendly_name": f"HouseMind forecast {quantity}",
                         "unit_of_measurement": "kW",
                         "hours": [s.valid_at.isoformat() for s in steps],
                         "p10": [round(s.p10, 3) for s in steps],

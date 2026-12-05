@@ -18,10 +18,13 @@ reported in the service health.
 """
 
 import logging
+import math
+import time
 from datetime import UTC, datetime, timedelta
 
 from housemind.common import metrics
 from housemind.common.events import (
+    HISTORY_PROGRESS,
     PERIODS_CHANGED,
     READINGS_READY,
     SERIES_UPDATED,
@@ -31,9 +34,12 @@ from housemind.common.events import (
     ReadingsReady,
     SeriesPoint,
     SeriesUpdated,
+    HistoryProgress,
     WeatherHour,
     WeatherUpdated,
 )
+from housemind.common.devices import plans_measured_devices
+from housemind.common.times import utc_text
 from housemind.connector.annotations import periods
 from housemind.connector.homeassistant import HomeAssistant
 from housemind.connector.commands import Commander
@@ -50,6 +56,7 @@ from housemind.connector.series import (
     extra_series,
     heat_pump,
     indoor,
+    non_controllable,
     production,
     tank_temperature,
 )
@@ -62,7 +69,9 @@ from housemind.connector.weather import (
     fetch_archive,
     fetch_forecast,
     forecast_rows,
+    home_sources,
     last_issued,
+    live_issued,
     store_archive,
     store_forecast,
 )
@@ -70,6 +79,9 @@ from housemind.connector.weather import (
 log = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 CHUNK = timedelta(days=7)  # keeps each message small, even when a year of history is sent the first time
+REBUILD_PART = timedelta(days=14)  # a rebuilt period is saved two weeks at a time (HOUSE-147)
+REBUILD_EVERY_MIN = 5  # one part a run of the connector, at least
+REBUILD_BUDGET_S = 15  # and takes at most this long a run, so the pages do not wait for a year of readings
 # What the forecaster keeps a copy of: the quantities it forecasts and the indoor data the heat pump reads (D-60);
 # besides these, the own power of every device with a sensor, for the device models (D-69)
 SERIES = {
@@ -109,7 +121,7 @@ class Connector:
             self.read_back,
             self.retention,
         )
-        for step in (*steps, self.monitoring):
+        for step in (*steps, self.monitoring, self.tell):
             try:
                 step(service, now)
             except Exception as e:
@@ -137,18 +149,32 @@ class Connector:
             service.bus.publish(READINGS_READY, ReadingsReady(source=service.name, resolution=resolution, up_to=up_to))
         self.publish_series(service, floor(changed_from, HOUR), floor(now, HOUR))
 
-    def rebuilds(self, service, now):
-        """Periods asked by the pages: rebuild their ended intervals and send their series again."""
+    def rebuilds(self, service, now, budget_s=REBUILD_BUDGET_S, clock=time.monotonic):
+        """Periods asked by the pages: rebuild their ended intervals and send their series again.
+
+        A year of readings imported from a CSV file is rebuilt two weeks at a time, each part saved on its own and
+        for at most ``budget_s`` a run, so the pages and the rest of the work go on in between; a restart goes on
+        from the part reached (HOUSE-147).
+        """
+        stop = clock() + budget_s
         rows = service.db.execute("SELECT * FROM rebuilds ORDER BY id").fetchall()
         for row in rows:
             start, end = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
-            for resolution, step in RESOLUTIONS.items():
-                until = min(floor(now, step), floor(end, step) + step)
-                if until > floor(start, step):
-                    build_intervals(service.db, service.config, resolution, floor(start, step), until)
-            self.publish_series(service, floor(start, HOUR), min(floor(now, HOUR), floor(end, HOUR) + HOUR))
-            with service.db:
-                service.db.execute("DELETE FROM rebuilds WHERE id = ?", (row["id"],))
+            while start <= end:
+                part_end = min(start + REBUILD_PART, end)
+                for resolution, step in RESOLUTIONS.items():
+                    until = min(floor(now, step), floor(part_end, step) + step)
+                    if until > floor(start, step):
+                        build_intervals(service.db, service.config, resolution, floor(start, step), until)
+                self.publish_series(service, floor(start, HOUR), min(floor(now, HOUR), floor(part_end, HOUR) + HOUR))
+                start = part_end + timedelta(seconds=1)
+                with service.db:
+                    if start > end:
+                        service.db.execute("DELETE FROM rebuilds WHERE id = ?", (row["id"],))
+                    else:
+                        service.db.execute("UPDATE rebuilds SET start = ? WHERE id = ?", (utc_text(start), row["id"]))
+                if clock() > stop:  # at least one part a run, then the others wait for the next
+                    return
             log.info("rebuilt %s … %s after %s", row["start"], row["end"], row["reason"])
 
     def publish_series(self, service, since, until, now=None):
@@ -162,6 +188,8 @@ class Connector:
                 if resolution == "15min" and start < now - RETENTION:
                     continue
                 builders = [(quantity, None, build) for quantity, build in SERIES.items()]
+                if plans_measured_devices(service.config):  # the consumption the plan starts from (D-42)
+                    builders.append(("non_controllable", None, non_controllable))
                 builders += [("device", d.id, device_power(d)) for d in service.config.devices if d.power]
                 # the measured state of the battery and of the tank, for the device models (HOUSE-108)
                 builders += [("soc", d.id, battery_charge(d)) for d in service.config.devices if d.soc]
@@ -215,6 +243,8 @@ class Connector:
 
     def monitoring(self, service, now):
         """Write HouseMind's state in Home Assistant and tell the family about problems (D-53)."""
+        self.monitor.newest_weather = live_issued(service.db)
+        self.monitor.home = service.config.home if service.config else None
         self.monitor.publish(now, newest_reading(service.db))
 
     def retention(self, service, now):
@@ -241,9 +271,26 @@ class Connector:
         ]
         service.bus.publish(WEATHER_UPDATED, WeatherUpdated(source=service.name, issued_at=issued_at, hours=hours))
 
+    def tell(self, service, now):
+        """What the connector is doing, in plain words, for the control page (HOUSE-149), and how much of an imported
+        history is still to come, for the page of the PC (HOUSE-158)."""
+        left = taking_in(service.db) or {"days_left": 0, "minutes_left": 0, "percent": 100}
+        service.bus.publish(HISTORY_PROGRESS, HistoryProgress(source=service.name, **left), retain=True)
+        row = service.db.execute("SELECT start, end FROM rebuilds ORDER BY id LIMIT 1").fetchone()
+        if row is not None:
+            service.activity = (
+                f"Rebuilding the imported history: done up to {row['start'][:10]}, it ends at {row['end'][:10]}"
+            )
+            return
+        days = len(archive_days_missing(service.db, now, home_sources(service.config)))
+        if days:
+            service.activity = f"Fetching the past weather: {days} days of history left, a month every few minutes"
+            return
+        service.activity = "Reading Home Assistant every 5 minutes"
+
     def past_weather(self, service, now):
         """Past forecasts for the days of history before the first live forecast, one month per run (D-62)."""
-        days = archive_days_missing(service.db, now)[:ARCHIVE_DAYS]
+        days = archive_days_missing(service.db, now, home_sources(service.config))[:ARCHIVE_DAYS]
         if not days:
             return
         home = service.config.home
@@ -263,3 +310,23 @@ class Connector:
         if hours:
             event = WeatherUpdated(source=service.name, issued_at=now, hours=hours, archive=True)
             service.bus.publish(WEATHER_UPDATED, event)
+
+
+def taking_in(db):
+    """How much of an imported or deleted history is still to be rebuilt and sent to the forecasts, so the pages can
+    say it instead of a silent "not enough data" (HOUSE-158): None when nothing is waiting."""
+    rows = db.execute("SELECT start, end, first FROM rebuilds").fetchall()
+
+    def days(a, b):
+        return max(0.0, (datetime.fromisoformat(b) - datetime.fromisoformat(a)) / timedelta(days=1))
+
+    left = sum(days(r["start"], r["end"]) for r in rows)
+    if not rows or left <= 0:
+        return None
+    total = sum(days(r["first"] or r["start"], r["end"]) for r in rows) or left
+    parts = math.ceil(left / (REBUILD_PART / timedelta(days=1)))
+    return {
+        "days_left": math.ceil(left),
+        "minutes_left": parts * REBUILD_EVERY_MIN,
+        "percent": min(99, round(100 * (1 - left / total))),  # HOUSE-158
+    }

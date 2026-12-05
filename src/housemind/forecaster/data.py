@@ -129,6 +129,7 @@ class Home:
     indoor: tuple = ()  # the indoor sensors the home declares, read by the heat pump model
     presence: bool = False  # the home has chosen a source of "home empty" (D-41): the alarm features (HOUSE-104)
     extras: tuple = ()  # names of the extra sensors the home declares (HOUSE-109); a model reads only those kept
+    weather: bool = True  # the forecasts read the weather forecasts; off on the control page (HOUSE-157)
 
     @classmethod
     def of(cls, config_or_tz, presence=False):
@@ -144,11 +145,22 @@ class Home:
         sensors = config_or_tz.sensors
         indoor = tuple(role for role in EXTRA_SERIES if getattr(sensors, role, None) is not None)
         extras = tuple(e.name for e in sensors.extras)
-        return cls(ZoneInfo(home.timezone), home.latitude, home.longitude, home.holidays, indoor, presence, extras)
+        return cls(
+            ZoneInfo(home.timezone),
+            home.latitude,
+            home.longitude,
+            home.holidays,
+            indoor,
+            presence,
+            extras,
+            home.weather,
+        )
 
     def sources(self, extra=()):
         """The feature sources a forecast of this home has: the same set ``build_inputs`` produces."""
-        found = {"target", "calendar", "weather", "irradiance", "outdoor_temperature", *self.indoor, *extra}
+        found = {"target", "calendar", *self.indoor, *extra}
+        if self.weather:
+            found |= {"weather", "irradiance", "outdoor_temperature"}
         if self.latitude is not None and self.longitude is not None:
             found.add("site")
         if known_country(self.country):

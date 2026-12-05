@@ -56,6 +56,8 @@ class Raw:
     data: bytes
     content_type: str
     filename: str | None = None
+    headers: dict | None = None
+    status: int = 200  # 302 with a Location header sends the browser to another page (HOUSE-149)
 
 
 def pattern(path):
@@ -102,6 +104,10 @@ class Api:
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
+                if isinstance(body, Raw):  # pages and exports: asked again each time, never an old copy after an update
+                    self.send_header("Cache-Control", "no-cache")
+                for name, value in ((body.headers or {}) if isinstance(body, Raw) else {}).items():
+                    self.send_header(name, value)
                 if isinstance(body, Raw) and body.filename:
                     self.send_header("Content-Disposition", f'attachment; filename="{body.filename}"')
                 self.end_headers()
@@ -110,7 +116,7 @@ class Api:
             def serve(self):
                 url = urlparse(self.path)
                 headers = {k.lower(): v for k, v in self.headers.items()}
-                request = ApiRequest(url.path, {}, parse_qs(url.query), headers=headers)
+                request = ApiRequest(url.path, {}, parse_qs(url.query, keep_blank_values=True), headers=headers)
                 request.peer = self.client_address[0]
                 try:
                     api.authorize(request)
@@ -133,7 +139,8 @@ class Api:
                     except json.JSONDecodeError:
                         return self.reply(400, {"error": "body is not JSON"})
                 try:
-                    return self.reply(200, handler(request))
+                    result = handler(request)
+                    return self.reply(result.status if isinstance(result, Raw) else 200, result)
                 except ApiError as e:
                     return self.reply(e.status, {"error": str(e)})
                 except (ValueError, KeyError, TypeError) as e:
@@ -182,7 +189,8 @@ class Client:
                 return Raw(payload, response.headers.get("Content-Type", ""))
         except OSError as e:
             status = getattr(e, "code", 503)
-            message = str(e)
+            # a refused connection: the service starts once the setup is saved, or it is restarting
+            message = str(e) if hasattr(e, "code") else "the service is not running yet: try again in a minute"
             if hasattr(e, "read"):
                 try:
                     message = json.loads(e.read()).get("error", message)

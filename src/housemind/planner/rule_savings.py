@@ -3,7 +3,8 @@
 Every hourly plan keeps its inputs (forecasts, weather, state, presence, requests) for four weeks. On request, one
 plan a day of the last two weeks is made again with the rules as they are, and once more with each rule relaxed:
 the battery reserve at zero, the comfort band a degree wider each side, the humidity up to its limit, no quiet
-hours, no hot water ready by a time, the heat pump free to run one hour, no wider band when away. The difference
+hours, no hot water ready by a time, the heat pump free to run one hour, no wider band when away; a rule added by
+the user (D-80) is left out altogether. The difference
 of the bills, over a month, is what keeping the rule costs (a negative figure: what it saves).
 
 It replays the plan, not the home: the devices' models and recent power are today's, and the costs are the plans'
@@ -24,14 +25,17 @@ DAYS = 14
 EVERY = timedelta(hours=24)
 WIDER_C = 1.0
 LABELS = {
-    "battery_reserve": "riserva della batteria a zero",
-    "comfort_heat": f"fascia di riscaldamento {WIDER_C:g} °C più larga",
-    "comfort_cool": f"fascia di raffrescamento {WIDER_C:g} °C più larga",
-    "away_widen": "nessuna fascia più larga con la casa vuota",
-    "heat_pump_min_on": "pompa di calore accesa anche solo un'ora",
-    "hot_water_ready": "nessuna ora per l'acqua calda pronta",
-    "quiet_hours": "nessuna ora di silenzio",
-    "humidity_max": "umidità fino al 60 %",
+    "battery_reserve": "battery reserve at zero",
+    "comfort_heat": f"heating band {WIDER_C:g} °C wider",
+    "comfort_cool": f"cooling band {WIDER_C:g} °C wider",
+    "away_widen": "no wider band when the home is empty",
+    "heat_pump_min_on": "heat pump on even for one hour only",
+    "hot_water_ready": "no time for hot water ready",
+    "quiet_hours": "no quiet hours",
+    "humidity_max": "humidity up to 60 %",
+    "finish_by": "no time to finish by",
+    "temperature_window": "no band for those hours",
+    "battery_window": "no reserve for those hours",
 }
 
 
@@ -55,7 +59,7 @@ def relaxed(rules, rule_id):
             params["hours"] = 1.0
         elif kind == "humidity_max":
             params["percent"] = 60.0
-        elif kind in ("hot_water_ready", "quiet_hours"):
+        elif kind in ("hot_water_ready", "quiet_hours") or rule.get("added"):
             continue  # without the rule at all
         out.append({**rule, "params": params})
     return out if found else None

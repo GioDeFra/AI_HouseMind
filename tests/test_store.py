@@ -66,3 +66,32 @@ def test_readings_follow_the_data_contract(tmp_path):
             "INSERT INTO intervals VALUES ('sensor.grid', '1h', '2026-01-01T00:00:00+00:00', 'consumption',"
             " 'power', 120.0, 1.5, NULL)"
         )
+
+
+def test_a_second_writer_waits_instead_of_failing(tmp_path):
+    # HOUSE-146: a CSV import while the connector stores the weather archive waited 5 s, then "database is locked"
+    import sqlite3
+    import threading
+    import time
+
+    from housemind.common.store import BUSY_S
+
+    assert BUSY_S >= 30
+    path = tmp_path / "busy.sqlite"
+    open_store(path, ["CREATE TABLE t (x INTEGER);"]).close()
+    started = threading.Event()
+
+    def hold():  # the connector's periodic work, writing for a second
+        first = sqlite3.connect(path)
+        first.execute("BEGIN IMMEDIATE")
+        first.execute("INSERT INTO t VALUES (1)")
+        started.set()
+        time.sleep(1.0)
+        first.commit()
+
+    threading.Thread(target=hold, daemon=True).start()
+    started.wait(5)
+    second = sqlite3.connect(path, timeout=BUSY_S)
+    with second:
+        second.execute("INSERT INTO t VALUES (2)")  # waits for the first, then writes
+    assert sorted(r[0] for r in second.execute("SELECT x FROM t")) == [1, 2]

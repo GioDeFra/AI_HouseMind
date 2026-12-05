@@ -4,7 +4,7 @@ The administrator gets a six-digit code, valid ten minutes, and types it on the 
 Bluetooth device. The PC exchanges it once for a long token and keeps it. Only hashes are stored, a code
 works once, and after five wrong attempts it stops working.
 
-Until the control page exists (M4) the code is shown by:
+The control page shows the code ("Pair a PC"); in development it is also printed by:
     docker compose -f deploy/compose.yaml exec forecaster python -m housemind.forecaster.pairing
 """
 
@@ -53,6 +53,12 @@ def pair(db, code, name, now=None):
             (digest(token), str(name)[:60], utc_text(now)),
         )
     return token
+
+
+def forget_pc(db, name):
+    """Disconnect a paired PC (HOUSE-162): its token stops working; return whether there was one by that name."""
+    with db:
+        return db.execute("DELETE FROM trainer_tokens WHERE name = ?", (str(name),)).rowcount > 0
 
 
 def known_token(db, token, now=None):

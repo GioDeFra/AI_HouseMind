@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import yaml
 
-from housemind.common.config import load_config
-from housemind.connector.probe import ReadOnly, energy_sources, probe, read_env, write_report
+from housemind.common.config import Kind, load_config
+from housemind.connector.probe import Candidate, ReadOnly, energy_sources, probe, problems_of, read_env, write_report
 
 NOW = datetime(2026, 11, 26, 8, 0, tzinfo=UTC)
 
@@ -144,3 +144,13 @@ def test_settings_are_read_from_the_env_file(tmp_path):
     env = tmp_path / ".env"
     env.write_text("# comment\nHA_URL=http://ha.local:8123\nHA_TOKEN='abc'\n\nOTHER = x\n")
     assert read_env(env) == {"HA_URL": "http://ha.local:8123", "HA_TOKEN": "abc", "OTHER": "x"}
+
+
+def test_a_sensor_created_today_can_be_chosen():
+    # HOUSE-145: hours of statistics are enough to choose a sensor; its past can come from a CSV file
+    today = Candidate(
+        "sensor.new_power", "New", Kind.POWER, "kW", "0", "measurement", history_days=0, has_statistics=True
+    )
+    assert problems_of(today) == []
+    never = Candidate("sensor.new_power", "New", Kind.POWER, "kW", "0", "measurement", has_statistics=False)
+    assert problems_of(never) == ["no long-term statistics yet"]

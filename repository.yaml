@@ -1,0 +1,4 @@
+# Home Assistant add-on repository: Settings → Add-ons → Add-on store → ⋮ → Repositories, then this address.
+name: HouseMind
+url: https://github.com/GioDeFra/AI_HouseMind
+maintainer: GioDeFra
