@@ -8,7 +8,8 @@ home** paired once with HouseMind (D-54, D-59). The PC needs nothing installed b
 What it does, once started:
 
 - it asks the home server **every night** (01:30 by default) whether a study is due, and once at start;
-- it works at the **lowest priority**, on at most 2 cores and 4 GB of memory, for at most 5 hours a night;
+- it works at the **lowest priority**, within 4 GB of memory and for at most 5 hours a night, on the number of
+  cores chosen on the page of the PC (half of them by default);
 - a study stopped because the PC was switched off **starts again the next night** from the same data and the
   Optuna trials already done;
 - the data of a study stay on the PC **only while the study runs**: once the model is sent, the data and the
@@ -63,18 +64,26 @@ Nothing else is needed, not even this repository.
 http://localhost:8770, on the PC only, in the look of HouseMind: what the trainer is doing, whether the home server
 answers, the studies asked and made with their result against the base rule and the coverage of their band, the
 weekly retraining of the server, the drift reports (Evidently), the links to Grafana and Prometheus, the resources
-the trainer takes and the last lines of its log. **Study now** starts at once instead of at night.
+the trainer takes and the last lines of its log. **Study now** starts at once instead of at night, and **This PC** chooses how many cores the studies use (the
+starter of the zip gives Docker every core of the PC; the choice applies from the next study).
 
 ### The last year with HouseMind
 
 Once, with the first studies, the PC plays the last year of the home again (`trainer/replay.py`): hour by hour the
 forecasts come from a model trained only on the days before, again every week, with the weather as it was
 forecast; the cycles and the car are moved within their rules when they are loaded, the battery is planned by the
-service's optimizer, and only then the hour is settled with what really happened. The result, the bill with and
+service's optimizer and run on the rule of the home server (it stores the real surplus, covers the real deficit and
+takes from the plan only the charges from the grid at cheap hours), and only then the hour is settled with what
+really happened. The result, the bill with and
 without HouseMind month by month and the bound with perfect forecasts, shows on the page of the PC and on the
 control page. It is a conservative estimate: presence, the night button, the annotations and the weekly retraining
-are left out, heat pump and water heater are not counted. On the Pecan Street home 4373 (2018, no battery, the
-example tariff) it played 336 days in 11 minutes: 3.5 % saved, 4.4 % at most with perfect forecasts.
+are left out, heat pump and water heater are not counted. On one year of the Pecan Street home 4373 (no battery,
+without weather) it played 340 days in about 15 minutes: 4.5 % saved, 5.4 % at most with perfect forecasts.
+
+If the home has no battery, the control page can ask to try one (**Try a battery in the replay**): the PC plays the
+year again with it, at the next **Study now** or at night, and compares the home without a battery, the same
+battery on its own and the battery planned by HouseMind. On the same home, with 10 kWh and 5 kW, the bill falls
+by 15.6 % against the home without a battery, and by 3.8 % against the same battery on its own.
 
 The sections below build the same trainer from the repository instead, for development or to change its settings.
 
@@ -137,7 +146,7 @@ the data go only to machines of the user. Tailscale joins that machine to the ho
 | `HOUSEMIND_CODE` | | Pairing code, only the first time |
 | `HOUSEMIND_TRAINER_AT` | `01:30` | Time of the nightly check, in the PC's time zone (`TZ`) |
 | `HOUSEMIND_TRAINER_HOURS` | `5` | Most hours of work in one night |
-| `HOUSEMIND_TRAINER_CPUS` | `2` | Cores the trainer may use |
+| `HOUSEMIND_TRAINER_CPUS` | `2` | Cores Docker gives the trainer; the page of the PC chooses how many of them a study uses |
 | `HOUSEMIND_TRAINER_MEMORY` | `4g` | Memory limit |
 | `MLFLOW_TRACKING_URI` | | Also log each study to an MLflow server of your own (development) |
 
