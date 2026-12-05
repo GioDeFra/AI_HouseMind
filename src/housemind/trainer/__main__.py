@@ -171,6 +171,7 @@ def replay_once(server, state, page=None):
     """The one-year replay, once (HOUSE-151): kept in the state folder and sent to the server; None when the home
     has too little history yet, to try again on another night."""
     path = state / "replay.json"
+    made = {}
     if path.exists():  # made: again only for another battery to try, or if made on a history with holes
         try:
             made = json.loads(path.read_text())
@@ -181,7 +182,13 @@ def replay_once(server, state, page=None):
             return None
         if not whole:  # not shown any more: the page says it is made again once the history is complete
             path.unlink(missing_ok=True)
-    (page or Quiet()).now_doing("Playing the last year again with HouseMind")
+    # how long the last one took, and the battery tried, for the banner of the page (HOUSE-162)
+    tried = (server.summary() or {}).get("tried_battery")
+    (page or Quiet()).now_doing(
+        "Playing the last year again with HouseMind",
+        minutes=made.get("minutes"),
+        battery=tried,
+    )
     log.info("one-year replay: the last year of the home played again with HouseMind")
     report = run_replay(server.replay_data())
     if report is None:
@@ -227,13 +234,14 @@ def run_due(server, state, minutes, trials=TRIALS, seed=0, deadline=None, page=N
         return None  # not a night's work: asked again in a few minutes (HOUSE-161)
     due = server.due()
     forget(state, {str(s["id"]) for s in due})
-    for study in due:
+    for step, study in enumerate(due, 1):
         if deadline is not None and time.monotonic() > deadline:
             log.info("time for tonight is over: the other studies wait for tomorrow")
             break
         quantity, horizon = study["quantity"], study["horizon"]
-        log.info("study %s: %s %s (%s)", study["id"], quantity, horizon, study["reason"])
-        page.now_doing(f"Studying {quantity} {horizon}", reason=study["reason"], study=study["id"])
+        name = station.readable(quantity)
+        log.info("study %s: %s %s (%s)", study["id"], name, horizon, study["reason"])
+        page.now_doing(f"Studying {name} {horizon}", reason=study["reason"], study=study["id"], step=step, of=len(due))
         folder = state / "studies" / str(study["id"])
         budget = minutes if deadline is None else max(1.0, min(minutes, (deadline - time.monotonic()) / 60))
         data = study_data(server, study, folder)
@@ -370,6 +378,7 @@ def main(argv=None):
         sys.exit("give the address of the home server with --server or HOUSEMIND_SERVER")
 
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    station.load_cores(STATE)  # the cores chosen on the page of the PC (HOUSE-162)
     token_file = STATE / "token"
     server = Server(args.server, token_file.read_text().strip() if token_file.exists() else None)
     page = None

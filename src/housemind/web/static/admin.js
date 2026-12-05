@@ -183,6 +183,9 @@ let pairing = null;
 let trainerPort = 8765;  // of the trainer API, as the control page last told it
 
 async function pairPc() {
+  // one code at a time: a new one makes the file already taken useless (HOUSE-162)
+  if (pairing && Date.now() < pairing.until
+    && !confirm('A new code replaces the one inside the file you already took: that file will not pair any more. Make a new code?')) return;
   try {
     const found = await api('POST', 'api/trainer/pairing');
     pairing = { ...found, until: Date.now() + found.valid_minutes * 60000, since: new Date().toISOString() };
@@ -195,6 +198,17 @@ async function pairPc() {
       } catch (e) { /* the address of the browser stays, with its warning */ }
     }
     follow();
+    await load();
+  } catch (e) {
+    message(e.message, 'error');
+  }
+}
+
+async function disconnectPc(name) {
+  if (!confirm(`Disconnect ${name}? It stops studying for this home until it is paired again with a new file.`)) return;
+  try {
+    await api('POST', 'api/trainer/disconnect', { name });
+    message(`${name} disconnected.`, 'ok');
     await load();
   } catch (e) {
     message(e.message, 'error');
@@ -335,7 +349,9 @@ function showStudies(trainer, forecasts) {
   step(paired, 'Pair a PC with Docker: the button gives a code and a file for the PC, started with a double click.');
   const ready = trainer.set_up && trainer.enabled && studies;
   const parts = [el('ol', { class: 'steps-list' }, steps),
-    el('div', { class: 'actions' }, el('button', { type: 'button', disabled: ready ? null : 'disabled', onclick: pairPc }, paired ? 'Pair another PC' : 'Pair a PC')),
+    el('div', { class: 'actions' }, el('button', { type: 'button', disabled: ready ? null : 'disabled', onclick: pairPc }, paired ? 'Pair another PC' : 'Pair a PC'),
+      paired ? studies.pcs.map((p) => el('button', { type: 'button', onclick: () => disconnectPc(p.name) }, `Disconnect ${p.name}`)) : null),
+    ready ? el('p', { class: 'hint' }, 'Each press gives a new code: a file taken before stops pairing. Take the file once, then start it on the PC.') : null,
     ready ? pairingCard(trainer) : null];
   if (studies) {
     const pcs = paired

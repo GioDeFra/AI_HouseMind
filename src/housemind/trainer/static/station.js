@@ -78,6 +78,8 @@ function showNow(s) {
   $('studyNow').disabled = !s.paired || busy;
   $('studyNow').classList.toggle('working', s.paired && busy);
   $('studyNow').textContent = s.paired && busy ? 'Studying…' : 'Study now';
+  // while the blue banner says what runs, the box of the moment is not needed: it comes back when the work ends (HOUSE-162)
+  $('now').hidden = isWorking(s);
   $('doing').textContent = s.doing.what;
   $('since').textContent = `since ${when(s.doing.since)}${s.next_night && s.doing.what === 'Waiting for the night' ? ` · next night of work ${when(s.next_night)}` : ''}`;
   const studied = (s.reports || []).length;
@@ -86,6 +88,28 @@ function showNow(s) {
     el('div', { class: 'tile' }, el('b', {}, studied), el('span', {}, studied === 1 ? 'study made here' : 'studies made here')),
     el('div', { class: 'tile' }, el('b', {}, s.next_night ? when(s.next_night) : '–'),
       el('span', {}, s.doing.what === IDLE[3] ? 'next check of the history' : 'next night of work')));
+}
+
+// --- the work in progress, at the top of the page (HOUSE-162) ---------------------------------------------------------
+const isWorking = (s) => Boolean(s.paired && (Date.now() - pressedAt < 10000
+  || !(IDLE.includes((s.doing || {}).what) || (s.doing || {}).what === 'Starting')));
+
+function showWorking(s) {
+  const box = $('working');
+  const d = s.doing || {};
+  box.hidden = !isWorking(s);
+  if (box.hidden) return;
+  const what = IDLE.includes(d.what) ? 'Asking the home server what to study' : d.what;
+  const minutes = d.since ? Math.max(0, Math.round((Date.now() - new Date(d.since)) / 60000)) : null;
+  let sub = `Started at ${when(d.since, false)}.`;
+  if (d.step) sub = `Study ${d.step} of ${d.of}${d.reason ? ` · ${cap(d.reason)}` : ''} · started at ${when(d.since, false)}. The replay of the year comes after the studies.`;
+  else if (what.startsWith('Playing')) {
+    const b = d.battery ? `With a ${d.battery.capacity_kwh} kWh battery tried. ` : '';
+    sub = `${b}Started at ${when(d.since, false)}${d.minutes ? `; the last one took about ${Math.round(d.minutes)} minutes` : ''}.`;
+  }
+  box.replaceChildren(el('span', { class: 'spin', 'aria-hidden': 'true' }),
+    el('div', {}, el('b', {}, what), el('span', {}, sub)),
+    minutes === null ? null : el('span', { class: 'state busy steps' }, `${minutes} min`));
 }
 
 // --- the imported history on its way (HOUSE-158) -----------------------------------------------------------------
@@ -194,7 +218,8 @@ function showForecasts(summary) {
     el('tr', {}, ['Forecast', 'In use', 'Trained', 'Next training', 'Last week *'].map((h) => el('th', {}, h))),
     summary.forecasts.map((f) => el('tr', {},
       el('td', {}, NAMES[f.quantity] || f.quantity),
-      el('td', {}, cap(f.in_use === 'baseline' ? 'base rule' : f.in_use)),
+      el('td', {}, cap(f.in_use === 'baseline' ? 'base rule' : f.in_use),
+        f.trial_until ? el('span', { class: 'trial' }, `Model of this PC on trial until ${when(f.trial_until)}`) : null),
       el('td', {}, f.trained_at ? cap(ago(f.trained_at)) : '–'),
       el('td', {}, f.next_training ? when(f.next_training) : '–'),
       el('td', {}, gainText(gain(f.pinball, f.baseline_pinball))))))));
@@ -230,12 +255,14 @@ function showStudies(summary) {
     }))));
 }
 
+const reportName = (r) => cap(NAMES[r.name.split('-')[0]] ? `${NAMES[r.name.split('-')[0]]} ${r.name.split('-')[1]}` : r.name.replace('-', ' '));
+
 function showReports(reports) {
   if (!reports.length) { $('reports').replaceChildren(el('p', { class: 'empty' }, 'No study made here yet.')); return; }
   $('reports').replaceChildren(el('div', { class: 'table-wrap' }, el('table', {},
     el('tr', {}, ['Study', 'Made', 'Against the base rule *', 'Band 10–90 % covers **', 'History used', 'Drift'].map((h) => el('th', {}, h))),
     reports.map((r) => el('tr', {},
-      el('td', {}, cap(NAMES[r.name.split('-')[0]] ? `${NAMES[r.name.split('-')[0]]} ${r.name.split('-')[1]}` : r.name.replace('-', ' '))),
+      el('td', {}, reportName(r)),
       el('td', {}, when(r.at)),
       el('td', {}, gainText(gain(r.pinball, r.baseline_pinball))),
       el('td', {}, r.coverage === null || r.coverage === undefined ? '–' : `${Math.round(100 * r.coverage)} %`),
@@ -255,13 +282,36 @@ function showLinks(s) {
   $('links').replaceChildren(...items);
 }
 
+// the cores of the studies, chosen here; the next study uses them (HOUSE-162)
+async function chooseCores(cores) {
+  const response = await fetch('api/cores', { method: 'POST', headers: { 'X-HouseMind-Station': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cores }) });
+  $('coresSaved').textContent = response.ok ? 'Saved: the next study uses them.' : 'Not saved.';
+}
+
+function showCores(r) {
+  const box = $('cores');
+  const most = r.cpu_available || r.cpus;
+  if (!most || box.contains(document.activeElement)) return;  // the page reads again while a value is chosen
+  const pick = el('select', { id: 'coresPick', 'aria-label': 'Cores for the studies', onchange: (e) => chooseCores(Number(e.target.value)) },
+    Array.from({ length: most }, (_, k) => el('option', { value: k + 1, selected: k + 1 === r.cpu_limit }, k + 1)));
+  const saved = $('coresSaved') ? $('coresSaved').textContent : '';
+  box.replaceChildren(el('label', { for: 'coresPick' }, 'Cores for the studies'), pick, el('span', {}, `of the ${most} this PC gives Docker`),
+    el('span', { class: 'hint', id: 'coresSaved' }, saved));
+}
+
 function showResources(r) {
-  if (r.cpu_limit) $('limits').textContent = `What the trainer takes: at most ${r.cpu_limit} of the ${r.cpus} processors and 4 GB, so the PC stays usable.`;
+  if (r.cpu_limit) {
+    const fewer = r.cpu_available && r.cpus && r.cpu_available < r.cpus;
+    $('limits').textContent = `What the trainer takes: ${r.cpu_limit} of the ${r.cpus} cores of this PC and at most 4 GB, so the PC stays usable.`
+      + (fewer ? ` The file of this PC lets it use ${r.cpu_available}: to choose more, take the file again from the control page.` : '');
+  }
+  showCores(r);
   const meter = (name, used, total, text) => el('div', { class: 'meter' },
     el('div', {}, el('b', {}, name), el('span', {}, text)),
     el('div', { class: 'bar' }, el('i', { style: `width:${total ? Math.min(100, Math.round(100 * used / total)) : 0}%` })));
   $('resources').replaceChildren(
-    meter('Processor', r.load || 0, r.cpu_limit || r.cpus || 1, `load ${num(r.load, 1)} of ${r.cpu_limit || r.cpus || '–'} CPUs`),
+    meter('Cores', r.load || 0, r.cpu_limit || r.cpus || 1, `load ${num(r.load, 1)} of ${r.cpu_limit || r.cpus || '–'} cores`),
     meter('Memory', r.memory_used || 0, r.memory_limit || 0, r.memory_limit ? `${gb(r.memory_used)} of ${gb(r.memory_limit)}` : gb(r.memory_used)),
     meter('Disk', (r.disk_total || 0) - (r.disk_free || 0), r.disk_total || 0, `${gb(r.disk_free)} free`));
 }
@@ -277,6 +327,7 @@ async function load() {
     const s = await response.json();
     whyWaiting = s.why_waiting ? s.why_waiting[0].toUpperCase() + s.why_waiting.slice(1) : null;
     showNow(s);
+    showWorking(s);
     showHistory(s.summary);
     showReplay(s.replay, s.summary && s.summary.replay);
     showForecasts(s.summary);
@@ -298,10 +349,11 @@ $('studyNow').addEventListener('click', async () => {
   $('studyNow').disabled = true;
   $('studyNow').classList.add('working');
   $('studyNow').textContent = 'Studying…';
+  showWorking({ paired: true, doing: {} });
+  $('now').hidden = true;
   try {
     // the header keeps other sites from pressing it (station.py)
     await fetch('api/study-now', { method: 'POST', headers: { 'X-HouseMind-Station': '1' } });
-    $('doing').textContent = 'Asking the home server what to study';
   } finally {
     setTimeout(load, 1500);
   }

@@ -4,4 +4,4 @@ The code is split into five services (D-28): connector, forecaster, planner, ass
 the helpers in ``housemind.common`` and talk to each other through MQTT events (D-29).
 """
 
-__version__ = "1.0.0-rc29"
+__version__ = "1.0.0-rc30"

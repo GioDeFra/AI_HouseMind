@@ -266,21 +266,57 @@ def test_the_replay_of_a_synthetic_home_saves_and_perfect_forecasts_bound_it():
     found = run_replay(payload)
     battery = found["tried_battery"]  # a battery tried in the replay only: it lowers the bill of the home
     assert battery["with_eur"] < battery["without_battery_eur"] == found["conservative"]["without_eur"]
+    assert battery["with_eur"] <= battery["without_eur"] + 1e-6  # never worse than the same battery on its own
     assert found["days"] >= 14 and found["currency"] == "EUR"
     assert found["conservative"]["with_eur"] <= found["conservative"]["without_eur"] + 1e-6
     assert found["perfect"]["with_eur"] <= found["conservative"]["with_eur"] + 1e-6
 
 
-def test_the_pc_takes_half_the_processors_of_docker():
-    # HOUSE-160: 2 processors of a PC with 20 made the studies as slow as on the home server
-    from housemind.trainer.station import processors
+def test_the_battery_of_the_replay_follows_the_real_hour_not_the_forecast():
+    # HOUSE-162: the plan charged on a forecast surplus that did not come, and bought it from the grid
+    from housemind.trainer.replay import run_battery
+
+    battery = SimpleNamespace(capacity_kwh=10.0, max_charge_kw=5.0, max_discharge_kw=5.0)
+    charge, discharge, soc = run_battery(battery, 5.0, 1.0, 2.0, 0.0)  # a real deficit of 2 kW: covered
+    assert charge == 0.0 and discharge == 2.0 and soc < 5.0
+    charge, discharge, _ = run_battery(battery, 5.0, 1.0, -3.0, 0.0)  # a real surplus of 3 kW: stored
+    assert charge == 3.0 and discharge == 0.0
+    charge, discharge, _ = run_battery(battery, 5.0, 1.0, 1.0, 2.0)  # a charge from the grid the plan meant
+    assert charge == 2.0 and discharge == 0.0
+    assert run_battery(None, 0.0, 0.0, 2.0, 0.0) == (0.0, 0.0, 0.0)
+
+
+def test_the_pc_gives_docker_every_core_and_the_page_chooses_how_many(tmp_path, monkeypatch):
+    # HOUSE-160: 2 cores of a PC with 20 made the studies as slow as on the home server; HOUSE-162: chosen on the page
     from housemind.web.pc_file import LINUX, WINDOWS, pc_file
 
     text = pc_file("http://100.113.252.35:8765", "123456", "Europe/Rome", "img:1", False)
     assert "cpus: ${HOUSEMIND_CPUS:-2}" in text
-    assert "docker info --format '{{.NCPU}}'" in LINUX and "/ 2" in LINUX and "export HOUSEMIND_CPUS" in LINUX
-    assert 'docker info --format "{{.NCPU}}"' in WINDOWS and "HOUSEMIND_CPUS=%CORES%/2" in WINDOWS
-    assert processors() >= 1
+    assert "docker info --format '{{.NCPU}}'" in LINUX and "HOUSEMIND_CPUS=${cores:-2}" in LINUX
+    assert 'docker info --format "{{.NCPU}}"' in WINDOWS and "HOUSEMIND_CPUS=%CORES%" in WINDOWS
+    monkeypatch.setattr(station, "available", lambda: 8)
+    monkeypatch.setattr(station.os, "cpu_count", lambda: 8)
+    monkeypatch.setitem(station.chosen, "cores", None)
+    assert station.processors() == 4  # half by default
+    page = station.Station(None, tmp_path)
+    server = station.serve(0, page, host="127.0.0.1")
+    url = f"http://127.0.0.1:{server.server_port}/api/cores"
+    try:
+        with pytest.raises(HTTPError) as refused:  # another site cannot choose them
+            urlopen(Request(url, data=b'{"cores": 6}', method="POST"), timeout=10)  # noqa: S310 - local
+        assert refused.value.code == 403
+        headers = {station.PRESS_HEADER: "1", "Content-Type": "application/json"}
+        with pytest.raises(HTTPError) as refused:
+            urlopen(Request(url, data=b'{"cores": 9}', method="POST", headers=headers), timeout=10)  # noqa: S310
+        assert refused.value.code == 400
+        with urlopen(Request(url, data=b'{"cores": 6}', method="POST", headers=headers), timeout=10) as answer:  # noqa: S310
+            assert json.loads(answer.read()) == {"cores": 6}
+    finally:
+        server.shutdown()
+    assert station.processors() == 6 and page.resources()["cpu_limit"] == 6
+    station.chosen["cores"] = None
+    station.load_cores(tmp_path)  # kept after a restart
+    assert station.chosen["cores"] == 6
 
 
 def test_a_heat_pump_without_indoor_sensor_nor_weather_has_its_inputs():

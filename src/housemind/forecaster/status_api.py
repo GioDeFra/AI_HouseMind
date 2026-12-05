@@ -17,7 +17,7 @@ from housemind.common.api import Api, ApiError, Raw
 from housemind.forecaster.ev import answer
 from housemind.forecaster.model import champion
 from housemind.forecaster.monitor import BASELINE, active_source, model_source
-from housemind.forecaster.pairing import CODE_VALID, new_code
+from housemind.forecaster.pairing import CODE_VALID, forget_pc, new_code
 from housemind.forecaster.studies import due, last_study, waiting_for_pc
 from housemind.forecaster.trainer_api import HORIZONS, report_path, tried_battery, try_battery
 
@@ -49,6 +49,7 @@ class StatusApi:
         api.route("GET", "/questions", self.questions)
         api.route("POST", "/questions/{kind}", self.answer)
         api.route("POST", "/pairing", self.pairing)
+        api.route("POST", "/pcs/disconnect", self.disconnect)
         api.route("POST", "/replay/battery", self.replay_battery)
         api.route("GET", "/studies/{quantity}/{horizon}/drift", self.drift_report)
         return api
@@ -76,6 +77,17 @@ class StatusApi:
             "valid_minutes": int(CODE_VALID.total_seconds() // 60),
             "port": getattr(self.settings, "trainer_port", 0),
         }
+
+    def disconnect(self, request):
+        """A paired PC disconnected from the control page (HOUSE-162): it asks for nothing more until paired again."""
+        name = (request.body or {}).get("name")
+        db = self.db()
+        try:
+            if not name or not forget_pc(db, name):
+                raise ApiError(404, "no paired PC by that name")
+        finally:
+            db.close()
+        return {"disconnected": name}
 
     def drift_report(self, request):
         quantity, horizon = request.params["quantity"], request.params["horizon"]

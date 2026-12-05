@@ -3,11 +3,12 @@
 What the trainer is doing and has done, in the look of HouseMind: whether the home server answers, the studies of
 this PC and the weekly retraining of the server, the one-year replay of the first study, the drift reports, the
 links to Grafana and Prometheus when they run here, the resources the trainer takes and the last lines of its log
-in plain words. "Study now" wakes the trainer instead of waiting for the night.
+in plain words. "Study now" wakes the trainer instead of waiting for the night; the cores the studies use are
+chosen here too (HOUSE-162).
 
-The port is published on 127.0.0.1 only (housemind-pc.yaml). The one request that changes something, "study now",
-must carry a header a page of another site cannot send without the browser asking this server first, and this
-server never says yes: no other site can press it.
+The port is published on 127.0.0.1 only (housemind-pc.yaml). The requests that change something, "study now" and
+the cores, must carry a header a page of another site cannot send without the browser asking this server first, and
+this server never says yes: no other site can press them.
 """
 
 import json
@@ -36,22 +37,55 @@ SUMMARY_FOR_S = 30  # the server is asked again at most this often
 LINES = 200
 PRESS_HEADER = "X-HouseMind-Station"
 TAKING_IN = "Waiting for the home server to take in the history"
+NAMES = {"consumption": "Consumption", "pv": "Solar", "heat_pump": "Heat pump", "non_controllable": "Other consumption"}
+CORES_FILE = "cores.json"
+chosen = {"cores": None}  # the cores chosen on the page, read again by every study
+
+
+def readable(quantity):
+    """The name the setup and the pages give a forecast: "Heat pump", not heat_pump (HOUSE-162)."""
+    return NAMES.get(quantity, quantity.replace("_", " ").capitalize())
 
 
 def now_text():
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def processors():
-    """The processors the container may use (its CPU quota), not all those of the PC: XGBoost with 20 threads on a
-    quota of 2 only waits for its turn (HOUSE-160)."""
+def available():
+    """The cores the container may use (its CPU quota), at most those of the PC."""
     try:
         quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
         if quota != "max":
-            return max(1, math.ceil(int(quota) / int(period)))
+            return max(1, min(math.ceil(int(quota) / int(period)), os.cpu_count() or 1))
     except (OSError, ValueError):
         pass
     return os.cpu_count() or 2
+
+
+def processors():
+    """The cores a study uses: those chosen on the page, else half of the PC's, within what the container may use.
+    XGBoost with more threads than the container's quota only waits for its turn (HOUSE-160)."""
+    limit = available()
+    return max(1, min(chosen["cores"] or max(2, (os.cpu_count() or 2) // 2), limit))
+
+
+def load_cores(state):
+    """The choice kept in the state folder, after a restart."""
+    try:
+        chosen["cores"] = int(json.loads((Path(state) / CORES_FILE).read_text())["cores"])
+    except (OSError, ValueError, KeyError, TypeError):
+        chosen["cores"] = None
+
+
+def choose_cores(state, cores):
+    """Keep the cores chosen on the page; the next study uses them. ValueError outside 1 and those available."""
+    cores = int(cores)
+    if not 1 <= cores <= available():
+        raise ValueError(f"between 1 and {available()} cores")
+    (Path(state) / CORES_FILE).write_text(json.dumps({"cores": cores}))
+    chosen["cores"] = cores
+    log.info("the studies use %d of the %d cores from now on", cores, available())
+    return cores
 
 
 class Station:
@@ -146,8 +180,8 @@ class Station:
             return None
 
     def resources(self):
-        """CPU, memory and disk the trainer takes, as the container sees them."""
-        found = {"cpus": os.cpu_count(), "cpu_limit": processors()}  # HOUSE-160
+        """Cores, memory and disk the trainer takes, as the container sees them."""
+        found = {"cpus": os.cpu_count(), "cpu_available": available(), "cpu_limit": processors()}  # HOUSE-160, 162
         try:
             found["load"] = round(os.getloadavg()[0], 2)
         except (AttributeError, OSError):
@@ -237,8 +271,15 @@ def handler_for(station):
             return self.send(404, b'{"error": "not found"}')
 
         def do_POST(self):  # noqa: N802 - name required by BaseHTTPRequestHandler
-            if self.path != "/api/study-now" or self.headers.get(PRESS_HEADER) != "1":
+            if self.path not in ("/api/study-now", "/api/cores") or self.headers.get(PRESS_HEADER) != "1":
                 return self.send(403, b'{"error": "not allowed"}')
+            if self.path == "/api/cores":
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                    cores = choose_cores(station.state, body.get("cores"))
+                except (ValueError, TypeError, AttributeError) as e:
+                    return self.send(400, json.dumps({"error": str(e)}).encode())
+                return self.send(200, json.dumps({"cores": cores}).encode())
             station.wake.set()
             log.info("study now: asked on the page of the PC")
             return self.send(202, b'{"woken": true}')

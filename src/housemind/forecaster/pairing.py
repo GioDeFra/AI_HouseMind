@@ -55,6 +55,12 @@ def pair(db, code, name, now=None):
     return token
 
 
+def forget_pc(db, name):
+    """Disconnect a paired PC (HOUSE-162): its token stops working; return whether there was one by that name."""
+    with db:
+        return db.execute("DELETE FROM trainer_tokens WHERE name = ?", (str(name),)).rowcount > 0
+
+
 def known_token(db, token, now=None):
     if not token:
         return False

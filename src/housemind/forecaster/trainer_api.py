@@ -45,7 +45,14 @@ from housemind.forecaster.data import (
     since_change,
 )
 from housemind.forecaster.model import champion, clean_params
-from housemind.forecaster.monitor import BASELINE, RETRAIN_EVERY, active_source, model_source
+from housemind.forecaster.monitor import (
+    BASELINE,
+    CHALLENGE_DAYS,
+    RETRAIN_EVERY,
+    active_source,
+    challenger,
+    model_source,
+)
 from housemind.forecaster.pairing import known_token, pair
 from housemind.forecaster.studies import accept, due
 
@@ -150,7 +157,7 @@ def summary(db, now):
     quantities = [r[0] for r in db.execute("SELECT DISTINCT quantity FROM observations") if r[0] in QUANTITIES]
     found = []
     for quantity in sorted(quantities):
-        best = champion(db, quantity)
+        best, trial = champion(db, quantity), challenger(db, quantity)
         days = db.execute(
             "SELECT source, AVG(pinball) FROM evaluations WHERE quantity = ? AND day >= ? GROUP BY source",
             (quantity, (now - timedelta(days=7)).date().isoformat()),
@@ -164,6 +171,10 @@ def summary(db, now):
                 "next_training": text(datetime.fromisoformat(best["trained_at"]) + RETRAIN_EVERY) if best else None,
                 "pinball": scores.get(model_source(best)) if best is not None else None,
                 "baseline_pinball": scores.get(BASELINE),
+                # a model of a study in shadow against the one in use, until it beats it or its week ends (HOUSE-162)
+                "trial_until": text(datetime.fromisoformat(trial["trained_at"]) + timedelta(days=CHALLENGE_DAYS))
+                if trial is not None
+                else None,
             }
         )
     studies = [
