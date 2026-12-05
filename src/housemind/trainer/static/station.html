@@ -19,8 +19,11 @@
 <main>
   <p class="problem" id="problem" hidden></p>
 
+  <!-- what the PC is working on, while it works (HOUSE-162) -->
+  <section class="working-banner" id="working" aria-live="polite" hidden></section>
+
   <!-- what the trainer is doing, in plain words (HOUSE-151) -->
-  <section class="hero" aria-label="Now">
+  <section class="hero" id="now" aria-label="Now">
     <div>
       <p class="label">Now</p>
       <p class="big" id="doing">–</p>
@@ -46,7 +49,7 @@
 
     <section class="card" aria-label="Forecasts on the home server">
       <h2>Forecasts on the home server</h2>
-      <p class="hint">The model each forecast uses, when the home server trained it and when it trains it again (every week).</p>
+      <p class="hint">The model each forecast uses, when the home server trained it and when it trains it again (every week). A model of a study of this PC is first on trial: it is used only if it beats the one in use.</p>
       <div id="forecasts"></div>
     </section>
 
@@ -70,7 +73,8 @@
 
     <section class="card" aria-label="This PC">
       <h2>This PC</h2>
-      <p class="hint" id="limits">What the trainer takes: at most half the processors and 4 GB, so the PC stays usable.</p>
+      <p class="hint" id="limits">What the trainer takes: the cores chosen here and at most 4 GB, so the PC stays usable.</p>
+      <div class="cores" id="cores"></div>
       <div id="resources"></div>
     </section>
 

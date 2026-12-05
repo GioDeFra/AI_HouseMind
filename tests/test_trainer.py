@@ -23,7 +23,7 @@ from housemind.web.server import Web
 
 from housemind.common.store import open_store
 from housemind.forecaster.model import ROUNDS, SEARCH_SPACE, clean_params, train
-from housemind.forecaster.pairing import MAX_ATTEMPTS, digest, new_code, pair
+from housemind.forecaster.pairing import MAX_ATTEMPTS, digest, known_token, new_code, pair
 from housemind.forecaster.schema import MIGRATIONS
 from housemind.forecaster.trainer_api import serve
 from housemind.trainer import relay
@@ -300,6 +300,18 @@ def test_the_control_page_pairs_a_pc_and_opens_the_drift_report_in_a_sandbox(db,
     shown = web.drift_report(asked)
     # made on a PC: its scripts run apart from the pages, never as the administrator who opens it
     assert shown.headers == {"Content-Security-Policy": "sandbox allow-scripts"}
+
+
+def test_the_control_page_disconnects_a_pc(db, tmp_path):
+    # HOUSE-162: a PC no longer wanted stops studying for the home, until it is paired again
+    settings = SimpleNamespace(database=lambda name: str(tmp_path / "forecaster.sqlite"), data_dir=tmp_path)
+    status = StatusApi(settings, ["consumption"], clock=lambda: NOW)
+    token = pair(db, status.pairing(None)["code"], "studio", NOW)
+    assert known_token(db, token, NOW)
+    assert status.disconnect(SimpleNamespace(body={"name": "studio"})) == {"disconnected": "studio"}
+    assert not known_token(db, token, NOW)
+    with pytest.raises(ApiError, match="no paired PC"):
+        status.disconnect(SimpleNamespace(body={"name": "studio"}))
 
 
 class Metrics(BaseHTTPRequestHandler):

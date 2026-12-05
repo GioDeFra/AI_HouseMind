@@ -122,6 +122,9 @@ class Web(Api):
         self.route("POST", "/api/trainer/pairing", lambda r: self.client("forecaster").post("/pairing", {}))
         self.route("POST", "/api/trainer/pc-file", self.pc_file)
         self.route(
+            "POST", "/api/trainer/disconnect", lambda r: self.client("forecaster").post("/pcs/disconnect", r.body or {})
+        )  # a paired PC disconnected (HOUSE-162)
+        self.route(
             "POST", "/api/replay/battery", lambda r: self.client("forecaster").post("/replay/battery", r.body or {})
         )  # a battery tried in the one-year replay only (HOUSE-151)
         self.route("GET", "/api/studies/{quantity}/{horizon}/drift", self.drift_report)

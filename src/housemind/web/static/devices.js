@@ -51,6 +51,12 @@ const HEAT_PUMP_MODES = [
   ['managed', 'HouseMind runs it, within the comfort band'],
 ];
 
+// "HouseMind runs it" keeps the home in the comfort band: without an indoor temperature sensor it cannot (HOUSE-162)
+const hasIndoor = () => ((HM.state && HM.state.boxes && HM.state.boxes.environment) || [])
+  .some((entity) => ((HM.state.sensors || {})[entity] || {}).kind === 'temperature');
+const NO_INDOOR = 'No indoor temperature sensor: HouseMind cannot keep the comfort band, so the heat pump stays on its own '
+  + 'thermostat. Add the sensor in the step of the sensors (Indoors) to let HouseMind run it.';
+
 function deviceCard(device) {
   const kinds = HM.kinds || {};
   const spec = kinds[device.kind] || { label: device.kind, fields: {} };
@@ -76,10 +82,15 @@ function deviceCard(device) {
         'Done by (optional)',
         input('request', { placeholder: 'input_datetime.…' })) : null,
       device.kind === 'heat_pump' ? HM.el('label', {}, 'The heat pump',  // D-67: forecast unless chosen
-        HM.el('select', { onchange: (e) => { device.mode = e.target.value; } },
-          HEAT_PUMP_MODES.map(([value, label]) => HM.el('option', {
-            value, selected: value === (device.mode || 'forecast') ? 'selected' : null,
-          }, label)))) : null),
+        HM.el('select', {
+          onchange: (e) => {
+            device.mode = e.target.value;
+            e.target.parentNode.querySelector('.no-indoor').hidden = device.mode !== 'managed' || hasIndoor();
+          },
+        }, HEAT_PUMP_MODES.map(([value, label]) => HM.el('option', {
+          value, selected: value === (device.mode || 'forecast') ? 'selected' : null,
+        }, label))),
+        HM.el('small', { class: 'no-indoor warning', hidden: device.mode !== 'managed' || hasIndoor() ? 'hidden' : null }, NO_INDOOR)) : null),
     HM.el('div', { class: 'actions' },
       HM.el('button', { type: 'button', onclick: () => propose(device, card) }, 'Propose the values from brand and model'),
       device.unconfirmed ? HM.el('button', {

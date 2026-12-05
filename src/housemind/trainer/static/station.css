@@ -197,3 +197,23 @@ details[open] summary h2::after { content: " ⌄"; }
 /* the history on its way (HOUSE-158) */
 .history-card { margin-bottom: 16px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .bar.big-bar { height: 12px; margin: 14px 0 4px; }
+
+/* the work in progress, at the top of the page (HOUSE-162) */
+.working-banner {
+  display: flex; align-items: center; gap: 16px; margin: 0 0 16px; padding: 16px 20px; border-radius: 18px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.working-banner[hidden] { display: none; }
+.working-banner .spin {
+  width: 26px; height: 26px; flex: none; border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin 0.9s linear infinite;
+}
+.working-banner b { display: block; font-size: 17px; }
+.working-banner span { color: var(--ink-2); font-size: 14px; }
+.working-banner .steps { margin-left: auto; }
+.cores { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; font-size: 14px; }
+.cores select { font: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.trial { display: block; font-size: 12px; color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .working-banner .spin { animation: none; } }
+.hero[hidden] { display: none; }

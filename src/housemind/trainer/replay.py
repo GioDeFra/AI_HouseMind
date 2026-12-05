@@ -8,7 +8,9 @@ The PC makes it once, with the first study. Hour by hour over the last year (or 
    the weather measured afterwards (T3);
 2. a cycle loaded at that hour (washing machine, dishwasher) is moved, as a whole, to the cheapest start its rules
    allow, and the charge of the car is spread over the cheapest hours before it must be ready, judged on the
-   forecasts of that hour; the battery is planned by the service's own optimizer on the same forecasts;
+   forecasts of that hour; the battery is planned by the service's own optimizer on the same forecasts and runs on
+   the rule of the home server (D-78): it stores the real surplus, covers the real deficit, and takes from the plan
+   only the charges from the grid at a cheap hour (HOUSE-162);
 3. only then the hour is settled with what really happened: the real consumption, with the moved devices where the
    plan put them, against the real solar production.
 
@@ -36,6 +38,7 @@ from housemind.common.times import floor
 from housemind.forecaster.features import table
 from housemind.forecaster.model import ISSUE_EVERY, fit_parts, predict_parts, spec_for
 from housemind.planner.battery import EFFICIENCY, RESERVE, plan_battery
+from housemind.planner.home import battery_rule
 from housemind.planner.job import battery_of
 from housemind.planner.tariff import buy_price
 from housemind.trainer.study import unpack
@@ -162,6 +165,18 @@ def settle(played, month, price, sell, grid, grid_without):
     totals[1] += without
 
 
+def run_battery(battery, soc, soc_min, net_kw, grid_charge_kw):
+    """(charge, discharge, state of charge after) of one hour, within what the battery can take or give."""
+    if not battery:
+        return 0.0, 0.0, soc
+    charge, discharge = battery_rule(net_kw, grid_charge_kw)
+    charge = min(charge, battery.max_charge_kw or battery.capacity_kwh / 2, (battery.capacity_kwh - soc) / EFFICIENCY)
+    discharge = min(
+        discharge, battery.max_discharge_kw or battery.capacity_kwh / 2, max(soc - soc_min, 0.0) * EFFICIENCY
+    )
+    return charge, discharge, soc + charge * EFFICIENCY - discharge / EFFICIENCY
+
+
 def play(config, rules, load, pv, devices, start, end, load_fc, pv_fc, method):
     """The hours from ``start`` to ``end`` played again with HouseMind and settled with what really happened."""
     tz = ZoneInfo(config.home.timezone)
@@ -232,21 +247,14 @@ def play(config, rules, load, pv, devices, start, end, load_fc, pv_fc, method):
         own = sum(devices[d].get(t) or 0.0 for d in devices)  # the moved devices, where they really ran
         actual_load, actual_pv = load[t], (pv or {}).get(t) or 0.0
         house = actual_load - own + moved_kw.pop(t, 0.0)
-        charge = discharge = 0.0
-        if battery:
-            charge = min(plan.charge_kw[0], (battery.capacity_kwh - soc) / EFFICIENCY)
-            discharge = min(plan.discharge_kw[0], max(soc - soc_min, 0.0) * EFFICIENCY)
-            soc += charge * EFFICIENCY - discharge / EFFICIENCY
-        # without HouseMind: the battery stores any surplus and covers any deficit on its own
-        surplus = actual_pv - actual_load
-        charge_w = discharge_w = 0.0
-        if battery and surplus > 0:
-            charge_w = min(surplus, battery.max_charge_kw or battery.capacity_kwh / 2,
-                           (battery.capacity_kwh - soc_without) / EFFICIENCY)  # fmt: skip
-        elif battery:
-            discharge_w = min(-surplus, battery.max_discharge_kw or battery.capacity_kwh / 2,
-                              max(soc_without - soc_min, 0.0) * EFFICIENCY)  # fmt: skip
-        soc_without += charge_w * EFFICIENCY - discharge_w / EFFICIENCY
+        # the battery on the rule of the home server (D-78), with and without HouseMind: what really happened decides,
+        # the plan only adds a charge from the grid at a cheap hour; following the planned power blindly lets every
+        # forecast error through (HOUSE-162)
+        grid_charge = 0.0
+        if battery and net[0] is not None:
+            grid_charge = max(plan.charge_kw[0] - max(-net[0], 0.0), 0.0)
+        charge, discharge, soc = run_battery(battery, soc, soc_min, house - actual_pv, grid_charge)
+        charge_w, discharge_w, soc_without = run_battery(battery, soc_without, soc_min, actual_load - actual_pv, 0.0)
         settle(
             played,
             local[0].strftime("%Y-%m"),
