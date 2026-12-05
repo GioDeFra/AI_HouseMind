@@ -15,8 +15,8 @@ jobs:
     name: Data, secrets and notebooks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
       - run: python .github/scripts/check_repo.py
@@ -25,8 +25,8 @@ jobs:
     name: Code quality (ruff)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
       - run: pip install ruff==0.15.1
@@ -37,8 +37,8 @@ jobs:
     name: Services (pytest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
       - run: pip install -e ".[dev]"
@@ -49,8 +49,8 @@ jobs:
     # Playwright 1.56 has no Chromium build for ubuntu-latest (26.04) yet
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
       - run: pip install -e ".[dev]" playwright==1.56.0
@@ -62,8 +62,8 @@ jobs:
     name: Known vulnerabilities (pip-audit)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
       - run: pip install . pip-audit==2.9.0
@@ -73,14 +73,14 @@ jobs:
     name: Demo image (Docker)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker build --tag housemind-demo demo
 
   services:
     name: Services image (Docker)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker compose --file deploy/compose.yaml config --quiet
       - run: docker compose --file deploy/compose.yaml --file deploy/test-home.yaml config --quiet
       - run: docker build --file deploy/Dockerfile --tag housemind-services .
@@ -118,7 +118,7 @@ jobs:
     env:
       IMAGE: ghcr.io/giodefra/housemind-${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Build
@@ -155,7 +155,7 @@ jobs:
     env:
       IMAGE: ghcr.io/giodefra/housemind-trainer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Build and publish
