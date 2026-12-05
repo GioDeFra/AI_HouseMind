@@ -243,15 +243,6 @@ path every week in CI (`deploy/test-home.yaml`), and Prometheus and Grafana for 
 
 Each notebook lists in its first cell the notebooks to run before it.
 
-## How we work
-
-- Every task starts from a Jira issue in the **HOUSE** project.
-- Branches: `feature/HOUSE-NN-short-description` (or `fix/…`), opened from `dev`.
-- The `HOUSE-NN` key goes in the commit message and in the PR title, so Jira links the code to the issue.
-- Changes reach `dev` only through a PR with green CI. `dev` is merged into `main` at each release, tagged `vX.Y.Z`.
-- Keys and tokens live only in `.env` (excluded from Git). **Never in the code.**
-- Licensed datasets stay **outside the repository**; notebooks must not save data tables in their outputs.
-
 ## Documentation
 
 - **[Installation](docs/install.md)**, **[user guide](docs/user-guide.md)** and **[trainer](docs/trainer.md)** in this repository
