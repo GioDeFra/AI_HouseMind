@@ -14,7 +14,8 @@ The six goals of the project, each with the main requirements behind it.
 
 ## 2. What it is made of
 
-One Home Assistant add-on with five services, and what is around it. Each service is its own process with its own
+One Home Assistant add-on with five services, and what is around it, including the PC of the family that trains
+the forecasts. Each service is its own process with its own
 data; inside the add-on the lines below travel as MQTT events or REST calls.
 
 ![Blocks](diagrams/2-blocks.svg)
@@ -31,6 +32,7 @@ data; inside the add-on the lines below travel as MQTT events or REST calls.
 | family — web | rules and questions in, dashboard and alerts out |
 | web — assistant | questions and answers |
 | assistant — language model | a minimal context of the moment, never the history |
+| forecaster — PC of the home | the data of a study out, the model and its report back; the data are deleted from the PC once the study is sent |
 
 ## 3. What it does every hour
 
@@ -41,8 +43,11 @@ also runs at once when the family changes a rule.
 
 ## 4. How each device is controlled
 
-Each device starts in manual mode. The family can switch it to advice, then to automatic. If someone uses the device
-by hand, HouseMind leaves it alone for two hours: the person always has the last word.
+Each device starts in advice mode. When it has an entity to command, a power sensor of its own and a model ready,
+the administrator can start a 24-hour trial, in which HouseMind only shows what it would command; after it, the
+administrator confirms automatic mode. If someone changes the device by hand, HouseMind leaves it alone for four
+hours; after three commands in a row not followed, the device goes back to advice. The person always has the last
+word, and every device can be brought back to advice at any moment.
 
 ![Device states](diagrams/4-device-states.svg)
 

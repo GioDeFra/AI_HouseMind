@@ -59,11 +59,13 @@ package HouseMind {
         connection def RulesAndDashboard :> Link;
         connection def QuestionsAndAnswers :> Link;
         connection def MinimalContext :> Link;
+        connection def StudyDataAndModels :> Link;
 
         part def HomeAssistant { doc /* Sensors, devices, users and notifications of the home. */ }
         part def WeatherService { doc /* Weather forecast for the location of the home. */ }
         part def LanguageModel { doc /* LLM through an API. */ }
         part def Family { doc /* Administrator and family members. */ }
+        part def TrainerPC { doc /* A PC of the family, paired once: studies the forecasts at night and replays the last year. */ }
 
         // The five services (D-28). Each one is its own process with its own SQLite file.
         part def Connector { doc /* Only contact with Home Assistant; weather and prices; applies the data contract. */ }
@@ -77,6 +79,7 @@ package HouseMind {
             part weatherService : WeatherService;
             part languageModel : LanguageModel;
             part family : Family;
+            part trainerPC : TrainerPC;
 
             part houseMind {
                 doc /* One Home Assistant add-on running five services. */
@@ -113,6 +116,7 @@ package HouseMind {
             connection : WeatherForecast connect weatherService to houseMind.connector;
             connection : MinimalContext connect houseMind.assistant to languageModel;
             connection : RulesAndDashboard connect family to houseMind.web;
+            connection : StudyDataAndModels connect houseMind.forecaster to trainerPC;
         }
     }
 
@@ -142,26 +146,29 @@ package HouseMind {
 
         // ---------- 4. States of a device ----------
 
-        attribute def EnableAdvice;
-        attribute def EnableAutomatic;
-        attribute def DisableAutomatic;
-        attribute def ManualCommand;
-        attribute def TwoHoursPassed;
+        attribute def StartTrial;
+        attribute def Confirm;
+        attribute def BackToAdvice;
+        attribute def ChangeByHand;
+        attribute def PauseOver;
+        attribute def ThreeNotFollowed;
 
         state def Device {
             doc /* Each device moves on its own; a person always has the last word. */
-            entry; then manual;
+            entry; then advice;
 
-            state manual { doc /* HouseMind only watches. */ }
             state advice { doc /* HouseMind proposes, the person decides. */ }
-            state automatic { doc /* HouseMind commands the device. */ }
-            state paused { doc /* Someone used the device by hand: hands off for 2 h. */ }
+            state trial { doc /* 24 h: HouseMind shows what it would command, without commanding. */ }
+            state automatic { doc /* HouseMind commands the device, within its limits. */ }
+            state paused { doc /* Someone changed the device by hand: hands off for 4 h. */ }
 
-            transition first manual accept EnableAdvice then advice;
-            transition first advice accept EnableAutomatic then automatic;
-            transition first automatic accept DisableAutomatic then advice;
-            transition first automatic accept ManualCommand then paused;
-            transition first paused accept TwoHoursPassed then automatic;
+            transition first advice accept StartTrial then trial;
+            transition first trial accept Confirm then automatic;
+            transition first trial accept BackToAdvice then advice;
+            transition first automatic accept ChangeByHand then paused;
+            transition first paused accept PauseOver then automatic;
+            transition first automatic accept ThreeNotFollowed then advice;
+            transition first automatic accept BackToAdvice then advice;
         }
     }
 }
