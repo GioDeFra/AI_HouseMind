@@ -6,6 +6,8 @@ Needs Playwright and its Chromium (``pip install playwright && playwright instal
 tests are skipped. CI runs them in their own job.
 """
 
+from datetime import datetime
+
 import pytest
 from test_setup import NOW, SetupHomeAssistant, web_settings
 
@@ -219,6 +221,7 @@ def test_study_now_on_the_page_of_the_pc_reaches_the_trainer(browser, tmp_path):
             return {"forecasts": [], "studies": [], "replay": None}
 
     page_of_pc = station.Station(Server(), tmp_path, {})
+    page_of_pc.sleeping_until(datetime(2026, 12, 7, 1, 30).astimezone())  # waiting for the night, as after a run
     server = station.serve(0, page_of_pc, host="127.0.0.1")
     context = browser.new_context(locale="en-GB")
     try:
