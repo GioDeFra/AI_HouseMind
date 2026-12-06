@@ -206,3 +206,29 @@ def test_a_family_member_sees_the_dashboard_and_asks_the_assistant(open_as, home
         "You asked: How much do I save today? Today you save €0.42."
     )
     assert services.changes == [("POST", "/chat", {"question": "How much do I save today?"})]
+
+
+def test_study_now_on_the_page_of_the_pc_reaches_the_trainer(browser, tmp_path):
+    # the button sent nothing once the page drew the working bar before the request (HOUSE-169)
+    from housemind.trainer import station
+
+    class Server:
+        url, token = "http://home:8765", "x"
+
+        def summary(self):
+            return {"forecasts": [], "studies": [], "replay": None}
+
+    page_of_pc = station.Station(Server(), tmp_path, {})
+    server = station.serve(0, page_of_pc, host="127.0.0.1")
+    context = browser.new_context(locale="en-GB")
+    try:
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        page.get_by_role("button", name="Study now").click()
+        assert page_of_pc.wake.wait(5) and not errors
+        expect(page.locator("#working")).to_be_visible()
+    finally:
+        context.close()
+        server.shutdown()
