@@ -55,6 +55,15 @@ HouseMind adds forecasts and decisions on top.
 
 ## Results
 
+The method was designed on one house and then tested, unchanged, on another one. The two sets of results answer
+different questions and should be read that way:
+
+- **NIST, development.** Features, model, hyperparameters and optimizer were chosen on this house. Its results show
+  that the method works and that the add-on reproduces the notebooks, but the full-year figures are optimistic: the
+  choices were made on the same year. The reference figure is the one of the test months, kept apart.
+- **Pecan Street, external test.** A home never used during development, with every choice frozen on NIST. This is
+  the figure to quote for HouseMind.
+
 ### Development house (NIST)
 
 Replay of March 2015 to January 2016 with out-of-sample forecasts, an example tariff and a simulated 10 kWh battery
@@ -66,15 +75,17 @@ Replay of March 2015 to January 2016 with out-of-sample forecasts, an example ta
 | HouseMind optimizer | 130.7 € (−53 %) | 71.0 % |
 | HouseMind optimizer, perfect forecasts | 87.1 € | 73.2 % |
 
-On the test months (November to January) the saving is 15 %. The heat pump starts less often, while the time outside
-the comfort band rises; both are discussed in the notebook.
+On the test months (November to January), not used for any choice, the saving is **15 %**: this is the reference
+figure for the NIST house. The heat pump starts less often, while the time outside the comfort band rises; both are
+discussed in the notebook.
 
 The same year in closed loop with the services (`PYTHONPATH=src python tests/nist_year.py`) replays the house with
 the planner of the add-on in place of the notebook's own: XGBoost forecasts retrained every week on the past only,
 device models refitted every week, the home empty read from the alarm. The bill is 122.7 € against 279.3 € for the
 same home with every device on its own controller and the battery in its default mode (−56 %). Comfort is
 499.5 °C·h outside the band with someone home against 365.3 °C·h without HouseMind, 36.4 against 33.1 kWh of hot
-water missing, and no hour above 60 % humidity. Of 8761 plans none fell back to the safe plan.
+water missing, and no hour above 60 % humidity. Of 8761 plans none fell back to the safe plan. Like the notebook's
+full year, this checks that the services behave as the study, not how much a new home would save.
 
 The study that the PC repeats on each home gives the same scores as the notebooks on the NIST year, with the
 notebooks' folds and parameters (`python -m housemind.trainer.nist`; nMAE, study / notebook):
@@ -88,18 +99,17 @@ notebooks' folds and parameters (`python -m housemind.trainer.nist`; nMAE, study
 The P10–P90 coverage is within 3 points everywhere. The heat pump at 24 h is 5 % above the notebook, which also
 reads the simulated alarm.
 
-### A real home on a real server (Pecan Street)
+### External test on a real home (Pecan Street)
 
-The add-on was installed on a Home Assistant server and set up with one year of the Pecan Street home 4373 (solar
-panels, electric car, dishwasher, washing machine, dryer, air conditioning, no battery), imported as CSV. A PC of the
-home was paired, ran the studies and played the last year again with HouseMind: 340 days, without weather, with the
-forecasts of each day coming from a model trained only on the days before.
+The add-on was installed on a Home Assistant server and set up with about one year of the Pecan Street home 4373
+(solar panels, electric car, dishwasher, washing machine, dryer, air conditioning, no battery), imported as CSV. A PC
+of the home was paired and played the year again with HouseMind (`src/housemind/trainer/replay.py`):
 
 | | Bill of the year |
 |---|---|
 | The home as it went | 2336 $ |
 | With HouseMind | 2230 $ (−4.5 %) |
-| With HouseMind and perfect forecasts | 2211 $ (−5.4 %) |
+| With HouseMind and perfect forecasts | 2211 $ (−5.4 %, the upper bound) |
 
 The models reach 84 % of the saving that perfect forecasts would give: what limits the saving here is how much of the
 home can be moved (only the car and three appliances), not the quality of the forecasts. With a 10 kWh, 5 kW battery
@@ -110,8 +120,30 @@ tried in the replay:
 | The same battery on its own | 2049 $ |
 | The battery planned by HouseMind | 1971 $ (−15.6 % against the home without a battery, −3.8 % against the battery on its own) |
 
-The replay is a conservative estimate: presence, the night button and the annotations of the family are left out,
-and the heat pump and air conditioning are kept as they ran.
+How the year was played, and why no information from the future enters it:
+
+- **Walk-forward.** The 340 days are played hour by hour. At the start of each week a model is trained from scratch
+  on the rows whose target ended before that week, and it forecasts the next 24 hours at every hour of the week.
+- **Default settings, frozen on NIST.** Features, hyperparameters (`PARAMS` in `src/housemind/forecaster/model.py`)
+  and optimizer are those chosen on the NIST house. Nothing is chosen on the Pecan data: no tuning, no choice of
+  the training window, no selection of features. The studies the PC runs on the home are not used here.
+- **Only what is known at the hour.** A forecast issued at an hour reads only hours that have already ended. The
+  only scaling is the mean of the previous week; missing readings stay missing, with no imputation. The replay uses
+  the median forecast, so no calibration of the band is involved. The weather was off for this home.
+- **Decided on forecasts, settled on reality.** The plan of each hour is made on the forecasts of that hour; only
+  then the hour is billed with what really happened. A cycle or a car charge is moved when it is started, with its
+  real energy assumed known at that moment. The battery follows the rule of the add-on: it stores the real surplus,
+  covers the real deficit and takes from the plan only the charges from the grid at cheap hours.
+- **Perfect forecasts** use the real values on purpose: they are the bound, not an estimate.
+- **Kept up to date.** The PC plays the year again every month. In use, HouseMind adapts to the home: the PC studies
+  it and proposes a model, which replaces the one in use only if it forecasts better on the following week. From the
+  day the first model of the home enters service, the replay plays the weeks after it with the settings of that
+  study, which were chosen only on the data before that day; the weeks before keep the default settings. A dotted
+  line on the monthly chart of the PC page marks the change.
+
+The figures above were all played with the default settings: no model studied on the home had entered service yet.
+Presence, the night button and the annotations of the family are left out of the replay, and the air conditioning is
+kept as it ran, so they are a conservative estimate.
 
 ## Demo
 
