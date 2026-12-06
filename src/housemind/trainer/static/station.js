@@ -99,7 +99,7 @@ function showWorking(s) {
   const d = s.doing || {};
   box.hidden = !isWorking(s);
   if (box.hidden) return;
-  const what = IDLE.includes(d.what) ? 'Asking the home server what to study' : d.what;
+  const what = !d.what || IDLE.includes(d.what) ? 'Asking the home server what to study' : d.what;
   const minutes = d.since ? Math.max(0, Math.round((Date.now() - new Date(d.since)) / 60000)) : null;
   let sub = `Started at ${when(d.since, false)}.`;
   if (d.step) sub = `Study ${d.step} of ${d.of}${d.reason ? ` · ${cap(d.reason)}` : ''} · started at ${when(d.since, false)}. The replay of the year comes after the studies.`;
@@ -141,7 +141,8 @@ function showHistory(summary) {
 }
 
 // --- the one-year replay ----------------------------------------------------------------------------------------------
-function months(list) {
+// the bill month by month; with a model of the home in use, a dotted line where it took over (HOUSE-168)
+function months(list, since) {
   const width = 760, height = 200, left = 44, bottom = 24, top = 10;
   const max = Math.max(1, ...list.flatMap((m) => [m.with_eur, m.without_eur]));
   const slot = (width - left - 8) / Math.max(list.length, 1);
@@ -155,8 +156,13 @@ function months(list) {
       + `<rect x="${x + 1}" y="${y(m.with_eur)}" width="${bar}" height="${height - bottom - y(m.with_eur)}" rx="3" fill="var(--accent)"><title>${m.month} with HouseMind: ${money(m.with_eur)}</title></rect>`
       + `<text class="axis" x="${x}" y="${height - 6}" text-anchor="middle">${label}</text>`;
   }).join('');
+  const at = since ? list.findIndex((m) => m.month >= since.slice(0, 7)) : -1;
+  const split = at > 0 ? left + slot * at : null;
+  const line = split === null ? '' : `<line class="takeover" x1="${split}" x2="${split}" y1="${top - 6}" y2="${height - bottom}"/>`
+    + `<text class="axis" x="${split - 6}" y="${top + 4}" text-anchor="end">default settings</text>`
+    + `<text class="axis" x="${split + 6}" y="${top + 4}">model of this home</text>`;
   const box = el('div', { class: 'months' });
-  box.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Bill month by month, with and without HouseMind">${ticks}${bars}</svg>`;
+  box.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Bill month by month, with and without HouseMind">${ticks}${bars}${line}</svg>`;
   return box;
 }
 
@@ -200,14 +206,20 @@ function showReplay(replay, serverReplay) {
         el('div', { class: 'tile' }, el('b', {}, `${pct(c.solar_used_without_share)} → ${pct(c.solar_used_share)}`), el('span', {}, 'solar energy used at home')),
         el('div', { class: 'tile' }, el('b', {}, c.moved), el('span', {}, 'cycles and charges moved')))),
     tried(r),
-    months(c.months || []),
+    months(c.months || [], r.home_model_since),
     el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--muted-bar)' }), 'Bill as it went'), el('span', {}, el('i', { style: 'background:var(--accent)' }), 'With HouseMind')),
     r.weather === false ? el('p', { class: 'note' }, 'Played without the weather, as set on the control page: the '
       + 'forecasts read only the calendar and the past days, so this saving is a lower bound.') : null,
-    el('p', { class: 'note' }, 'A conservative estimate: each day the forecasts come from a model trained only on the days before, with the '
-      + 'weather as it was forecast, and the plan moves only the battery, the car and the cycles within their rules. '
-      + 'Presence, the night button, the annotations of the family and the weekly retraining are left out: with use they '
-      + 'make the plan better, and the saving can grow. Heat pump and water heater are not counted here.')].filter(Boolean));
+    el('p', { class: 'note' }, (r.home_model_since
+      ? `Played with the default settings of HouseMind, chosen on the development house, until ${when(r.home_model_since, true).split(',')[0]}, `
+        + 'when the first model studied on this home entered service; the months after the dotted line are played with its settings, '
+        + 'chosen only on the data before that day. '
+      : 'Played with the default settings of HouseMind, chosen on the development house. A model studied on this home replaces them '
+        + 'only after it forecasts better on the following week; from then on the months are played with its settings. ')
+      + 'Each week a model is trained again only on the days before, with the weather as it was forecast, and the plan moves only '
+      + 'the battery, the car and the cycles within their rules. The replay is made again every month.'),
+    el('p', { class: 'note' }, 'A conservative estimate: presence, the night button and the annotations of the family are left out, '
+      + 'and heat pump and water heater are not counted here.')].filter(Boolean));
 }
 
 // --- forecasts and studies --------------------------------------------------------------------------------------------
@@ -346,14 +358,16 @@ async function load() {
 
 $('studyNow').addEventListener('click', async () => {
   pressedAt = Date.now();
+  // the request leaves first: nothing drawn on the page can keep it from the trainer
+  // the header keeps other sites from pressing it (station.py)
+  const sent = fetch('api/study-now', { method: 'POST', headers: { 'X-HouseMind-Station': '1' } });
   $('studyNow').disabled = true;
   $('studyNow').classList.add('working');
   $('studyNow').textContent = 'Studying…';
   showWorking({ paired: true, doing: {} });
   $('now').hidden = true;
   try {
-    // the header keeps other sites from pressing it (station.py)
-    await fetch('api/study-now', { method: 'POST', headers: { 'X-HouseMind-Station': '1' } });
+    await sent;
   } finally {
     setTimeout(load, 1500);
   }

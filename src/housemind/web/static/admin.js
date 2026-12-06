@@ -406,7 +406,11 @@ function showPc(trainer, forecasts) {
     const symbol = { EUR: '€', USD: '$', GBP: '£' }[replay.currency] || `${replay.currency} `;
     const share = (v) => (v === null || v === undefined ? '–' : `${Math.abs(v) < 0.1 ? (100 * v).toFixed(1) : Math.round(100 * v)} %`);
     lines.push(`The last ${replay.days} days played again with HouseMind: ${symbol}${Math.round(c.saving_eur)} saved on the bill (${share(c.saving_share)}), `
-      + `a conservative estimate; with perfect forecasts at most ${share(p.saving_share)}. Details on the page of the PC.`);
+      + `a conservative estimate; with perfect forecasts at most ${share(p.saving_share)}. `
+      + (replay.home_model_since
+        ? `Played with the default settings of HouseMind until ${when(replay.home_model_since)}, then with the model studied on this home. `
+        : 'Played with the default settings of HouseMind: a model studied on this home replaces them only after it forecasts better on the following week. ')
+      + 'Made again every month. Details on the page of the PC.');
   }
   if (studies && !studies.studying.length && studies.skipped && studies.skipped.length) {
     // the PC looked and found too little recent data: it says so instead of "studying" (HOUSE-150)
