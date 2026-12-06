@@ -116,6 +116,7 @@ def test_the_pc_reads_the_summary_and_sends_the_replay_to_the_server(db, tmp_pat
         assert data["consumption"]["observations"] and data["config"]["devices"]
         assert data["consumption"]["presence"] is None and data["consumption"]["extra"] == {}  # the conservative one
         assert set(data["devices"]) == {"washing_machine", "dishwasher"}  # only what the replay moves
+        assert data["home_models"] == {}  # no model of the home yet: the default settings (HOUSE-168)
         report = {"days": 300, "conservative": {"with_eur": 10.0}}
         server.send_replay(report)
         assert server.summary()["replay"]["conservative"]["with_eur"] == 10.0
@@ -170,6 +171,97 @@ def test_the_replay_is_made_once_and_kept(tmp_path, monkeypatch):
     (tmp_path / "replay.json").write_text(json.dumps({**figures, "coverage": 0.3}))
     monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: None)
     assert replay_once(server, tmp_path) is None and not (tmp_path / "replay.json").exists()
+
+
+def test_the_replay_is_made_again_every_month(tmp_path, monkeypatch):
+    # HOUSE-168: once a month the year is played again, so the months with the model in use join it
+    made = []
+
+    class Fake:
+        def replay_data(self):
+            return {}
+
+        def summary(self):
+            return {"tried_battery": None}
+
+        def send_replay(self, report):
+            made.append(report)
+
+    figures = {"conservative": {"saving_share": 0.2}, "days": 365, "tried": None, "coverage": 1.0}
+    monkeypatch.setattr("housemind.trainer.__main__.run_replay", lambda payload: dict(figures))
+    now = datetime(2026, 12, 6, 12, tzinfo=UTC)
+    path = tmp_path / "replay.json"
+    path.write_text(json.dumps({**figures, "made_at": (now - timedelta(days=5)).isoformat()}))
+    assert replay_once(Fake(), tmp_path, now=now) is None and not made  # made this month
+    path.write_text(json.dumps({**figures, "made_at": (now - timedelta(days=31)).isoformat()}))
+    assert replay_once(Fake(), tmp_path, now=now) is not None and len(made) == 1  # a month old: made again
+
+
+def test_the_server_says_when_the_model_of_the_home_entered_service(db):
+    from housemind.common.times import utc_text
+    from housemind.forecaster.model import promote
+    from housemind.forecaster.trainer_api import home_model
+
+    def version(n, params_from, status):
+        with db:
+            return db.execute(
+                "INSERT INTO models (quantity, horizon, version, trained_at, file, status, params_from)"
+                " VALUES ('consumption', '24h', ?, ?, 'x.json', ?, ?)",
+                (n, START.isoformat(), status, params_from),
+            ).lastrowid
+
+    first = version(1, "fixed", "retired")
+    promote(db, first, START + timedelta(days=30))
+    assert home_model(db, "consumption") is None  # the default settings in use
+    studied = version(2, "study", "challenger")
+    settings = {"params": {"max_depth": 5}, "trees": None, "window_days": 180}
+    with db:
+        db.execute(
+            "INSERT INTO studies (quantity, reason, status, requested_at, settings, model_id)"
+            " VALUES ('consumption', 'first study', 'done', ?, ?, ?)",
+            (START.isoformat(), json.dumps(settings), studied),
+        )
+    promote(db, studied, START + timedelta(days=40))
+    found = home_model(db, "consumption")
+    assert found["since"] == utc_text(START + timedelta(days=40))
+    assert found["params"] == {"max_depth": 5} and found["window_days"] == 180
+
+
+def test_the_weeks_after_the_model_of_the_home_are_played_with_its_settings(monkeypatch):
+    # HOUSE-168: before the day the model of the home entered service the default settings, after it the study's,
+    # which saw only the data before that day
+    from housemind.trainer import replay
+
+    load_kw, _, _ = home(70, seed=4)
+    config = replay_home().model_dump(mode="json", by_alias=True, exclude_none=True)
+    data = {"quantity": "consumption", "horizon": "24h", "timezone": "Europe/Rome", "latitude": 45.0,
+            "longitude": 9.0, "holidays": None, "now": (START + timedelta(days=70)).isoformat(),
+            "observations": [[t.isoformat(), v] for t, v in sorted(load_kw.items())], "weather": [],
+            "extra": {}, "since_change": None, "excluded": [], "presence": None}  # fmt: skip
+    since = START + timedelta(days=49)
+    home_models = {"consumption": {"since": since.isoformat(), "params": {"max_depth": 4}, "trees": None,
+                                   "window_days": 30}}  # fmt: skip
+    payload = {"now": (START + timedelta(days=70)).isoformat(), "consumption": data, "pv": None, "devices": {},
+               "config": config, "rules": None, "home_models": home_models}  # fmt: skip
+    seen, week = [], {}
+    real_train, real_fit = replay.WeeklyForecasts.train, replay.fit_parts
+
+    def train(self, until):
+        week["until"] = until
+        return real_train(self, until)
+
+    def fit(rows, spec, params=None, *args, **kwargs):
+        seen.append((week["until"], params))
+        return real_fit(rows, spec, params, *args, **kwargs)
+
+    monkeypatch.setattr(replay.WeeklyForecasts, "train", train)
+    monkeypatch.setattr(replay, "fit_parts", fit)
+    found = run_replay(payload)
+    assert found["home_model_since"] == since.isoformat()
+    before = [p for until, p in seen if until < since]
+    after = [p for until, p in seen if until >= since]
+    assert before and all(p is None for p in before)  # the default settings
+    assert after and all(p["max_depth"] == 4 for p in after)  # the settings studied on the home
 
 
 # --- the one-year replay ---------------------------------------------------------------------------------------------

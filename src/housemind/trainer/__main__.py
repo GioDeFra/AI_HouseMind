@@ -167,8 +167,12 @@ class Quiet:
         pass
 
 
-def replay_once(server, state, page=None):
-    """The one-year replay, once (HOUSE-151): kept in the state folder and sent to the server; None when the home
+REPLAY_EVERY = timedelta(days=30)  # the replay made again with the months since, and the model in use (HOUSE-168)
+
+
+def replay_once(server, state, page=None, now=None):
+    """The one-year replay (HOUSE-151): kept in the state folder and sent to the server, made again once a month
+    so the months with the model in use join it (HOUSE-168); None when nothing is to be made, or when the home
     has too little history yet, to try again on another night."""
     path = state / "replay.json"
     made = {}
@@ -178,7 +182,9 @@ def replay_once(server, state, page=None):
         except (OSError, ValueError):
             made = {}
         whole = made.get("coverage", 0) >= MIN_COVERAGE  # one made before HOUSE-158 is checked again
-        if whole and made.get("tried") == server.summary().get("tried_battery"):
+        at = made.get("made_at")
+        fresh = at is not None and (now or datetime.now().astimezone()) - datetime.fromisoformat(at) < REPLAY_EVERY
+        if whole and fresh and made.get("tried") == server.summary().get("tried_battery"):
             return None
         if not whole:  # not shown any more: the page says it is made again once the history is complete
             path.unlink(missing_ok=True)
