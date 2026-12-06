@@ -99,7 +99,7 @@ function showWorking(s) {
   const d = s.doing || {};
   box.hidden = !isWorking(s);
   if (box.hidden) return;
-  const what = IDLE.includes(d.what) ? 'Asking the home server what to study' : d.what;
+  const what = !d.what || IDLE.includes(d.what) ? 'Asking the home server what to study' : d.what;
   const minutes = d.since ? Math.max(0, Math.round((Date.now() - new Date(d.since)) / 60000)) : null;
   let sub = `Started at ${when(d.since, false)}.`;
   if (d.step) sub = `Study ${d.step} of ${d.of}${d.reason ? ` · ${cap(d.reason)}` : ''} · started at ${when(d.since, false)}. The replay of the year comes after the studies.`;
@@ -358,14 +358,16 @@ async function load() {
 
 $('studyNow').addEventListener('click', async () => {
   pressedAt = Date.now();
+  // the request leaves first: nothing drawn on the page can keep it from the trainer
+  // the header keeps other sites from pressing it (station.py)
+  const sent = fetch('api/study-now', { method: 'POST', headers: { 'X-HouseMind-Station': '1' } });
   $('studyNow').disabled = true;
   $('studyNow').classList.add('working');
   $('studyNow').textContent = 'Studying…';
   showWorking({ paired: true, doing: {} });
   $('now').hidden = true;
   try {
-    // the header keeps other sites from pressing it (station.py)
-    await fetch('api/study-now', { method: 'POST', headers: { 'X-HouseMind-Station': '1' } });
+    await sent;
   } finally {
     setTimeout(load, 1500);
   }
