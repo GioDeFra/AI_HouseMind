@@ -19,7 +19,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import xgboost as xgb
@@ -555,14 +555,15 @@ def reset(db, quantity):
         ).rowcount
 
 
-def promote(db, model_id):
+def promote(db, model_id, now=None):
     row = db.execute("SELECT quantity, horizon FROM models WHERE id = ?", (model_id,)).fetchone()
+    when = utc_text(now or datetime.now(UTC))  # when it entered service, for the replay (HOUSE-168)
     with db:
         db.execute(
             "UPDATE models SET status = 'retired', active = 0 WHERE quantity = ? AND horizon = ? AND status = 'champion'",
             (row["quantity"], row["horizon"]),
         )
-        db.execute("UPDATE models SET status = 'champion', active = 1 WHERE id = ?", (model_id,))
+        db.execute("UPDATE models SET status = 'champion', active = 1, promoted_at = ? WHERE id = ?", (when, model_id))
 
 
 def rollback(db, quantity, horizon="24h"):
@@ -761,7 +762,7 @@ def train(
     ref = references(spec, train_rows)
     model_id, version, path = register(db, quantity, model, model_dir, now, scored, "retired", params_from, ref)
     if better:
-        promote(db, model_id)
+        promote(db, model_id, now)
     log_to_mlflow(quantity, version, model_scores, base_scores, path)
     report = (
         f"{quantity} v{version}: pinball {model_scores['pinball']:.3f} vs baseline {base_scores['pinball']:.3f}"

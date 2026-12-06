@@ -69,9 +69,9 @@ starter of the zip gives Docker every core of the PC; the choice applies from th
 
 ### The last year with HouseMind
 
-Once, with the first studies, the PC plays the last year of the home again (`trainer/replay.py`): hour by hour the
-forecasts come from a model trained only on the days before, again every week, with the weather as it was
-forecast; the cycles and the car are moved within their rules when they are loaded, the battery is planned by the
+With the first studies, and then every month, the PC plays the last year of the home again (`trainer/replay.py`):
+hour by hour the forecasts come from a model trained only on the days before, again every week, with the weather as
+it was forecast; the cycles and the car are moved within their rules when they are loaded, the battery is planned by the
 service's optimizer and run on the rule of the home server (it stores the real surplus, covers the real deficit and
 takes from the plan only the charges from the grid at cheap hours), and only then the hour is settled with what
 really happened. The result, the bill with and
@@ -79,6 +79,11 @@ without HouseMind month by month and the bound with perfect forecasts, shows on 
 control page. It is a conservative estimate: presence, the night button, the annotations and the weekly retraining
 are left out, heat pump and water heater are not counted. On one year of the Pecan Street home 4373 (no battery,
 without weather) it played 340 days in about 15 minutes: 4.5 % saved, 5.4 % at most with perfect forecasts.
+
+The PC plays the year again every month, so the new months join it. Until a model studied on the home enters
+service the whole year is played with the default settings; from that day on, the weeks after it are played with
+the settings of that study (its hyperparameters, trees and window), which saw only the data before that day. The
+monthly chart of the page shows a dotted line where the model of the home took over.
 
 If the home has no battery, the control page can ask to try one (**Try a battery in the replay**): the PC plays the
 year again with it, at the next **Study now** or at night, and compares the home without a battery, the same

@@ -36,7 +36,7 @@ from housemind.common.config import HouseConfig
 from housemind.common.rules import default_rules
 from housemind.common.times import floor
 from housemind.forecaster.features import table
-from housemind.forecaster.model import ISSUE_EVERY, fit_parts, predict_parts, spec_for
+from housemind.forecaster.model import ISSUE_EVERY, PARAMS, fit_parts, predict_parts, spec_for
 from housemind.planner.battery import EFFICIENCY, RESERVE, plan_battery
 from housemind.planner.home import battery_rule
 from housemind.planner.job import battery_of
@@ -57,9 +57,12 @@ METHODS = ("model", "perfect")
 
 class WeeklyForecasts:
     """24-hour forecasts of one quantity at each hour: a model trained on the data before the week, again every
-    week (method "model"), or the real values (method "perfect")."""
+    week (method "model"), or the real values (method "perfect").
 
-    def __init__(self, payload, method):
+    The weeks before the first model studied on the home entered service use the default settings; the weeks
+    after it, the settings of the study (HOUSE-168). The study chose them on the data before that day only."""
+
+    def __init__(self, payload, method, home=None):
         unpacked = unpack(payload)
         if unpacked is None:
             raise ValueError(f"no data of {payload['quantity']}")
@@ -68,14 +71,27 @@ class WeeklyForecasts:
         self.obs = {datetime.fromisoformat(t): v for t, v in payload["observations"] if v is not None}
         self.spec = spec_for(self.quantity, "24h", self.inputs.sources())
         self.model, self.trained_for = None, None
+        self.home = home if home and method == "model" else None
+        self.since = datetime.fromisoformat(home["since"]) if self.home else None
 
     def train(self, until):
         """The model of the week that starts at ``until``: rows whose target ended before it."""
         every = int(ISSUE_EVERY / self.inputs.step)
-        issues = np.arange(int(timedelta(days=7) / self.inputs.step), self.inputs.position(until) - LEADS, every)
+        first = int(timedelta(days=7) / self.inputs.step)
+        studied = self.since is not None and until >= self.since
+        days = self.home.get("window_days") if studied else None
+        if days:  # the window the study chose, counted back from this week
+            first = max(first, self.inputs.position(until - timedelta(days=days)))
+        issues = np.arange(first, self.inputs.position(until) - LEADS, every)
         rows = table(self.spec.kind, "24h", self.inputs, issues)
         known = {c: v[rows["target"] + 1 <= self.inputs.position(until)] for c, v in rows.items()}
-        self.model = {"spec": self.spec, "parts": fit_parts(known, self.spec), "band": None}
+        if studied:
+            trees = self.home.get("trees")
+            trees = trees if trees and len(trees) == len(self.spec.groups) else None
+            parts = fit_parts(known, self.spec, {**PARAMS, **(self.home.get("params") or {})}, trees=trees)
+        else:
+            parts = fit_parts(known, self.spec)
+        self.model = {"spec": self.spec, "parts": parts, "band": None}
         self.trained_for = until
 
     def __call__(self, issue):
@@ -320,20 +336,23 @@ def run_replay(payload, clock=time.monotonic):
         )
         return None
     found = {}
+    # the months after the first model of the home played with its settings (HOUSE-168)
+    homes = {q: m for q, m in (payload.get("home_models") or {}).items() if m and m.get("since")}
+    since = min((datetime.fromisoformat(m["since"]) for m in homes.values()), default=None)
     tried = payload.get("tried_battery")
     if tried and battery_of(config) is None:  # a battery to try, in the replay only (HOUSE-151)
         raw = config.model_dump(mode="json", by_alias=True, exclude_none=True)
         raw["devices"].append({"id": "tried_battery", "kind": "battery", "capacity_kwh": tried["capacity_kwh"],
                                "max_charge_kw": tried["power_kw"], "max_discharge_kw": tried["power_kw"]})  # fmt: skip
         with_battery = HouseConfig.model_validate(raw)
-        load_fc = WeeklyForecasts(payload["consumption"], "model")  # trained again from the start: no leakage
-        pv_fc = WeeklyForecasts(payload["pv"], "model") if payload.get("pv") else None
+        load_fc = WeeklyForecasts(payload["consumption"], "model", homes.get("consumption"))  # no leakage
+        pv_fc = WeeklyForecasts(payload["pv"], "model", homes.get("pv")) if payload.get("pv") else None
         played = play(with_battery, rules, load, pv, devices, start, end, load_fc, pv_fc, "model")
         found["tried_battery"] = {**tried, **figures(played)}
         log.info("replay with the battery tried: %.2f against %.2f", played.with_eur, played.without_eur)
     for method in METHODS:
-        load_fc = WeeklyForecasts(payload["consumption"], method)
-        pv_fc = WeeklyForecasts(payload["pv"], method) if payload.get("pv") else None
+        load_fc = WeeklyForecasts(payload["consumption"], method, homes.get("consumption"))
+        pv_fc = WeeklyForecasts(payload["pv"], method, homes.get("pv")) if payload.get("pv") else None
         played = play(config, rules, load, pv, devices, start, end, load_fc, pv_fc, method)
         found["conservative" if method == "model" else "perfect"] = figures(played)
         log.info("replay with %s forecasts: %.2f against %.2f", method, played.with_eur, played.without_eur)
@@ -350,5 +369,6 @@ def run_replay(payload, clock=time.monotonic):
         "weather": payload["consumption"].get("use_weather", True),
         "coverage": round(coverage, 3),  # HOUSE-158  # without weather: a lower bound (HOUSE-157)
         "minutes": round((clock() - started) / 60, 1),
+        "home_model_since": since.isoformat() if since is not None and start <= since < end else None,
         **found,
     }

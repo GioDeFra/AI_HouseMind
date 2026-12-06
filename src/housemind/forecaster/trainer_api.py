@@ -54,7 +54,7 @@ from housemind.forecaster.monitor import (
     model_source,
 )
 from housemind.forecaster.pairing import known_token, pair
-from housemind.forecaster.studies import accept, due
+from housemind.forecaster.studies import accept, due, settings_of
 
 log = logging.getLogger(__name__)
 REPLAY_DEVICES = {"ev_charger", "shiftable_cycle"}  # the devices the replay moves (HOUSE-151)
@@ -148,7 +148,25 @@ def replay_payload(db, home, config, rules, now):
         "config": config.model_dump(mode="json", by_alias=True, exclude_none=True) if config is not None else None,
         "rules": rules,
         "tried_battery": tried_battery(db),  # played as well, only in the replay (HOUSE-151)
+        "home_models": {q: m for q in ("consumption", "pv") if (m := home_model(db, q))},
     }
+
+
+def home_model(db, quantity):
+    """When the first model studied on the home entered service, and the settings of the last study: the replay
+    plays the weeks after it with them (HOUSE-168). None while the forecast is on the default settings."""
+    current = champion(db, quantity)
+    settings = settings_of(db, quantity)
+    if current is None or current["params_from"] == "fixed" or not settings:
+        return None
+    first = db.execute(
+        "SELECT MIN(promoted_at) FROM models WHERE quantity = ? AND horizon = '24h' AND params_from != 'fixed'",
+        (quantity,),
+    ).fetchone()[0]
+    if first is None:
+        return None
+    keep = ("params", "trees", "window_days")
+    return {"since": first, **{k: settings.get(k) for k in keep}}
 
 
 def summary(db, now):

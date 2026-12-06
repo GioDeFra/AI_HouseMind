@@ -236,4 +236,9 @@ MIGRATIONS = [
         changed_at TEXT NOT NULL
     );
     """,
+    # When each version became the one in use: the replay plays the months after the first model of the home
+    # with the settings studied on it (HOUSE-168).
+    """
+    ALTER TABLE models ADD COLUMN promoted_at TEXT;
+    """,
 ]

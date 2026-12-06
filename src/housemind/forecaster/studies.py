@@ -160,7 +160,7 @@ def accept(db, body, home, model_dir, now, extra=()):
         )
     current = champion(db, study["quantity"], study["horizon"])
     if not usable(current, expected):  # nothing to beat but the rule: the shadow days against it decide
-        promote(db, model_id)
+        promote(db, model_id, now)
     return model_id
 
 
